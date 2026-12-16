@@ -5,6 +5,7 @@ import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import path from 'node:path';
+import pgLib from 'pg';
 
 export interface EmbeddedPgOptions {
   /** Data directory. Defaults to `.anson-dev/pg` (persistent) or `.anson-dev/pg-test-<pid>`. */
@@ -139,8 +140,26 @@ export function freePort(): Promise<number> {
   });
 }
 
-export function ownerUrlFor(port: number): string {
-  return `postgres://${USER}:${PASSWORD}@127.0.0.1:${port}/${DATABASE}`;
+/** initdb flags: every database is UTF-8 (story text, names, emoji) with the neutral C locale, on
+ * every OS (the Windows default would be a single-byte code page). */
+export const INITDB_FLAGS = ['--encoding=UTF8', '--locale=C'];
+
+/** True when the running cluster's template database is UTF-8. */
+async function isUtf8Cluster(port: number): Promise<boolean> {
+  const client = new pgLib.Client({ connectionString: ownerUrlFor(port, 'postgres') });
+  await client.connect();
+  try {
+    const res = await client.query<{ enc: string }>(
+      `select pg_encoding_to_char(encoding) as enc from pg_database where datname = 'template1'`,
+    );
+    return res.rows[0]?.enc === 'UTF8';
+  } finally {
+    await client.end();
+  }
+}
+
+export function ownerUrlFor(port: number, database: string = DATABASE): string {
+  return `postgres://${USER}:${PASSWORD}@127.0.0.1:${port}/${database}`;
 }
 
 export async function startEmbeddedPg(options: EmbeddedPgOptions): Promise<EmbeddedPg> {
@@ -179,15 +198,24 @@ export async function startEmbeddedPg(options: EmbeddedPgOptions): Promise<Embed
       password: PASSWORD,
       port,
       persistent: true,
+      initdbFlags: INITDB_FLAGS,
       onLog: quiet,
       onError: quiet,
     });
     try {
-      if (!initialised) {
+      const fresh = !initialised;
+      if (fresh) {
         await pg.initialise();
         initialised = true;
       }
       await pg.start();
+      if (!fresh && !(await isUtf8Cluster(port))) {
+        // A cluster from before the UTF-8 rule is disposable dev data: re-create it.
+        await pg.stop();
+        removeDir(root, dir);
+        initialised = false;
+        continue;
+      }
     } catch (e) {
       lastError = e;
       await pg.stop().catch(quiet);

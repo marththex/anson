@@ -578,7 +578,7 @@
       "verify": [
         "npx jest test/integration/migrate"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P1-13",
@@ -607,7 +607,9 @@
       "acceptance": [
         "Creates `users` (including the fixed Anson row id `00000000-0000-4000-8000-00000000a501`, kind `anson`, null password hash), `sessions` (token hash, csrf token, hour-truncated timestamps by app), `invites` (`board_id` plain nullable uuid), `password_resets`, `instance_settings`, `audit_log` (append-only, `forbid_update_delete()` trigger), `schema_migrations`, with the unique indexes (`lower(username)`, `lower(email)` where not null), CHECK-enumerations, and grants: `anson_app` gets SELECT, INSERT, UPDATE on mutable tables, SELECT, INSERT only on `audit_log`, SELECT on `schema_migrations`; no DELETE or TRUNCATE anywhere.",
         "The file contains no `DELETE FROM` or `TRUNCATE` (the scan from P1-10 passes) and stores no IP address or user agent column anywhere (REQ-ACC-08#2 asserted by a schema test).",
-        "Integration test connected as `anson_app`: insert and update succeed on allowed tables, `DELETE` and `TRUNCATE` fail with permission denied on every table, `audit_log` update fails, and the Anson row exists after a second migrate run without duplicating."
+        "Integration test connected as `anson_app`: insert and update succeed on allowed tables, `DELETE` and `TRUNCATE` fail with permission denied on every table, `audit_log` update fails, and the Anson row exists after a second migrate run without duplicating.",
+        "Migration 0001 does not create schema_migrations (the runner owns it, see P1-12).",
+        "Default privileges give anson_app SELECT and INSERT only; 0001 explicitly GRANTs UPDATE on each mutable table and never on append-only tables (audit_log and the design list). A test asserts UPDATE fails on append-only tables and succeeds on mutable ones."
       ],
       "verify": [
         "npx jest test/integration/migration-0001"

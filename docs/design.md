@@ -321,7 +321,7 @@ The same `rank` orders the backlog and the cards inside board columns (a column 
 
 At startup the server (running as `anson_app`) reads `schema_migrations` and compares the highest version with the files shipped in the image. If behind, it exits with `database is behind; run the migrate service`. `/api/health` repeats that check.
 
-Required migration contents in 0001: `anson` user row, base tables for phase 1 (users, sessions, invites, password_resets, instance_settings, audit_log, schema_migrations). `invites.board_id` is a plain nullable uuid in 0001; the Phase 2 migration adds its foreign key to `boards`. Later migrations add tables as phases need them (2: boards through events; 3: Anson, providers, proposals; 4: reports, jobs, schedules, pins, notices; 5: retro; 6: learning). A grants test (REQ-CMD-11) runs over all tables after the last migration.
+Required migration contents in 0001: `anson` user row, base tables for phase 1 (users, sessions, invites, password_resets, instance_settings, audit_log; `schema_migrations` is created by the migration runner, not by 0001). `invites.board_id` is a plain nullable uuid in 0001; the Phase 2 migration adds its foreign key to `boards`. Later migrations add tables as phases need them (2: boards through events; 3: Anson, providers, proposals; 4: reports, jobs, schedules, pins, notices; 5: retro; 6: learning). A grants test (REQ-CMD-11) runs over all tables after the last migration.
 
 ### 3.6 Retention
 

@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 1
-- Current task: P1-12 — Migration runner with role creation and checksums
-- Last updated: 2026-12-16 (tasks done: 11/161)
+- Current task: P1-13 — Migration 0001: users, sessions, invites, resets, settings, audit, Anson user
+- Last updated: 2026-12-16 (tasks done: 12/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 
