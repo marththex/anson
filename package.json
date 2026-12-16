@@ -11,7 +11,7 @@
   "scripts": {
     "dev": "node -e \"console.error('npm run dev is not implemented until P1-26'); process.exit(1)\"",
     "migrate": "node -e \"console.error('npm run migrate is not implemented until P1-15'); process.exit(1)\"",
-    "dev:db": "node -e \"console.error('npm run dev:db is not implemented until P1-08'); process.exit(1)\"",
+    "dev:db": "tsx scripts/dev-db.ts",
     "build": "npm run build:server && npm run build:web",
     "build:server": "tsc -p tsconfig.server.json",
     "build:web": "vite build",

@@ -429,7 +429,7 @@
         "npx jest test/integration/embedded-pg",
         "npm run typecheck"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P1-09",

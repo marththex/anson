@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 1
-- Current task: P1-08 — Embedded Postgres harness and `npm run dev:db`
-- Last updated: 2026-12-16 (tasks done: 7/161)
+- Current task: P1-09 — DB pool, transaction helper, SQL helpers
+- Last updated: 2026-12-16 (tasks done: 8/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

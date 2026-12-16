@@ -16,7 +16,10 @@ const swc = (extra = {}) => [
 const common = {
   // Matches ts, tsx, js and mjs so ESM-only node_modules (d3-*) are compiled too.
   transform: { '^.+\\.(m?[jt]sx?)$': swc() },
-  transformIgnorePatterns: ['/node_modules/(?!(d3-[^/]+|internmap|delaunator|robust-predicates)/)'],
+  // Only the innermost node_modules segment is checked, so nested ESM-only copies (light-my-request's cookie@2) are compiled too.
+  transformIgnorePatterns: [
+    '/node_modules/(?!.*/node_modules/)(?!(d3-[^/]+|internmap|delaunator|robust-predicates|cookie)/)',
+  ],
   moduleNameMapper: { '^(\\.{1,2}/.*)\\.js$': '$1' },
 };
 
@@ -24,14 +27,29 @@ export default {
   maxWorkers: 4,
   coverageProvider: 'v8',
   coverageThreshold: { global: { lines: 80 } },
-  collectCoverageFrom: ['src/**/*.{ts,tsx}', '!src/**/main.ts', '!src/web/main.tsx', '!**/*.d.ts'],
+  collectCoverageFrom: [
+    'src/**/*.{ts,tsx}',
+    '!src/**/main.ts',
+    '!src/web/main.tsx',
+    '!**/*.d.ts',
+    '!**/*.test.{ts,tsx}',
+  ],
   projects: [
     {
       ...common,
       displayName: 'unit',
       testEnvironment: 'node',
-      testMatch: ['**/{src,evals,scripts}/**/*.test.ts'],
-      testPathIgnorePatterns: ['/src/web/'],
+      testMatch: ['**/{src,evals,scripts,test}/**/*.test.ts'],
+      testPathIgnorePatterns: ['/src/web/', '/test/integration/'],
+    },
+    {
+      ...common,
+      displayName: 'integration',
+      testEnvironment: 'node',
+      testMatch: ['**/test/integration/**/*.int.test.ts'],
+      globalSetup: '<rootDir>/test/support/global-setup.ts',
+      globalTeardown: '<rootDir>/test/support/global-teardown.ts',
+      testTimeout: 30000,
     },
     {
       ...common,

@@ -65,6 +65,9 @@ const configFiles = [
   'jest.config.mjs',
   'vite.config.ts',
   'playwright.config.ts',
+  // Jest requires a default export from globalSetup and globalTeardown.
+  'global-setup.ts',
+  'global-teardown.ts',
 ];
 
 export default tseslint.config(
