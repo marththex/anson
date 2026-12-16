@@ -6,7 +6,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "scripts": {
     "dev": "node -e \"console.error('npm run dev is not implemented until P1-26'); process.exit(1)\"",
@@ -26,7 +26,8 @@
     "test:e2e:ollama": "node -e \"console.error('npm run test:e2e:ollama is not implemented until P3-40'); process.exit(1)\"",
     "eval": "node -e \"console.error('npm run eval is not implemented until P6-05'); process.exit(1)\"",
     "seed:demo": "node -e \"console.error('npm run seed:demo is not implemented until P2-16'); process.exit(1)\"",
-    "check:prod-deps": "node -e \"console.error('npm run check:prod-deps is not implemented until P1-10'); process.exit(1)\""
+    "check:prod-deps": "node scripts/check-prod-deps.mjs",
+    "check:quickstart": "tsx scripts/check-quickstart.ts"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
@@ -59,7 +60,8 @@
     "tsx": "^4.23.16",
     "typescript": "~6.0",
     "typescript-eslint": "^8.76.0",
-    "vite": "^8.4.4"
+    "vite": "^8.4.4",
+    "yaml": "^2.9.1"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.6",

@@ -509,7 +509,7 @@
         "npm test -- scripts/check-",
         "bash -n scripts/docker-smoke.sh"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P1-11",

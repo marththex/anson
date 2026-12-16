@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 1
-- Current task: P1-10 — Static checks: compose and workflow lint tests, prod-deps check, quick-start check, smoke script
-- Last updated: 2026-12-16 (tasks done: 10/161)
+- Current task: P1-12 — Migration runner with role creation and checksums
+- Last updated: 2026-12-16 (tasks done: 11/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

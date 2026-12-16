@@ -23,7 +23,7 @@ docker compose up -d --wait
 docker compose logs anson
 ```
 
-The last command prints the one-time setup code. Open http://localhost:3000 and enter it in the setup wizard. The app listens only on localhost by default. If port 3000 is taken, change `ANSON_PORT` in `.env` and also set `ANSON_PUBLIC_URL` to match (for example `http://localhost:3001`), because `.env.example` sets `ANSON_PUBLIC_URL` to port 3000.
+The last command prints the one-time setup code. Open http://localhost:3000 and enter it in the setup wizard. The app listens only on localhost by default. If port 3000 is taken, change `ANSON_PORT` in `.env`. The public URL follows it.
 
 <!-- /quickstart -->
 
