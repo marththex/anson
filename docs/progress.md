@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 1
-- Current task: P1-09 — DB pool, transaction helper, SQL helpers
-- Last updated: 2026-12-16 (tasks done: 8/161)
+- Current task: P1-10 — Static checks: compose and workflow lint tests, prod-deps check, quick-start check, smoke script
+- Last updated: 2026-12-16 (tasks done: 9/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

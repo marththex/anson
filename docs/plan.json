@@ -462,7 +462,7 @@
       "verify": [
         "npx jest test/integration/db-tx"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P1-10",

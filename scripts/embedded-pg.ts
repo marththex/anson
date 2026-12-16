@@ -34,6 +34,7 @@ const USER = 'postgres';
 const PASSWORD = 'postgres';
 const DATABASE = 'anson';
 const TEST_DIR_PREFIX = 'pg-test-';
+const STALE_PREFIXES = [TEST_DIR_PREFIX, 'pg-itest-'];
 
 export function devRoot(): string {
   return path.resolve(process.env.ANSON_DEV_DIR ?? path.join(process.cwd(), '.anson-dev'));
@@ -106,12 +107,13 @@ function killTree(pid: number): void {
   }
 }
 
-/** Removes `pg-test-<pid>` dirs whose owner process is gone, killing a postgres left in them. */
+/** Removes `pg-test-<pid>` and `pg-itest-<pid>` dirs whose owner process is gone, killing a postgres left in them. */
 export function cleanStaleTestDirs(root: string = devRoot()): void {
   if (!existsSync(root)) return;
   for (const name of readdirSync(root)) {
-    if (!name.startsWith(TEST_DIR_PREFIX)) continue;
-    const ownerPid = Number(name.slice(TEST_DIR_PREFIX.length));
+    const prefix = STALE_PREFIXES.find((p) => name.startsWith(p));
+    if (!prefix) continue;
+    const ownerPid = Number(name.slice(prefix.length));
     if (!Number.isInteger(ownerPid) || ownerPid === process.pid || isRunning(ownerPid)) continue;
     const dir = path.join(root, name);
     const pm = readPostmasterPid(dir);
