@@ -4,7 +4,7 @@
 
 - Phase: 1
 - Current task: P1-02 — ESLint boundary and guard rules (imports, import.meta, clock, snapshots)
-- Last updated: 2026-12-16 (tasks done: 1/161)
+- Last updated: 2026-12-16 (tasks done: 2/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

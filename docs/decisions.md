@@ -93,3 +93,10 @@ Each entry: date, decision, one-line reason. Newest at the bottom.
 - 2026-12-16 — `tsconfig.test.json` uses ESNext with Bundler resolution so web tests type-check with extensionless imports; the server and shared configs stay NodeNext. — Review M3.
 - 2026-12-16 — Server build uses `rootDir: src` and `outDir: dist`, so tsc emits `dist/server/main.js` and `dist/shared/` and Vite writes `dist/web` (Vite empties only its own outDir). — Matches the design entry path `node dist/server/main.js` (orchestrator decision on review M4).
 - 2026-12-16 — Jest `testMatch` note for P1-08 (integration project): use the same `**/`-prefixed globs, not `<rootDir>`, on Windows. — Review L3.
+
+## Build (Phase 1, parallel tasks; recorded by the orchestrator)
+
+- 2026-12-16 — P1-02: the Clock implementation exempt from the `Date.now`/`new Date()` lint guard is `src/server/clock.ts`. — The design names no file.
+- 2026-12-16 — P1-02: lint-rule fixtures are `.txt` files linted from a child Node process with typed rules off. — Jest can't load the ESM ESLint config, and fixture paths are virtual.
+- 2026-12-16 — P1-03: `ANSON_DOMAIN` uses `${ANSON_DOMAIN:-}` instead of `:?`. — Compose interpolates inactive-profile services, so `:?` broke the default profile.
+- 2026-12-16 — P1-05: the copyright holder in NOTICE is "Marcus Chong and Anson contributors"; the Code of Conduct contact and security reports go through GitHub (no email address invented). — Taken from the git author; the maintainer can change it.

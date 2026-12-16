@@ -1,0 +1,7 @@
+Anson
+Copyright 2026 Marcus Chong and Anson contributors
+
+This product is licensed under the Apache License, Version 2.0. See the LICENSE file.
+
+Anson includes third-party open-source software under their own licenses, listed in
+package-lock.json.

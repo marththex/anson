@@ -324,7 +324,7 @@
         "node -e \"const r=require('fs').readFileSync('README.md','utf8'); if(!r.includes('<!-- quickstart -->')||!r.includes('<!-- /quickstart -->')) process.exit(1)\"",
         "npm run lint"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P1-06",
