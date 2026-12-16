@@ -289,7 +289,7 @@
         "node scripts/check-dco.mjs HEAD~0..HEAD",
         "npm run lint"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P1-05",
