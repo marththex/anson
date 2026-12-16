@@ -359,7 +359,7 @@
         "npm test -- src/shared",
         "npm run typecheck"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P1-07",

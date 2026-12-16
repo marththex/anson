@@ -96,7 +96,8 @@ Each entry: date, decision, one-line reason. Newest at the bottom.
 
 ## Build (Phase 1, parallel tasks; recorded by the orchestrator)
 
-- 2026-12-16 — P1-02: the Clock implementation exempt from the `Date.now`/`new Date()` lint guard is `src/server/clock.ts`. — The design names no file.
+- 2026-12-16 — P1-02: the Clock implementation exempt from the `Date.now`/`new Date()` lint guard is `src/shared/clock.ts` (the Clock lives in shared, and the guard also applies to `src/shared/**`). — The design names no file.
 - 2026-12-16 — P1-02: lint-rule fixtures are `.txt` files linted from a child Node process with typed rules off. — Jest can't load the ESM ESLint config, and fixture paths are virtual.
 - 2026-12-16 — P1-03: `ANSON_DOMAIN` uses `${ANSON_DOMAIN:-}` instead of `:?`. — Compose interpolates inactive-profile services, so `:?` broke the default profile.
 - 2026-12-16 — P1-05: the copyright holder in NOTICE is "Marcus Chong and Anson contributors"; the Code of Conduct contact and security reports go through GitHub (no email address invented). — Taken from the git author; the maintainer can change it.
+- 2026-12-16 — P1-06: `Result` moved to `src/shared/result.ts` (re-exported from index) and its default error type is now `CommandError`; `ids` helpers were not built. — Design 4.1 sets the default; the task file list has no ids file.

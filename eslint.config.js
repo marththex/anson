@@ -118,17 +118,12 @@ export default tseslint.config(
   },
   {
     // Server code takes time from the Clock. Tests may use the real clock, and the Clock
-    // implementation (src/server/**/clock.ts) is where it is read.
+    // implementation (src/shared/clock.ts) is where it is read.
     files: ['src/server/**/*.ts'],
     ignores: ['src/server/**/*.test.ts'],
     rules: {
       'no-restricted-syntax': ['error', ...guards({ clock: true, dynamicBans: ['web'] })],
     },
-  },
-  {
-    // The Clock implementation is the one server file that may read the system clock.
-    files: ['src/server/**/clock.ts'],
-    rules: { 'no-restricted-syntax': ['error', ...guards({ dynamicBans: ['web'] })] },
   },
   {
     // main.ts is the composition root: it may read import.meta and the system clock.
@@ -150,9 +145,15 @@ export default tseslint.config(
   },
   {
     files: ['src/shared/**/*.ts'],
+    ignores: ['src/shared/**/*.test.ts'],
     rules: {
-      'no-restricted-syntax': ['error', ...guards({ dynamicBans: ['server', 'web'] })],
+      'no-restricted-syntax': ['error', ...guards({ clock: true, dynamicBans: ['server', 'web'] })],
     },
+  },
+  {
+    // The Clock implementation is the one file that may read the system clock.
+    files: ['src/shared/clock.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...guards({ dynamicBans: ['server', 'web'] })] },
   },
   {
     // scripts/ may read import.meta, and the Clock rule does not apply to it.

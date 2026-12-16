@@ -94,7 +94,8 @@ const cases: LintCase[] = [
   // Clock
   { key: 'clock-server', fixture: 'clock.violation', filePath: 'src/server/jobs/queue.ts' },
   { key: 'clock-main', fixture: 'clock.violation', filePath: 'src/server/main.ts' },
-  { key: 'clock-impl', fixture: 'clock.violation', filePath: 'src/server/clock.ts' },
+  { key: 'clock-impl', fixture: 'clock.violation', filePath: 'src/shared/clock.ts' },
+  { key: 'clock-shared', fixture: 'clock.violation', filePath: 'src/shared/other.ts' },
   { key: 'clock-test', fixture: 'clock.violation', filePath: 'src/server/jobs/queue.test.ts' },
   { key: 'clock-ok', fixture: 'clock.compliant', filePath: 'src/server/jobs/queue.ts' },
   // Snapshots
@@ -185,6 +186,10 @@ describe('ESLint clock rule', () => {
     expect(results['clock-main']?.messages).toContain(
       'Use the injected Clock instead of Date.now().',
     );
+  });
+
+  it('applies the clock rule to other src/shared files', () => {
+    expect(results['clock-shared']?.ruleIds).toContain(RESTRICTED_SYNTAX);
   });
 
   it('allows the Clock implementation and tests', () => {

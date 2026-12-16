@@ -4,7 +4,7 @@
 
 - Phase: 1
 - Current task: P1-03 — Dockerfile, Compose, Caddyfile, .env.example
-- Last updated: 2026-12-16 (tasks done: 4/161)
+- Last updated: 2026-12-16 (tasks done: 5/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 
