@@ -248,7 +248,7 @@
         "node -e \"const y=require('fs').readFileSync('compose.yaml','utf8'); if(!y.includes('service_completed_successfully')) process.exit(1)\"",
         "npm run lint"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P1-04",

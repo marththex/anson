@@ -1,0 +1,21 @@
+# Keep the build context small and keep secrets and local state out of images.
+.git
+.github
+node_modules
+dist
+coverage
+.anson-dev
+.env
+.env.*
+!.env.example
+*.log
+docs
+e2e
+evals
+test
+scripts
+.agents
+.kiro
+Dockerfile
+.dockerignore
+compose.yaml

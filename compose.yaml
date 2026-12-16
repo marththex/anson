@@ -1,0 +1,120 @@
+# Anson stack (design 17.3). Profiles: https (Caddy), whisper (speech to text), ollama (local models).
+# Ports are bound to 127.0.0.1. Postgres is not published. Read .env.example for every variable.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: anson_owner
+      POSTGRES_PASSWORD: '${POSTGRES_PASSWORD:-anson}'
+      POSTGRES_DB: anson
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U anson_owner -d anson']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # no ports: reachable only on the compose network
+
+  migrate:
+    image: ${ANSON_IMAGE:-ghcr.io/marththex/anson}:${ANSON_VERSION:-latest}
+    build: .
+    command: ['node', 'dist/server/main.js', 'migrate']
+    environment:
+      DATABASE_URL: 'postgres://anson_owner:${POSTGRES_PASSWORD:-anson}@postgres:5432/anson'
+    volumes:
+      - anson-data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: 'no'
+
+  anson:
+    image: ${ANSON_IMAGE:-ghcr.io/marththex/anson}:${ANSON_VERSION:-latest}
+    build: .
+    environment:
+      ANSON_DATABASE_URL: postgres://anson_app@postgres:5432/anson # password comes from the secrets file
+      ANSON_PUBLIC_URL: ${ANSON_PUBLIC_URL:-http://localhost:${ANSON_PORT:-3000}}
+      ANSON_TRUST_PROXY: ${ANSON_CADDY_IP:-172.30.77.10} # the Caddy container's fixed address; nothing else is trusted
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      ANSON_ALLOWED_HOSTS: ${ANSON_ALLOWED_HOSTS:-}
+      HTTP_PROXY: ${HTTP_PROXY:-}
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      NO_PROXY: ${NO_PROXY:-}
+    ports:
+      - '127.0.0.1:${ANSON_PORT:-3000}:3000'
+    volumes:
+      - anson-data:/data
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  caddy:
+    profiles: ['https']
+    image: caddy:2-alpine
+    # Fail with a clear message when ANSON_DOMAIN is empty, instead of Caddy's generic parse error.
+    command:
+      - sh
+      - -c
+      - 'test -n "$$ANSON_DOMAIN" || { echo "ANSON_DOMAIN must be set for the https profile" >&2; exit 1; }; exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile'
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    environment:
+      ANSON_DOMAIN: '${ANSON_DOMAIN:-}' # required by the https profile; empty makes Caddy refuse to start
+    networks:
+      default:
+        ipv4_address: '${ANSON_CADDY_IP:-172.30.77.10}'
+    depends_on:
+      - anson
+
+  whisper:
+    profiles: ['whisper']
+    image: ghcr.io/speaches-ai/speaches:latest-cpu # verify tag when implementing Phase 7
+    volumes:
+      - whisper-cache:/root/.cache/huggingface
+
+  ollama:
+    profiles: ['ollama']
+    image: ollama/ollama
+    environment:
+      OLLAMA_CONTEXT_LENGTH: '32768'
+    volumes:
+      - ollama:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+volumes:
+  pgdata: {}
+  anson-data: {}
+  caddy-data: {}
+  whisper-cache: {}
+  ollama: {}
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: '${ANSON_SUBNET:-172.30.77.0/24}'

@@ -1,0 +1,8 @@
+# Reverse proxy for the https profile (design 17.3). Caddy is the only way to expose Anson beyond
+# 127.0.0.1. Set ANSON_DOMAIN in .env to a public domain (automatic Let's Encrypt certificate)
+# or to a LAN name. For a LAN name that no public CA can issue for, uncomment `tls internal`
+# below and trust Caddy's local root CA on each client.
+{$ANSON_DOMAIN} {
+	# tls internal
+	reverse_proxy anson:3000
+}
