@@ -1,0 +1,2 @@
+import { handler } from '../web/page.js';
+export const h = handler;

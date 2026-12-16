@@ -1,0 +1,2 @@
+import { APP_NAME } from '../../shared/index.js';
+export const page = () => APP_NAME;

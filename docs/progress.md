@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 1
-- Current task: P1-02 — ESLint boundary and guard rules (imports, import.meta, clock, snapshots)
-- Last updated: 2026-12-16 (tasks done: 3/161)
+- Current task: P1-03 — Dockerfile, Compose, Caddyfile, .env.example
+- Last updated: 2026-12-16 (tasks done: 4/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

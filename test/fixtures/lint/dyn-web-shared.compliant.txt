@@ -1,0 +1,2 @@
+export const Page = () => import('../../shared/server-utils.js');
+export const x = Page;

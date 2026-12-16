@@ -1,0 +1,2 @@
+import { page } from '../web/page.js';
+export const s = page;

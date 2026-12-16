@@ -14,6 +14,51 @@ const typedFiles = [
   'scripts/**/*.{ts,tsx}',
 ];
 
+// Guards for no-restricted-syntax. Flat config replaces a rule's options per block, so each block
+// builds its full list with guards(). Known limits: Date.now() reached through an alias such as
+// `globalThis.Date.now()` or `Date['now']()` is not caught; dynamic imports built from template
+// strings are not checked.
+const exportDefault = { selector: 'ExportDefaultDeclaration', message: 'Use named exports.' };
+const snapshotGuard = {
+  selector: 'MemberExpression[property.name=/^toMatch(Inline)?Snapshot$/]',
+  message: 'Snapshot tests are banned. Assert on behavior instead.',
+};
+const importMetaGuard = {
+  selector: "MetaProperty[meta.name='import'][property.name='meta']",
+  message: 'import.meta is allowed only in src/server/main.ts and scripts/.',
+};
+const clockGuards = [
+  {
+    selector: "CallExpression[callee.object.name='Date'][callee.property.name='now']",
+    message: 'Use the injected Clock instead of Date.now().',
+  },
+  {
+    selector: "NewExpression[callee.name='Date'][arguments.length=0]",
+    message: 'Use the injected Clock instead of new Date().',
+  },
+];
+// Dynamic import() is not seen by no-restricted-imports, so it gets its own selector. The regex
+// matches a path segment named after the side, such as '../../server/x', '../server', or '@/web', but not 'server-utils'.
+function dynamicImportGuard(side) {
+  return {
+    selector: `ImportExpression[source.value=/(^|[^A-Za-z0-9_-])${side}($|[^A-Za-z0-9_-])/]`,
+    message: `Dynamic import of src/${side} is restricted from this layer.`,
+  };
+}
+
+/**
+ * @param {{ importMeta?: boolean, clock?: boolean, dynamicBans?: string[] }} options
+ */
+function guards({ importMeta = true, clock = false, dynamicBans = [] } = {}) {
+  return [
+    exportDefault,
+    snapshotGuard,
+    ...(importMeta ? [importMetaGuard] : []),
+    ...(clock ? clockGuards : []),
+    ...dynamicBans.map(dynamicImportGuard),
+  ];
+}
+
 // Config files are the only place default exports are allowed.
 const configFiles = [
   'eslint.config.js',
@@ -64,11 +109,59 @@ export default tseslint.config(
     rules: {
       '@typescript-eslint/consistent-type-definitions': ['error', 'interface'],
       '@typescript-eslint/no-explicit-any': 'error',
+      'no-restricted-syntax': ['error', ...guards()],
+    },
+  },
+  {
+    files: ['**/*.{js,mjs,cjs}'],
+    rules: { 'no-restricted-syntax': ['error', importMetaGuard] },
+  },
+  {
+    // Server code takes time from the Clock. Tests may use the real clock, and the Clock
+    // implementation (src/server/**/clock.ts) is where it is read.
+    files: ['src/server/**/*.ts'],
+    ignores: ['src/server/**/*.test.ts'],
+    rules: {
+      'no-restricted-syntax': ['error', ...guards({ clock: true, dynamicBans: ['web'] })],
+    },
+  },
+  {
+    // The Clock implementation is the one server file that may read the system clock.
+    files: ['src/server/**/clock.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...guards({ dynamicBans: ['web'] })] },
+  },
+  {
+    // main.ts is the composition root: it may read import.meta and the system clock.
+    files: ['src/server/main.ts'],
+    rules: {
       'no-restricted-syntax': [
         'error',
-        { selector: 'ExportDefaultDeclaration', message: 'Use named exports.' },
+        ...guards({ importMeta: false, clock: true, dynamicBans: ['web'] }),
       ],
     },
+  },
+  {
+    files: ['src/server/**/*.test.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...guards({ dynamicBans: ['web'] })] },
+  },
+  {
+    files: ['src/web/**/*.{ts,tsx}'],
+    rules: { 'no-restricted-syntax': ['error', ...guards({ dynamicBans: ['server'] })] },
+  },
+  {
+    files: ['src/shared/**/*.ts'],
+    rules: {
+      'no-restricted-syntax': ['error', ...guards({ dynamicBans: ['server', 'web'] })],
+    },
+  },
+  {
+    // scripts/ may read import.meta, and the Clock rule does not apply to it.
+    files: ['scripts/**/*.{ts,tsx}'],
+    rules: { 'no-restricted-syntax': ['error', ...guards({ importMeta: false })] },
+  },
+  {
+    files: ['scripts/**/*.{js,mjs,cjs}'],
+    rules: { 'no-restricted-syntax': 'off' },
   },
   {
     files: configFiles.map((name) => `**/${name}`),
@@ -85,11 +178,20 @@ export default tseslint.config(
     rules: jsxA11y.flatConfigs.recommended.rules,
   },
   {
+    // Segment-based groups: '**/server' catches a bare directory import; the '/**' form catches
+    // subpaths.
     files: ['src/web/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': [
         'error',
-        { patterns: [{ group: ['**/server/**'], message: 'Web code cannot import src/server.' }] },
+        {
+          patterns: [
+            {
+              group: ['**/server', '**/server/**'],
+              message: 'Web code cannot import src/server.',
+            },
+          ],
+        },
       ],
     },
   },
@@ -98,7 +200,11 @@ export default tseslint.config(
     rules: {
       'no-restricted-imports': [
         'error',
-        { patterns: [{ group: ['**/web/**'], message: 'Server code cannot import src/web.' }] },
+        {
+          patterns: [
+            { group: ['**/web', '**/web/**'], message: 'Server code cannot import src/web.' },
+          ],
+        },
       ],
     },
   },
@@ -109,7 +215,10 @@ export default tseslint.config(
         'error',
         {
           patterns: [
-            { group: ['**/server/**', '**/web/**'], message: 'src/shared imports neither side.' },
+            {
+              group: ['**/server', '**/server/**', '**/web', '**/web/**'],
+              message: 'src/shared imports neither side.',
+            },
           ],
         },
       ],

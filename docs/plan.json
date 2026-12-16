@@ -208,7 +208,7 @@
         "npm test -- scripts/lint-rules",
         "npm run lint"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P1-03",

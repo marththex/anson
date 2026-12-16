@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Usage: .agents/approve.sh <task-id> "<conventional commit message>"
+# Usage: .agents/approve.sh <task-id> "<conventional commit message>" [paths...]
+# With paths, only those plus the bookkeeping files are staged (for parallel tasks).
 # Marks the task done in docs/plan.json, records it in batch-status and progress, and commits (signed off).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-id="$1"; msg="$2"
+id="$1"; msg="$2"; shift 2
 node -e '
 const fs=require("fs");const id=process.argv[1];
 const p=JSON.parse(fs.readFileSync("docs/plan.json","utf8"));
@@ -20,6 +21,10 @@ s=s.replace(/- Current task: .*/,"- Current task: "+(next?next.id+" — "+next.t
 s=s.replace(/- Last updated: .*/,"- Last updated: "+new Date().toISOString().slice(0,10)+" (tasks done: "+done+"/"+p.tasks.length+")");
 fs.writeFileSync("docs/progress.md",s);
 ' "$id"
-git add -A
+if [ "$#" -gt 0 ]; then
+  git add -- "$@" docs/plan.json docs/progress.md docs/decisions.md .agents/batch-status.json .agents/reviews/"$id"-*
+else
+  git add -A
+fi
 git commit -s -q -m "$msg" -m "Task: $id"
 git log --oneline -1

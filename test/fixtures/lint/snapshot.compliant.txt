@@ -1,0 +1,4 @@
+import { expect, it } from '@jest/globals';
+it('renders the title', () => {
+  expect(render()).toBe('Anson');
+});

@@ -1,0 +1,4 @@
+import { expect, it } from '@jest/globals';
+it('renders', () => {
+  expect(render()).toMatchInlineSnapshot('"Anson"');
+});

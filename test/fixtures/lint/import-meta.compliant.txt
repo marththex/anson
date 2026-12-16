@@ -1,0 +1,2 @@
+export const dir = process.cwd();
+export const x = 1;
