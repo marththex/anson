@@ -1,5 +1,9 @@
 import path from 'node:path';
+import { inspect } from 'node:util';
+import Fastify from 'fastify';
+import { Writable } from 'node:stream';
 import { ConfigError, loadConfig, parseConfig } from './config.js';
+import { createLoggerOptions } from './logging.js';
 
 const CWD = path.resolve('work');
 
@@ -89,15 +93,15 @@ describe('parseConfig defaults', () => {
     expect(good({ ...empty, NODE_ENV: 'production' }).host).toBe('0.0.0.0');
   });
 
-  it('passes through database and secret overrides', () => {
+  it('passes through database URLs as secret values and does not hold the key or password', () => {
     const c = good({
       DATABASE_URL: 'postgres://owner@localhost/anson',
       ANSON_DB_PASSWORD: 'pw',
       ANSON_ENCRYPTION_KEY: 'key',
     });
-    expect(c.databaseUrl).toBe('postgres://owner@localhost/anson');
-    expect(c.dbPassword).toBe('pw');
-    expect(c.encryptionKey).toBe('key');
+    expect(c.databaseUrl?.reveal()).toBe('postgres://owner@localhost/anson');
+    expect('dbPassword' in c).toBe(false);
+    expect('encryptionKey' in c).toBe(false);
   });
 });
 
@@ -172,5 +176,51 @@ describe('parseConfig failures', () => {
   it('loadConfig throws a ConfigError and otherwise returns the config', () => {
     expect(() => loadConfig({ PORT: '0' })).toThrow(ConfigError);
     expect(loadConfig({ PORT: '4000' }).port).toBe(4000);
+  });
+});
+
+describe('a successful config holds no readable secret', () => {
+  const SECRETS = {
+    ANSON_ENCRYPTION_KEY: 'ENCKEY-LEAK-1234567890',
+    ANSON_DB_PASSWORD: 'DBPASS-LEAK-1234567890',
+    DATABASE_URL: 'postgres://owner:OWNERPW-LEAK@localhost/anson',
+    ANSON_DATABASE_URL: 'postgres://anson_app:APPPW-LEAK@localhost/anson',
+    ANSON_SETUP_CODE: 'SETUP-LEAK',
+    HTTPS_PROXY: 'http://user:PROXYPW-LEAK@proxy.local:3128',
+    HTTP_PROXY: 'http://user:PROXYPW2-LEAK@proxy.local:3128',
+  };
+
+  function expectNoLeak(text: string): void {
+    expect(text).not.toContain('LEAK');
+  }
+
+  it('hides values from JSON.stringify, util.inspect and string interpolation', () => {
+    const c = good(SECRETS);
+    expectNoLeak(JSON.stringify(c));
+    expectNoLeak(inspect(c, { depth: 6 }));
+    // Template interpolation of a SecretValue (typed away because lint forbids it for objects).
+    const interpolate = (v: unknown): string => `${v as string}`;
+    expectNoLeak(
+      `${interpolate(c.databaseUrl)} ${interpolate(c.runtimeDatabaseUrl)} ${interpolate(c.setupCode)}`,
+    );
+    expectNoLeak(String(c.httpsProxy) + String(c.httpProxy));
+    expectNoLeak(JSON.stringify(parseConfig(SECRETS, { cwd: CWD })));
+    expect(c.runtimeDatabaseUrl?.reveal()).toContain('APPPW-LEAK');
+  });
+
+  it('keeps secrets out of logger.info({ config }) output', async () => {
+    const chunks: string[] = [];
+    const stream = new Writable({
+      write(chunk: Buffer, _enc, cb) {
+        chunks.push(chunk.toString());
+        cb();
+      },
+    });
+    const app = Fastify({ logger: createLoggerOptions('info', stream) });
+    app.log.info({ config: good(SECRETS) }, 'config loaded');
+    await app.close();
+    const output = chunks.join('');
+    expect(output).toContain('config loaded');
+    expectNoLeak(output);
   });
 });

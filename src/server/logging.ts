@@ -1,27 +1,18 @@
 import type { Writable } from 'node:stream';
 import { LogController, type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import type { LogLevel } from './config.js';
+import { REDACTED_HEADERS, SECRET_KEY_PATHS } from './security/redaction-paths.js';
 
-/** Header names whose values must never reach a log line or error output. */
-export const REDACTED_HEADERS = [
-  'authorization',
-  'cookie',
-  'set-cookie',
-  'x-api-key',
-  'proxy-authorization',
-] as const;
+export { REDACTED_HEADERS };
 
 export const REDACTED_PLACEHOLDER = '[Redacted]';
-
-/** Wildcard secret-bearing keys (design 9.6), one level deep. */
-const SECRET_KEYS = ['*.secret', '*.password', '*.token'];
 
 const HEADER_PARENTS = ['', 'req.', 'res.', 'request.', 'response.', '*.'];
 
 /** Paths pino redacts, covering headers wherever a caller nests them. */
 export const REDACT_PATHS: string[] = HEADER_PARENTS.flatMap((parent) =>
   REDACTED_HEADERS.map((h) => `${parent}headers["${h}"]`),
-).concat(SECRET_KEYS);
+).concat(SECRET_KEY_PATHS);
 
 /** Fastify's own pino logger options type, with the level narrowed and a stream for tests. */
 export type LoggerOptions = Exclude<FastifyServerOptions['logger'], boolean | undefined> & {

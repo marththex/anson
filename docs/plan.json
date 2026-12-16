@@ -544,7 +544,7 @@
       "verify": [
         "npm test -- src/server/security"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P1-12",

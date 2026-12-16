@@ -2,6 +2,7 @@ import { isIP } from 'node:net';
 import path from 'node:path';
 import { z } from 'zod';
 import { err, ok, type FieldError, type Result } from '../shared/index.js';
+import { SecretValue } from './security/secret-value.js';
 
 export type CookieSecure = 'always' | 'auto' | 'never';
 
@@ -11,24 +12,25 @@ export type LogLevel = (typeof LOG_LEVELS)[number];
 export interface Config {
   port: number;
   host: string;
-  databaseUrl?: string;
-  runtimeDatabaseUrl?: string;
+  /** Owner connection URL (carries a password). */
+  databaseUrl?: SecretValue;
+  /** Runtime connection URL (carries a password). */
+  runtimeDatabaseUrl?: SecretValue;
   /** Absolute directory holding the secrets file. */
   dataDir: string;
   publicUrl: string;
-  encryptionKey?: string;
-  dbPassword?: string;
   cookieSecure: CookieSecure;
   worker: boolean;
   caBundle?: string;
-  httpsProxy?: string;
-  httpProxy?: string;
+  /** Proxy URLs can carry credentials. */
+  httpsProxy?: SecretValue;
+  httpProxy?: SecretValue;
   noProxy?: string;
   chromiumPath?: string;
   logLevel: LogLevel;
   allowedHosts: string[];
   trustProxy: string[];
-  setupCode?: string;
+  setupCode?: SecretValue;
   setupCodeFile?: string;
 }
 
@@ -213,16 +215,16 @@ export function parseConfig(
     allowedHosts: e.ANSON_ALLOWED_HOSTS,
     trustProxy: e.ANSON_TRUST_PROXY,
   };
-  if (e.DATABASE_URL !== undefined) config.databaseUrl = e.DATABASE_URL;
-  if (e.ANSON_DATABASE_URL !== undefined) config.runtimeDatabaseUrl = e.ANSON_DATABASE_URL;
-  if (e.ANSON_ENCRYPTION_KEY !== undefined) config.encryptionKey = e.ANSON_ENCRYPTION_KEY;
-  if (e.ANSON_DB_PASSWORD !== undefined) config.dbPassword = e.ANSON_DB_PASSWORD;
+  if (e.DATABASE_URL !== undefined) config.databaseUrl = new SecretValue(e.DATABASE_URL);
+  if (e.ANSON_DATABASE_URL !== undefined)
+    config.runtimeDatabaseUrl = new SecretValue(e.ANSON_DATABASE_URL);
+  // ANSON_ENCRYPTION_KEY and ANSON_DB_PASSWORD are read by ensureSecrets(), not held here.
   if (e.ANSON_CA_BUNDLE !== undefined) config.caBundle = e.ANSON_CA_BUNDLE;
-  if (e.HTTPS_PROXY !== undefined) config.httpsProxy = e.HTTPS_PROXY;
-  if (e.HTTP_PROXY !== undefined) config.httpProxy = e.HTTP_PROXY;
+  if (e.HTTPS_PROXY !== undefined) config.httpsProxy = new SecretValue(e.HTTPS_PROXY);
+  if (e.HTTP_PROXY !== undefined) config.httpProxy = new SecretValue(e.HTTP_PROXY);
   if (e.NO_PROXY !== undefined) config.noProxy = e.NO_PROXY;
   if (e.CHROMIUM_PATH !== undefined) config.chromiumPath = e.CHROMIUM_PATH;
-  if (e.ANSON_SETUP_CODE !== undefined) config.setupCode = e.ANSON_SETUP_CODE;
+  if (e.ANSON_SETUP_CODE !== undefined) config.setupCode = new SecretValue(e.ANSON_SETUP_CODE);
   if (e.ANSON_SETUP_CODE_FILE !== undefined) config.setupCodeFile = e.ANSON_SETUP_CODE_FILE;
   return ok(config);
 }

@@ -4,7 +4,7 @@
 
 - Phase: 1
 - Current task: P1-10 — Static checks: compose and workflow lint tests, prod-deps check, quick-start check, smoke script
-- Last updated: 2026-12-16 (tasks done: 9/161)
+- Last updated: 2026-12-16 (tasks done: 10/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 
