@@ -36,3 +36,6 @@
 - Design D4-M1 (open after the 4-round cap): `probeContext` stores the truncated `usage.input` as the server window, but Ollama reports about window/2 + 2 when it truncates. Fix carried into the plan: after a failed probe, step down (75%, 50%, 25%), store the first passing size as "at least N", and make the unit-test fake mimic `window/2 + 2`. Does not affect Definition-of-done flows.
 - Design D4-L1 to D4-L3: minor wording and per-tier flag issues, see `.agents/reviews/design-review.md` (round 4).
 - Host Ollama still runs at a 16384-token context (`OLLAMA_CONTEXT_LENGTH=32768` set for the user on 2026-12-16; takes effect after Ollama restarts). The e2e config matches it; users are told to set `OLLAMA_CONTEXT_LENGTH>=32768`.
+- P1-03 review: `docker compose run` and host bind mounts hung once on this host (Docker Desktop file sharing?). Check at the Phase 1 gate's Docker smoke test.
+- P1-03 LOWs open: a custom CA bundle can't be set through Compose; the ollama and whisper images are unpinned; the `scripts/` dockerignore entry must allow `copy-ort` when it lands.
+- P1-02 LOW open: the `**/server` and `**/web` import patterns can match package subpaths such as `react-dom/server`.

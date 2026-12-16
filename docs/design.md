@@ -1415,7 +1415,7 @@ services:
     image: caddy:2-alpine
     ports: ["80:80","443:443"]
     volumes: ["./docker/Caddyfile:/etc/caddy/Caddyfile:ro", caddy-data:/data]
-    environment: { ANSON_DOMAIN: "${ANSON_DOMAIN:?set ANSON_DOMAIN}" }
+    environment: { ANSON_DOMAIN: "${ANSON_DOMAIN:-}"   # empty is rejected by the caddy entrypoint wrapper; `:?` would break non-https commands because Compose interpolates inactive profiles }
     networks: { default: { ipv4_address: "${ANSON_CADDY_IP:-172.30.77.10}" } }
     depends_on: [anson]
   whisper:
