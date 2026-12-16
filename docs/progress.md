@@ -39,3 +39,6 @@
 - P1-03 review: `docker compose run` and host bind mounts hung once on this host (Docker Desktop file sharing?). Check at the Phase 1 gate's Docker smoke test.
 - P1-03 LOWs open: a custom CA bundle can't be set through Compose; the ollama and whisper images are unpinned; the `scripts/` dockerignore entry must allow `copy-ort` when it lands.
 - P1-02 LOW open: the `**/server` and `**/web` import patterns can match package subpaths such as `react-dom/server`.
+- Docker on this host: an image pull (busybox) and a Compose bind mount each hung once during reviews. Test pull and bind-mount behavior before the Phase 1 gate's smoke run. Leftover test volumes `p103rev_*` from the P1-03 review should be removed then.
+- P1-10 LOWs: the smoke script refuses to run if `.env` exists; the restore step's `down -v` relies on `COMPOSE_PROJECT_NAME`; the backup bind mount is unverified on Windows.
+- P1-11 LOWs: four or more levels of JSON escaping and a header value on the next line are not masked by `redact()`; no AAD or keyring for AES-GCM; Windows can't test the 0600 mode (Linux CI does).
