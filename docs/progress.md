@@ -2,9 +2,9 @@
 
 ## Current state
 
-- Phase: design (setup done)
-- Current task: design loop, round 1
-- Last updated: 2026-12-15
+- Phase: plan
+- Current task: planner step
+- Last updated: 2026-12-16
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 
@@ -26,10 +26,13 @@
 | Phase | Status |
 |---|---|
 | Setup | done |
-| Design | in progress |
-| Plan | todo |
+| Design | done (4 rounds; final verdict 0 HIGH, 1 MEDIUM, 3 LOW) |
+| Plan | in progress |
 | 1 – 8 | todo |
 
 ## Known issues
 
 - Docker is not installed, so the Docker smoke test (part of every phase gate and the Definition of done) can't run yet.
+- Design D4-M1 (open after the 4-round cap): `probeContext` stores the truncated `usage.input` as the server window, but Ollama reports about window/2 + 2 when it truncates. Fix carried into the plan: after a failed probe, step down (75%, 50%, 25%), store the first passing size as "at least N", and make the unit-test fake mimic `window/2 + 2`. Does not affect Definition-of-done flows.
+- Design D4-L1 to D4-L3: minor wording and per-tier flag issues, see `.agents/reviews/design-review.md` (round 4).
+- Host Ollama runs at a 16384-token context. The e2e config matches it; users are told to set `OLLAMA_CONTEXT_LENGTH>=32768`.
