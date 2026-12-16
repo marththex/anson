@@ -1,0 +1,97 @@
+# AGENTS.md
+
+Guidance for coding agents and contributors working on Anson, an open-source, self-hosted agentic scrum master. Keep this file current when the rules or commands change.
+
+## What Anson is
+
+A self-hosted scrum board with an AI assistant ("Anson") that manages the board and drafts work for people to approve. Principles: people steer; the UI is simple; tested code computes every metric; everything Anson does is visible and reversible; any OpenAI-compatible model provider works through configuration only; data stays on the host by default.
+
+## Stack
+
+- Node 24 in production and Docker; the host used for development has Node 22.16. `package.json` has `engines.node >=22`.
+- TypeScript (strict, ESM, NodeNext on the server, Bundler on the web).
+- Fastify 5 (REST, SSE, static files), PostgreSQL with `pg` and hand-written SQL (no ORM), Zod 4 for schemas.
+- React 19 with Vite 8, React Router 7, TanStack Query, dnd-kit, d3-scale and d3-shape for charts.
+- Tests: Jest 30 with `@swc/jest`, React Testing Library, Playwright for end-to-end and accessibility checks.
+- Tooling: ESLint 9 flat config (typescript-eslint, react-hooks, jsx-a11y), Prettier 3.
+- Pinned versions are in `package.json` and `docs/design.md` section 1. Do not switch to `latest` tags. Check a new dependency's `engines` before adding it, and make sure it installs on Node 22 and 24.
+
+## Repository layout
+
+Single npm package (no workspaces). Boundaries are enforced by the tsconfig includes and ESLint `no-restricted-imports`.
+
+- `src/shared/`: Zod schemas, command input types, `Result`, shared constants. Imports neither server nor web code.
+- `src/server/`: Fastify app, command layer (the only write path for board data), DB, auth, providers, Anson agent, metrics, jobs, retro, voice. Entry point `src/server/main.ts`.
+- `src/web/`: React UI. Entry point `src/web/main.tsx`. Cannot import `src/server`.
+- `test/support/`: Jest support files (jsdom stubs, CSS stub). Later: `test/integration/`, fake model server, test DB helper.
+- `e2e/`, `e2e/ollama/`, `evals/`: Playwright specs and eval suite (added in later phases).
+- `scripts/`: dev and maintenance scripts. `import.meta` is allowed here and in `main.ts`.
+- `migrations/`: forward-only, checksummed SQL files (added in Phase 1).
+- `docs/`: `BRIEF.md`, `requirements.md`, `design.md`, `plan.md` and `plan.json`, `decisions.md`, `progress.md`.
+
+## Commands
+
+- `npm run verify`: lint, typecheck, tests with coverage (80% global line threshold), and build. Run this before reporting work as done.
+- `npm run lint`: ESLint and Prettier check. `npm run format` fixes Prettier formatting.
+- `npm run typecheck`: `tsc --noEmit` for the server, web and test configs.
+- `npm test`, `npm run test:cov`: Jest (all projects) and Jest with coverage.
+- `npm run build`: server to `dist/server` (tsc), web to `dist/web` (Vite).
+- Scripts for later tasks exit 1 with "not implemented until P1-xx" until their task lands: `dev`, `dev:db`, `migrate`, `e2e`, `test:e2e:smoke`, `test:e2e:ollama`, `eval`, `seed:demo`, `check:prod-deps`. Do not work around them.
+
+## Code style
+
+- Named exports only. Config files (`eslint.config.js`, `jest.config.mjs`, `vite.config.ts`, `playwright.config.ts`) are the only exception.
+- `interface` for object shapes (`consistent-type-definitions`). Type aliases are fine for unions.
+- No `any`. Lint enforces this.
+- Expected failures return `Result` (`src/shared`), not exceptions. Throw only for bugs and unrecoverable states.
+- `no-floating-promises` is enforced: await or explicitly handle every promise.
+- Use `.js` import specifiers for relative imports in server and shared code (NodeNext). Jest maps them back to `.ts`.
+- No `import.meta` in code that Jest runs (it compiles to CommonJS). Read paths from `src/server/config.ts`, which uses `process.cwd()` and env overrides.
+- Do not use Node-24-only APIs, because the host runs Node 22: `URLPattern`, `RegExp.escape`, `Promise.try`, `Uint8Array.fromBase64`, `--experimental-strip-types`, `node:sqlite`.
+- Formatting: Prettier (single quotes, trailing commas, 100 columns). `.editorconfig` covers the rest.
+
+## Testing rules
+
+- Test behavior. No snapshot tests (`toMatchSnapshot` is banned).
+- Mock at module or HTTP boundaries (`jest.mock`, `undici` `MockAgent`). Do not mock internal functions of the unit under test.
+- Unit tests never call real model providers or any outside service. The eval suite (`npm run eval`) checks model quality and is not part of `verify`.
+- Integration tests use a real Postgres (embedded or `DATABASE_URL`) and are added in Phase 1.
+- Coverage: 80% global lines, merged across projects. `src/**/main.ts` and `src/web/main.tsx` are excluded.
+- Tests live next to the code (`*.test.ts`, `*.test.tsx`) or under `test/`.
+
+## React rules
+
+- Clean up effects: return a cleanup for timers, subscriptions, listeners and `EventSource`.
+- Ignore responses to requests that are no longer current (abort or check a request token), so an old response never overwrites a newer state.
+- Use React Testing Library queries by role and label. Accessibility checks (axe) run in Playwright.
+
+## Database rules
+
+- Migrations are numbered SQL files (`0001_init.sql`, ...). They only move forward and are checksummed. Never edit one that has been applied; add a new file instead.
+- The runtime role (`anson_app`) cannot DELETE. Archive or flag rows instead.
+- Every board write goes through the command layer, which takes the per-board lock first, and writes the audit or event row in the same transaction as the change it records.
+- Audit and event details hold only ids and counts, never free-form text.
+- Live updates use `pg_notify` inside the command transaction, so they fire only on commit.
+
+## Privacy and security rules
+
+- At default log levels, never log secrets, prompts, or model responses.
+- Redact auth headers (`Authorization`, `Cookie`, provider keys) in any log or error output.
+- Anonymous retro items carry no author, timestamp, or vote anywhere, including the database.
+- Cookies: HTTP-only, `SameSite=Lax`, `Secure` except on plain-HTTP loopback. CSRF token and Origin check on unsafe methods.
+- Secrets live in `${ANSON_DATA_DIR}/secrets.json` (mode 0600), never in the repo, env examples or logs.
+- Never commit `.env` files or `.anson-dev/` contents.
+
+## Open-source rules
+
+- Apache 2.0 `LICENSE`. Contributors sign off under the DCO with `git commit -s`.
+- Commits follow Conventional Commits (for example `feat(server): add setup code check`).
+- Do not add new top-level docs (`*.md`) unless the task asks for them.
+
+## Working from the plan
+
+- The build plan is `docs/plan.json` (machine-readable) and `docs/plan.md` (the same data). Find a task with `node -e "const p=require('./docs/plan.json');console.log(JSON.stringify(p.tasks.find(t=>t.id==='P1-01'),null,2))"`.
+- Each task lists its requirement IDs (`docs/requirements.md`), design sections (`docs/design.md`) and acceptance criteria. Read only the referenced sections.
+- Record every assumption or decision in `docs/decisions.md` (date, decision, one-line reason).
+- Update `docs/progress.md` and `docs/plan.json` status only when the orchestrator asks. Do not edit them as part of an ordinary task.
+- Verify by running things: tests, the built app, and the UI in a browser. Reading code is not verification.

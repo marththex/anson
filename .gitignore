@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+.anson-dev/
+.agents/screenshots/
+playwright-report/
+test-results/
+blob-report/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+Thumbs.db

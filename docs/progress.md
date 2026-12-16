@@ -2,9 +2,9 @@
 
 ## Current state
 
-- Phase: plan
-- Current task: planner step
-- Last updated: 2026-12-16
+- Phase: 1
+- Current task: P1-02 — ESLint boundary and guard rules (imports, import.meta, clock, snapshots)
+- Last updated: 2026-12-16 (tasks done: 1/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 
@@ -27,8 +27,9 @@
 |---|---|
 | Setup | done |
 | Design | done (4 rounds; final verdict 0 HIGH, 1 MEDIUM, 3 LOW) |
-| Plan | in progress |
-| 1 – 8 | todo |
+| Plan | done (161 tasks) |
+| 1 | in progress |
+| 2 – 8 | todo |
 
 ## Known issues
 

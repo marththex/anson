@@ -1,0 +1,10 @@
+dist
+coverage
+node_modules
+package-lock.json
+.anson-dev
+.agents
+.kiro
+docs
+playwright-report
+test-results
