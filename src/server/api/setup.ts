@@ -28,7 +28,7 @@ const BAD_CODE = 'The setup code is not correct.';
 
 const noControl = (v: string): boolean => !hasControlCharacter(v);
 
-const adminFields = z.strictObject({
+export const adminFields = z.strictObject({
   displayName: z.string().trim().min(1).max(200).refine(noControl),
   // Case-insensitive: typed in any case, stored lower-case.
   username: z

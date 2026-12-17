@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 1
-- Current task: P1-20 — Invite links and password-reset links
-- Last updated: 2026-12-17 (tasks done: 20/161)
+- Current task: P1-21 — Admin user management and own-account endpoints
+- Last updated: 2026-12-17 (tasks done: 21/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

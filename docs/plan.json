@@ -875,7 +875,7 @@
       "verify": [
         "npx jest test/integration/invites"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P1-21",
@@ -903,7 +903,8 @@
       "acceptance": [
         "`GET /api/admin/users`, `PATCH /api/admin/users/:id` (role, display name, active); users are deactivated, never deleted; the last active Admin cannot be demoted or deactivated (409 `last_admin`); every change writes an audit row with ids only; non-admins get 403.",
         "`POST /api/auth/password` needs the current password, revokes the user's other sessions; `GET /api/auth/sessions` lists own sessions, `POST /api/auth/sessions/:id/revoke` revokes only own sessions (another user's id returns 404); display name change.",
-        "All routes need the CSRF token (tested) and the session hook."
+        "All routes need the CSRF token (tested) and the session hook.",
+        "Deactivating a user (or demoting an admin) in the same transaction consumes every unused invite link that user created and every open reset link for that user; an integration test shows an admin-role invite created by a since-deactivated admin no longer works (P1-20 review A, L1)."
       ],
       "verify": [
         "npx jest test/integration/users"

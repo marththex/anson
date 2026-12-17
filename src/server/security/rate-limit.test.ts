@@ -30,6 +30,7 @@ describe('limits table (design 5.3)', () => {
       ansonMessage: { max: 20, windowMs: 60_000 },
       transcribe: { max: 10, windowMs: 60_000 },
       tokenUse: { max: 10, windowMs: 900_000 },
+      tokenPreview: { max: 60, windowMs: 900_000 },
     });
   });
 
@@ -209,6 +210,7 @@ describe('named per-route limits', () => {
     ['transcribe', 10, 'user'],
     ['ansonMessage', 20, 'user'],
     ['tokenUse', 10, 'ip'],
+    ['tokenPreview', 60, 'ip'],
     ['setupAdmin', 5, 'ip'],
     ['login', 10, 'ip'],
   ] as const)('applies %s at %i per window, keyed by %s', async (name, max, keyedBy) => {

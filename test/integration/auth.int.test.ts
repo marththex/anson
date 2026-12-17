@@ -927,6 +927,11 @@ describe('the real route table', () => {
         'POST /api/auth/logout',
         'POST /api/setup/admin',
         'PUT /api/setup/wizard',
+        'POST /api/invites/:token/accept',
+        'POST /api/auth/reset/:token',
+        'POST /api/admin/invites',
+        'POST /api/admin/invites/:id/revoke',
+        'POST /api/admin/users/:id/reset-link',
       ]),
     );
 
@@ -936,7 +941,12 @@ describe('the real route table', () => {
       expect(PRE_SESSION_ENDPOINTS).toContainEqual({ method: route.method, url: route.url });
     }
     expect(preSession.map((r) => r.url)).toEqual(
-      expect.arrayContaining(['/api/auth/login', '/api/setup/admin']),
+      expect.arrayContaining([
+        '/api/auth/login',
+        '/api/setup/admin',
+        '/api/invites/:token/accept',
+        '/api/auth/reset/:token',
+      ]),
     );
 
     for (const route of unsafe) {

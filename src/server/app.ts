@@ -8,10 +8,13 @@ import { commandError } from '../shared/errors.js';
 import { errorBody, handleError } from './api/errors.js';
 import { registerAuthRoutes } from './api/auth.js';
 import { registerHealthRoute } from './api/health.js';
+import { registerInviteRoutes } from './api/invites.js';
+import { registerResetRoutes } from './api/resets.js';
 import { registerSetupRoutes } from './api/setup.js';
 import type { HealthProbe } from './api/health.js';
 import { registerSessionHook } from './auth/hook.js';
 import type { AuthService } from './auth/hook.js';
+import { LINK_GONE_MESSAGE } from './auth/link-token.js';
 import { createSetupCode } from './auth/setup-code.js';
 import type { SetupCode } from './auth/setup-code.js';
 import type { LogLevel } from './config.js';
@@ -63,6 +66,18 @@ function requestIdFor(request: { headers: IncomingHttpHeaders }): string {
     : randomUUID();
 }
 
+const LINK_TOKEN_ROUTES: readonly { method: string; path: RegExp }[] = [
+  { method: 'GET', path: /^\/api\/invites\/[^/]*$/ },
+  { method: 'POST', path: /^\/api\/invites\/[^/]*\/accept$/ },
+  { method: 'POST', path: /^\/api\/auth\/reset\/[^/]*$/ },
+];
+
+/** The invite preview, invite accept and reset-use routes, judged by the raw path. */
+function isLinkTokenRoute(method: string, url: string): boolean {
+  const pathOnly = url.split('?')[0] ?? '';
+  return LINK_TOKEN_ROUTES.some((r) => r.method === method && r.path.test(pathOnly));
+}
+
 function isApiPath(url: string): boolean {
   const pathOnly = url.split('?')[0] ?? '';
   return pathOnly === '/api' || pathOnly.startsWith('/api/');
@@ -81,6 +96,15 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     frameworkErrors: (error, request, reply) => {
       void reply.header(REQUEST_ID_HEADER, request.id);
       applyBaseSecurityHeaders(request, reply);
+      // A link with trailing junk (too long for a route parameter, or badly percent-encoded) is a
+      // dead link like any other, not a malformed request.
+      if (isLinkTokenRoute(request.method, request.url)) {
+        void reply.header('cache-control', 'no-store');
+        void (reply as FastifyReply)
+          .status(410)
+          .send(errorBody(commandError('gone', LINK_GONE_MESSAGE), request.id));
+        return;
+      }
       const body = errorBody(
         commandError('validation_failed', 'The request is not valid.'),
         request.id,
@@ -135,6 +159,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   if (deps.auth) {
     registerAuthRoutes(app, deps.auth);
     registerSetupRoutes(app, deps.auth, deps.setupCode ?? createSetupCode(null));
+    const links = { policy, publicUrl: deps.publicUrl ?? DEFAULT_PUBLIC_URL };
+    registerInviteRoutes(app, deps.auth, links);
+    registerResetRoutes(app, deps.auth, links);
   }
 
   if (webRoot !== undefined) {

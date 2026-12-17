@@ -23,6 +23,8 @@ export const LIMITS = {
   transcribe: { max: 10, windowMs: MINUTE },
   /** Reset and invite accept, per IP. */
   tokenUse: { max: 10, windowMs: 15 * MINUTE },
+  /** Invite preview, per IP, in a bucket of its own so page loads never spend the accept budget. */
+  tokenPreview: { max: 60, windowMs: 15 * MINUTE },
 } as const satisfies Record<string, Limit>;
 
 export type LimitName = Exclude<keyof typeof LIMITS, 'global'>;
@@ -103,6 +105,8 @@ export function registerRateLimit(app: FastifyInstance, options: RateLimitOption
       ansonMessage: user,
       transcribe: user,
       tokenUse: ip,
+      // A prefix keeps this bucket apart from `tokenUse`, which is keyed by the same address.
+      tokenPreview: (request) => `preview|${ip(request)}`,
     };
   const limits: Record<LimitName | 'global', Limit> = {
     ...LIMITS,
