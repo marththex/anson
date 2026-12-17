@@ -1,1 +1,1 @@
-{"recipe":"build-mechanical","tasks":["P1-01","P1-02","P1-03","P1-04","P1-05"],"approved":["P1-01","P1-05","P1-04","P1-02","P1-06","P1-03","P1-07","P1-08","P1-09","P1-11","P1-10","P1-12","P1-13","P1-14","P1-15"],"attempts":{"P1-01":1,"P1-02":1,"P1-03":1,"P1-04":1,"P1-05":1},"done":true,"parallel":["P1-02","P1-03","P1-04","P1-05"]}
+{"recipe":"build-complex","tasks":["P1-16","P1-17","P1-18","P1-19","P1-20","P1-21","P1-22"],"approved":["P1-22"],"attempts":{"P1-22":1},"done":false,"parallel":["P1-22 (standard, web-only) alongside P1-16"]}

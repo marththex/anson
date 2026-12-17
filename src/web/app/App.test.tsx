@@ -1,0 +1,70 @@
+import { fakeResponse } from '../api/fakeResponse.js';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
+import { AuthProvider } from './auth.js';
+import { AppRoutes } from './router.js';
+
+function mockSession(signedIn: boolean): void {
+  globalThis.fetch = jest.fn(() =>
+    Promise.resolve(
+      signedIn
+        ? fakeResponse({ csrfToken: 't', user: { id: 'u1' } })
+        : fakeResponse({ error: { code: 'unauthenticated', message: 'No' } }, 401),
+    ),
+  );
+}
+
+function renderAt(path: string): void {
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>
+    </MemoryRouter>,
+  );
+}
+
+describe('router', () => {
+  it('redirects a signed-in user at / to account settings', async () => {
+    mockSession(true);
+    renderAt('/');
+    expect(await screen.findByRole('heading', { name: 'Settings: account' })).toBeInTheDocument();
+  });
+
+  it('sends a signed-out user at / to login', async () => {
+    mockSession(false);
+    renderAt('/');
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['/setup', 'Set up Anson'],
+    ['/invite/abc', 'Accept invite'],
+    ['/reset/abc', 'Reset password'],
+  ])('renders %s', async (path, title) => {
+    mockSession(false);
+    renderAt(path);
+    expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument();
+  });
+
+  it('shows a retry, not the login page, when the session check fails', async () => {
+    globalThis.fetch = jest
+      .fn()
+      .mockResolvedValueOnce(fakeResponse({ error: { code: 'internal', message: 'x' } }, 500))
+      .mockRejectedValueOnce(new TypeError('network'))
+      .mockResolvedValueOnce(fakeResponse({ csrfToken: 't', user: { id: 'u1' } }));
+    renderAt('/');
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    expect(screen.queryByRole('heading', { name: 'Sign in' })).not.toBeInTheDocument();
+    await userEvent.click(retry);
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('heading', { name: 'Settings: account' })).toBeInTheDocument();
+  });
+
+  it('renders Not found for unknown routes', async () => {
+    mockSession(false);
+    renderAt('/nope');
+    expect(await screen.findByRole('heading', { name: 'Not found' })).toBeInTheDocument();
+  });
+});

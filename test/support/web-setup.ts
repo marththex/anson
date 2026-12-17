@@ -1,4 +1,8 @@
+import { TextDecoder, TextEncoder } from 'node:util';
 import '@testing-library/jest-dom';
+
+// jsdom lacks these and react-router needs them at import time.
+Object.assign(globalThis, { TextEncoder, TextDecoder });
 
 // jsdom lacks some browser APIs the UI uses. These stubs only let components render under test.
 if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.showModal) {

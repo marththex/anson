@@ -950,7 +950,7 @@
       "verify": [
         "npm test -- src/web"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P1-23",

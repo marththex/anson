@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 1
-- Current task: P1-16 — Security plumbing: headers and CSP, Host/Origin rule, CSRF, rate limits, cookies helper
-- Last updated: 2026-12-17 (tasks done: 15/161)
+- Current task: P1-16 — Security plumbing (in progress); P1-22 done
+- Last updated: 2026-12-17 (tasks done: 16/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 
@@ -42,3 +42,4 @@
 - Docker on this host: an image pull (busybox) and a Compose bind mount each hung once during reviews. Test pull and bind-mount behavior before the Phase 1 gate's smoke run. Leftover test volumes `p103rev_*` from the P1-03 review should be removed then.
 - P1-10 LOWs: the smoke script refuses to run if `.env` exists; the restore step's `down -v` relies on `COMPOSE_PROJECT_NAME`; the backup bind mount is unverified on Windows.
 - P1-11 LOWs: four or more levels of JSON escaping and a header value on the next line are not masked by `redact()`; no AAD or keyring for AES-GCM; Windows can't test the 0600 mode (Linux CI does).
+- P1-15 LOW open: `serve` does not check that `dist/web/index.html` exists; a missing web build fails inside `@fastify/static` instead of printing "run npm run build". (L1 and L2 were handed to P1-16.)

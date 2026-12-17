@@ -1,0 +1,79 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import type { ReactNode } from 'react';
+
+export const COALESCE_MS = 2000;
+export const MAX_LINES = 3;
+
+export interface AnnouncerApi {
+  /** Queues a short status string. Never pass retro text, authors or free-form content. */
+  announce: (message: string) => void;
+  /** Shows an urgent message in the `role="alert"` region. */
+  alert: (message: string) => void;
+}
+
+const noop: AnnouncerApi = { announce: () => undefined, alert: () => undefined };
+const AnnouncerContext = createContext<AnnouncerApi>(noop);
+
+export function useAnnouncer(): AnnouncerApi {
+  return useContext(AnnouncerContext);
+}
+
+/** Turns a batch of messages into at most 3 lines plus "N more updates". */
+export function summarize(messages: string[]): string[] {
+  if (messages.length <= MAX_LINES) return messages;
+  const rest = messages.length - MAX_LINES;
+  return [...messages.slice(0, MAX_LINES), `${rest} more updates`];
+}
+
+/** One polite live region and one alert region. Messages within 2 s are shown together. */
+export function Announcer({ children }: { children?: ReactNode }): ReactNode {
+  const [lines, setLines] = useState<string[]>([]);
+  const [alertText, setAlertText] = useState('');
+  const pending = useRef<string[]>([]);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(
+    () => () => {
+      if (timer.current !== undefined) clearTimeout(timer.current);
+      timer.current = undefined;
+      pending.current = [];
+    },
+    [],
+  );
+
+  const announce = useCallback((message: string) => {
+    pending.current.push(message);
+    if (timer.current !== undefined) return;
+    timer.current = setTimeout(() => {
+      timer.current = undefined;
+      const batch = pending.current;
+      pending.current = [];
+      setLines(summarize(batch));
+    }, COALESCE_MS);
+  }, []);
+
+  const alert = useCallback((message: string) => setAlertText(message), []);
+  const api = useMemo(() => ({ announce, alert }), [announce, alert]);
+
+  return (
+    <AnnouncerContext.Provider value={api}>
+      {children}
+      <div className="visually-hidden" aria-live="polite" aria-atomic="true">
+        {lines.map((line, index) => (
+          <p key={`${index}-${line}`}>{line}</p>
+        ))}
+      </div>
+      <div className="visually-hidden" role="alert">
+        {alertText}
+      </div>
+    </AnnouncerContext.Provider>
+  );
+}
