@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 1
-- Current task: P1-17 — Audit writers with per-action Zod schemas
-- Last updated: 2026-12-17 (tasks done: 17/161)
+- Current task: P1-18 — Auth core: argon2 passwords, sessions, login, logout, session endpoint
+- Last updated: 2026-12-17 (tasks done: 18/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 
