@@ -8,9 +8,12 @@ import { commandError } from '../shared/errors.js';
 import { errorBody, handleError } from './api/errors.js';
 import { registerAuthRoutes } from './api/auth.js';
 import { registerHealthRoute } from './api/health.js';
+import { registerSetupRoutes } from './api/setup.js';
 import type { HealthProbe } from './api/health.js';
 import { registerSessionHook } from './auth/hook.js';
 import type { AuthService } from './auth/hook.js';
+import { createSetupCode } from './auth/setup-code.js';
+import type { SetupCode } from './auth/setup-code.js';
 import type { LogLevel } from './config.js';
 import { fastifyLoggingOptions, registerRequestLogging } from './logging.js';
 import { registerCsrf } from './security/csrf.js';
@@ -38,6 +41,8 @@ export interface AppDeps {
   allowedHosts?: string[];
   /** The auth layer: session lookup, CSRF token, rate-limit identity, session hook and the auth routes. */
   auth?: AuthService;
+  /** The first-run setup code (main.ts makes it when no human user exists). Default: none, so the setup endpoint answers 403 to every code. */
+  setupCode?: SetupCode;
   /** Called for every route registered, so a test can audit the real route table. */
   onRoute?: (route: RouteOptions) => void;
   /** Session CSRF token lookup when `auth` is not given (contract in `CsrfOptions`). */
@@ -127,7 +132,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
 
   registerHealthRoute(app, deps.health, deps.version);
-  if (deps.auth) registerAuthRoutes(app, deps.auth);
+  if (deps.auth) {
+    registerAuthRoutes(app, deps.auth);
+    registerSetupRoutes(app, deps.auth, deps.setupCode ?? createSetupCode(null));
+  }
 
   if (webRoot !== undefined) {
     void app.register(fastifyStatic, { root: webRoot, index: ['index.html'] });

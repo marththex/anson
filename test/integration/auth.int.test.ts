@@ -922,7 +922,12 @@ describe('the real route table', () => {
     );
     const unsafe = rows.filter((r) => !['GET', 'HEAD', 'OPTIONS'].includes(r.method));
     expect(unsafe.map((r) => `${r.method} ${r.url}`)).toEqual(
-      expect.arrayContaining(['POST /api/auth/login', 'POST /api/auth/logout']),
+      expect.arrayContaining([
+        'POST /api/auth/login',
+        'POST /api/auth/logout',
+        'POST /api/setup/admin',
+        'PUT /api/setup/wizard',
+      ]),
     );
 
     const concrete = (url: string): string => url.replace(/:[A-Za-z]+/g, 'x');
@@ -930,7 +935,9 @@ describe('the real route table', () => {
     for (const route of preSession) {
       expect(PRE_SESSION_ENDPOINTS).toContainEqual({ method: route.method, url: route.url });
     }
-    expect(preSession.map((r) => r.url)).toContain('/api/auth/login');
+    expect(preSession.map((r) => r.url)).toEqual(
+      expect.arrayContaining(['/api/auth/login', '/api/setup/admin']),
+    );
 
     for (const route of unsafe) {
       const label = `${route.method} ${route.url}`;

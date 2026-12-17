@@ -18,7 +18,7 @@ const LOGIN_FAILED = 'Wrong username or password.';
 
 // NUL and other control characters cannot be in a username or an email, and PostgreSQL rejects NUL
 // in a text parameter, so they are refused here (422) instead of reaching the query (500).
-function hasControlCharacter(value: string): boolean {
+export function hasControlCharacter(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);
     if (code < 0x20 || code === 0x7f) return true;
@@ -52,11 +52,11 @@ interface LoginUserRow {
   is_active: boolean;
 }
 
-function noStore(reply: FastifyReply): void {
+export function noStore(reply: FastifyReply): void {
   void reply.header('cache-control', 'no-store');
 }
 
-function fieldProblems(error: z.ZodError): { path: string; message: string }[] {
+export function fieldProblems(error: z.ZodError): { path: string; message: string }[] {
   // Paths only: a Zod message can quote the rejected value, and this body holds a password.
   return error.issues.map((i) => ({
     path: i.path.map(String).join('.'),

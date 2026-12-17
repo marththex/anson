@@ -3,12 +3,14 @@ import path from 'node:path';
 import { systemClock } from '../shared/index.js';
 import { buildApp } from './app.js';
 import { createAuth } from './auth/hook.js';
+import { createSetupCode, generateSetupCode } from './auth/setup-code.js';
 import { checkMigrations, createHealthProbe } from './api/health.js';
 import { loadConfig } from './config.js';
 import { runMigrations } from './db/migrate.js';
 import { resolveMigrationsDir } from './db/migrations-dir.js';
 import { createPool } from './db/pool.js';
 import { runtimeDatabaseUrl } from './db/runtime-url.js';
+import { printSetupCode } from './logging.js';
 import { redactError } from './security/redact.js';
 import { ensureSecrets } from './security/secrets.js';
 
@@ -62,6 +64,10 @@ async function serve(): Promise<void> {
     fatal(state.error.message);
   }
 
+  // With no human user the one-time setup code is made now, held in memory only, and printed once.
+  const humans = await pool.query("SELECT 1 FROM users WHERE kind = 'human' LIMIT 1");
+  const setupCode = createSetupCode(humans.rows.length === 0 ? generateSetupCode() : null);
+
   const app = buildApp({
     version: packageVersion(),
     health: createHealthProbe(pool, migrationsDir),
@@ -71,6 +77,7 @@ async function serve(): Promise<void> {
     publicUrl: config.publicUrl,
     allowedHosts: config.allowedHosts,
     auth: createAuth({ pool, clock: systemClock, cookieSecure: config.cookieSecure }),
+    setupCode,
   });
   const stop = (): void => {
     void app
@@ -82,6 +89,8 @@ async function serve(): Promise<void> {
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   await app.listen({ host: config.host, port: config.port });
+  const printed = setupCode.reveal();
+  if (printed !== undefined) printSetupCode(printed);
 }
 
 async function run(command: Command): Promise<void> {

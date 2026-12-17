@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 1
-- Current task: P1-19 — First-run setup code, setup admin endpoint, wizard progress
-- Last updated: 2026-12-17 (tasks done: 19/161)
+- Current task: P1-20 — Invite links and password-reset links
+- Last updated: 2026-12-17 (tasks done: 20/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

@@ -840,7 +840,7 @@
       "verify": [
         "npx jest test/integration/setup"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P1-20",
