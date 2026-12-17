@@ -3,11 +3,14 @@ import type { IncomingHttpHeaders } from 'node:http';
 import type { Writable } from 'node:stream';
 import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest, RouteOptions } from 'fastify';
 import { commandError } from '../shared/errors.js';
 import { errorBody, handleError } from './api/errors.js';
+import { registerAuthRoutes } from './api/auth.js';
 import { registerHealthRoute } from './api/health.js';
 import type { HealthProbe } from './api/health.js';
+import { registerSessionHook } from './auth/hook.js';
+import type { AuthService } from './auth/hook.js';
 import type { LogLevel } from './config.js';
 import { fastifyLoggingOptions, registerRequestLogging } from './logging.js';
 import { registerCsrf } from './security/csrf.js';
@@ -33,7 +36,11 @@ export interface AppDeps {
   publicUrl?: string;
   /** `ANSON_ALLOWED_HOSTS`: extra hostnames for the Host rule. */
   allowedHosts?: string[];
-  /** Session CSRF token lookup (the auth layer supplies it; contract in `CsrfOptions`). */
+  /** The auth layer: session lookup, CSRF token, rate-limit identity, session hook and the auth routes. */
+  auth?: AuthService;
+  /** Called for every route registered, so a test can audit the real route table. */
+  onRoute?: (route: RouteOptions) => void;
+  /** Session CSRF token lookup when `auth` is not given (contract in `CsrfOptions`). */
   csrfTokenFor?: CsrfOptions['csrfTokenFor'];
   /** Rate-limit key identity and test overrides. */
   rateLimit?: RateLimitOptions;
@@ -83,6 +90,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       : {}),
   });
 
+  const onRoute = deps.onRoute;
+  if (onRoute) app.addHook('onRoute', onRoute);
   app.addHook('onRequest', (request, reply, done) => {
     void reply.header(REQUEST_ID_HEADER, request.id);
     done();
@@ -97,8 +106,17 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   // Headers first, so the Host and CSRF rejections below carry them too.
   registerSecurityHeaders(app);
   registerHostRule(app, policy);
-  registerCsrf(app, { policy, ...(deps.csrfTokenFor ? { csrfTokenFor: deps.csrfTokenFor } : {}) });
-  registerRateLimit(app, deps.rateLimit);
+  // Right after the Host rule and before CSRF and the session lookup: the IP limit counts every request.
+  registerRateLimit(
+    app,
+    deps.auth
+      ? { ...deps.rateLimit, identify: deps.rateLimit?.identify ?? deps.auth.identify }
+      : deps.rateLimit,
+  );
+  const csrfTokenFor = deps.auth?.csrfTokenFor ?? deps.csrfTokenFor;
+  registerCsrf(app, { policy, ...(csrfTokenFor ? { csrfTokenFor } : {}) });
+  // After the CSRF hook: a session request with a bad token is a 403 before it is anything else.
+  if (deps.auth) registerSessionHook(app, deps.auth);
 
   const webRoot = deps.webRoot;
   app.setNotFoundHandler((request, reply) => {
@@ -109,6 +127,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
 
   registerHealthRoute(app, deps.health, deps.version);
+  if (deps.auth) registerAuthRoutes(app, deps.auth);
 
   if (webRoot !== undefined) {
     void app.register(fastifyStatic, { root: webRoot, index: ['index.html'] });

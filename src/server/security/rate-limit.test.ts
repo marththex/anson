@@ -88,7 +88,7 @@ describe('global limit', () => {
     expect(other.statusCode).toBe(200);
   });
 
-  it('keys by session when there is one, and by IP otherwise', async () => {
+  it('keys by IP only, whatever the identity, so a session cannot reset the counter', async () => {
     app = makeApp({
       rateLimit: {
         global: small,
@@ -100,10 +100,17 @@ describe('global limit', () => {
     });
     app.get('/api/things', () => ({ ok: true }));
     for (let i = 0; i < 3; i += 1) await get(app, '/api/things', { 'x-test-session': 'a' });
-    expect((await get(app, '/api/things', { 'x-test-session': 'a' })).statusCode).toBe(429);
-    expect((await get(app, '/api/things', { 'x-test-session': 'b' })).statusCode).toBe(200);
-    // Anonymous requests share the IP counter, which the sessions above did not touch.
-    expect((await get(app, '/api/things')).statusCode).toBe(200);
+    expect((await get(app, '/api/things', { 'x-test-session': 'b' })).statusCode).toBe(429);
+  });
+
+  it('counts requests the CSRF check refuses (403), and stops them before the token lookup', async () => {
+    const csrfTokenFor = jest.fn(() => 'the-token');
+    app = makeApp({ rateLimit: { global: small }, csrfTokenFor });
+    app.post('/api/things', () => ({ ok: true }));
+    const post = () => app.inject({ method: 'POST', url: '/api/things', headers: { host: HOST } });
+    for (let i = 0; i < 3; i += 1) expect((await post()).statusCode).toBe(403);
+    expect((await post()).statusCode).toBe(429);
+    expect(csrfTokenFor).toHaveBeenCalledTimes(3);
   });
 });
 

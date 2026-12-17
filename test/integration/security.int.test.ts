@@ -122,7 +122,7 @@ describe('response headers (REQ-SEC-02)', () => {
   it('sets the headers on every kind of response, rejections and errors included', async () => {
     app = makeApp({
       trustProxy: ['127.0.0.1'],
-      rateLimit: { global: { max: 1, windowMs: 60_000 } },
+      rateLimit: { global: { max: 4, windowMs: 60_000 } },
     });
     const session = await createSession();
     const cases: [string, InjectOptions, number][] = [
@@ -165,7 +165,7 @@ describe('response headers (REQ-SEC-02)', () => {
         ]);
       }
     }
-    // The limiter is at 1 per minute, so the second counted request is the 429.
+    // The limiter allows 4 per minute and the cases above counted 3 (the Host rejection and health are not counted), so the next request after this one is the 429.
     await inject(app, { url: '/api/boards/ABC/stream' });
     const limited = await inject(app, { url: '/api/boards/ABC/stream' });
     expect(limited.statusCode).toBe(429);

@@ -805,7 +805,7 @@
       "verify": [
         "npx jest test/integration/auth"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P1-19",

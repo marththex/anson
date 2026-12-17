@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { systemClock } from '../shared/index.js';
 import { buildApp } from './app.js';
+import { createAuth } from './auth/hook.js';
 import { checkMigrations, createHealthProbe } from './api/health.js';
 import { loadConfig } from './config.js';
 import { runMigrations } from './db/migrate.js';
@@ -69,6 +70,7 @@ async function serve(): Promise<void> {
     trustProxy: config.trustProxy,
     publicUrl: config.publicUrl,
     allowedHosts: config.allowedHosts,
+    auth: createAuth({ pool, clock: systemClock, cookieSecure: config.cookieSecure }),
   });
   const stop = (): void => {
     void app

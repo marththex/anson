@@ -1,1 +1,1 @@
-{"recipe":"build-complex","tasks":["P1-16","P1-17","P1-18","P1-19","P1-20","P1-21","P1-22"],"approved":["P1-22","P1-16","P1-17"],"attempts":{"P1-22":1,"P1-16":1,"P1-17":1},"done":false,"parallel":["P1-22 (standard, web-only) alongside P1-16"]}
+{"recipe":"build-complex","tasks":["P1-16","P1-17","P1-18","P1-19","P1-20","P1-21","P1-22"],"approved":["P1-22","P1-16","P1-17","P1-18"],"attempts":{"P1-22":1,"P1-16":1,"P1-17":1,"P1-18":1},"done":false,"parallel":["P1-22 (standard, web-only) alongside P1-16"]}

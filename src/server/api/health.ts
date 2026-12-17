@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { commandError, err, ok } from '../../shared/index.js';
 import type { Result } from '../../shared/index.js';
+import { PUBLIC_ROUTE_CONFIG } from '../auth/hook.js';
 import { loadMigrationFiles } from '../db/migrations-dir.js';
 import type { Pool } from '../db/pool.js';
 import { redact } from '../security/redact.js';
@@ -73,7 +74,7 @@ export function registerHealthRoute(
   probe: HealthProbe,
   version: string,
 ): void {
-  app.get('/api/health', async (request, reply) => {
+  app.get('/api/health', { config: PUBLIC_ROUTE_CONFIG }, async (request, reply) => {
     let result: Result<MigrationState>;
     try {
       result = await probe.check();

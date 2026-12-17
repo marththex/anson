@@ -80,12 +80,13 @@ function namedLimitOf(request: FastifyRequest): LimitName | undefined {
 }
 
 /**
- * In-memory limits (`@fastify/rate-limit`'s local store; single instance): 300/min per session
- * or IP globally, and the named per-route limits of design 5.3. One `preHandler` hook applies
- * them, so every route and the 404 handler are covered whatever order routes were added in,
- * and verified sessions and parsed bodies are available to the keys. `request.ip` is the
- * socket address unless `trustProxy` lists the sender, so a spoofed `X-Forwarded-For` does
- * not change a key. `GET /api/health` is never limited.
+ * In-memory limits (`@fastify/rate-limit`'s local store; single instance): 300/min per IP for
+ * every request (an `onRequest` hook, so it counts requests that the CSRF check, the session
+ * hook or validation refuse later, and runs before any database read), plus the named per-route
+ * limits of design 5.3 (a `preHandler` hook, where the parsed body and the identity are
+ * available). Hooks cover every route and the 404 handler whatever order routes were added in.
+ * `request.ip` is the socket address unless `trustProxy` lists the sender, so a spoofed
+ * `X-Forwarded-For` does not change a key. `GET /api/health` is never limited.
  */
 export function registerRateLimit(app: FastifyInstance, options: RateLimitOptions = {}): void {
   const identify: IdentifyRequest = options.identify ?? (() => ({}));
@@ -96,10 +97,7 @@ export function registerRateLimit(app: FastifyInstance, options: RateLimitOption
   };
   const keys: Record<LimitName | 'global', (request: FastifyRequest) => string | Promise<string>> =
     {
-      global: async (request) => {
-        const { sessionId } = await identify(request);
-        return sessionId === undefined ? ip(request) : `session:${sessionId}`;
-      },
+      global: ip,
       login: (request) => `${ip(request)}|user:${usernameOf(request)}`,
       setupAdmin: ip,
       ansonMessage: user,
@@ -129,9 +127,8 @@ export function registerRateLimit(app: FastifyInstance, options: RateLimitOption
     return check;
   };
 
-  app.addHook('preHandler', async (request) => {
-    if (isHealthRoute(request)) return;
-    const result = await checkFor(namedLimitOf(request) ?? 'global')(request);
+  const enforce = async (request: FastifyRequest, name: LimitName | 'global'): Promise<void> => {
+    const result = await checkFor(name)(request);
     if (!result.isAllowed && result.isExceeded) {
       const error = new Error('Too many requests.') as RateLimitedError;
       error.statusCode = 429;
@@ -139,5 +136,19 @@ export function registerRateLimit(app: FastifyInstance, options: RateLimitOption
       error.retryAfterMs = result.ttl;
       throw error;
     }
+  };
+
+  // The IP limit counts every request, so it runs first (right after the Host rule, before CSRF
+  // and the session lookup): a flood of requests that are later refused with 401, 403 or 422 is
+  // counted too, and costs no database read once the limit is hit.
+  app.addHook('onRequest', async (request) => {
+    if (isHealthRoute(request)) return;
+    await enforce(request, 'global');
+  });
+  // The named limits key on the parsed body (login) or the identity, so they run in preHandler.
+  app.addHook('preHandler', async (request) => {
+    if (isHealthRoute(request)) return;
+    const name = namedLimitOf(request);
+    if (name !== undefined) await enforce(request, name);
   });
 }
