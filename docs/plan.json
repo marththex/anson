@@ -614,7 +614,7 @@
       "verify": [
         "npx jest test/integration/migration-0001"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P1-14",
@@ -645,7 +645,8 @@
         "The `integration` project globalSetup from P1-08 is extended to run the real migration runner (including roles) into database `anson_template` and close its connections; it still uses `DATABASE_URL` when set (CI) and otherwise embedded Postgres.",
         "`createTestDb()` clones `anson_template` into a fresh `t_<random>` database in about 200 ms and returns an `anson_app` pool, an owner pool, and `drop()`; teardown stops embedded Postgres and removes its directory, leaving no process or temp data (asserted by a leftovers check script).",
         "`grants.int.test.ts` iterates `information_schema` for every table and asserts `anson_app` has no DELETE or TRUNCATE privilege and that append-only tables lack UPDATE; this test is reused as tables are added in later phases (it reads the schema, so no edits are needed).",
-        "`npm test` runs unit, web and integration projects and the 80% coverage threshold counts all three."
+        "`npm test` runs unit, web and integration projects and the 80% coverage threshold counts all three.",
+        "All integration test files share one anson_app password source (no per-file ALTER ROLE races); the 28P01 retry in test/integration/migration-0001.int.test.ts is removed and the integration project passes 3 runs in a row."
       ],
       "verify": [
         "npm test -- test/integration",
@@ -1230,7 +1231,8 @@
       "acceptance": [
         "Creates `boards` (key check `^[A-Z][A-Z0-9]{1,5}$`, unique, `unique(id)` for composite FKs), `board_state` (no version column), `board_members` (PK board+user, CHECK Anson never `owner`), `columns` (`unique(board_id,id)`, rank, wip, status group enumeration, archived) and adds the foreign key from `invites.board_id` to `boards`; grants follow design 3.5 (no DELETE).",
         "The board-scoped test reads `information_schema` and asserts every table outside the instance list has a non-null `board_id` and composite FKs to parents; it is written to extend automatically with later migrations.",
-        "Integration test as `anson_app`: Anson cannot become owner (CHECK), cross-board column references are rejected."
+        "Integration test as `anson_app`: Anson cannot become owner (CHECK), cross-board column references are rejected.",
+        "The migration extends guard_anson_user to also freeze the Anson row username and is_active (P1-13 review L5: renaming frees the reserved name)."
       ],
       "verify": [
         "npx jest test/integration/migration-0002 test/integration/grants"

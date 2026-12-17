@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 1
-- Current task: P1-13 — Migration 0001: users, sessions, invites, resets, settings, audit, Anson user
-- Last updated: 2026-12-16 (tasks done: 12/161)
+- Current task: P1-14 — Integration harness: template DB, createTestDb as anson_app, grants and no-delete tests
+- Last updated: 2026-12-17 (tasks done: 13/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 
