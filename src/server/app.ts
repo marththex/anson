@@ -1,0 +1,91 @@
+import { randomUUID } from 'node:crypto';
+import type { IncomingHttpHeaders } from 'node:http';
+import type { Writable } from 'node:stream';
+import fastifyStatic from '@fastify/static';
+import Fastify from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { commandError } from '../shared/errors.js';
+import { errorBody, handleError } from './api/errors.js';
+import { registerHealthRoute } from './api/health.js';
+import type { HealthProbe } from './api/health.js';
+import type { LogLevel } from './config.js';
+import { fastifyLoggingOptions, registerRequestLogging } from './logging.js';
+
+export interface AppDeps {
+  version: string;
+  health: HealthProbe;
+  logLevel?: LogLevel;
+  /** Log destination, for tests. */
+  logStream?: Writable;
+  /** Directory with the built SPA (`dist/web`). Unset: no static serving. */
+  webRoot?: string;
+  /** Maximum request body in bytes. Default 1 MiB. */
+  bodyLimit?: number;
+  /** Proxy addresses whose forwarded headers are trusted. Default none. */
+  trustProxy?: string[];
+}
+
+export const REQUEST_ID_HEADER = 'x-request-id';
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+
+/** Accepts a sane client-supplied id, otherwise generates one. */
+function requestIdFor(request: { headers: IncomingHttpHeaders }): string {
+  const supplied = request.headers[REQUEST_ID_HEADER];
+  return typeof supplied === 'string' && REQUEST_ID_PATTERN.test(supplied)
+    ? supplied
+    : randomUUID();
+}
+
+function isApiPath(url: string): boolean {
+  const pathOnly = url.split('?')[0] ?? '';
+  return pathOnly === '/api' || pathOnly.startsWith('/api/');
+}
+
+function isSpaRequest(request: FastifyRequest): boolean {
+  return (request.method === 'GET' || request.method === 'HEAD') && !isApiPath(request.url);
+}
+
+/** Builds the Fastify app (not yet listening). Routes may be added before the first request. */
+export function buildApp(deps: AppDeps): FastifyInstance {
+  const app = Fastify({
+    ...fastifyLoggingOptions(deps.logLevel ?? 'info', deps.logStream),
+    requestIdHeader: false,
+    // Bad URLs and similar errors raised before routing still get the design 5.4 body.
+    frameworkErrors: (error, request, reply) => {
+      void reply.header(REQUEST_ID_HEADER, request.id);
+      const body = errorBody(
+        commandError('validation_failed', 'The request is not valid.'),
+        request.id,
+      );
+      const status: number = error.statusCode ?? 400;
+      void (reply as FastifyReply).status(status).send(body);
+    },
+    genReqId: requestIdFor,
+    bodyLimit: deps.bodyLimit ?? 1_048_576,
+    ...(deps.trustProxy !== undefined && deps.trustProxy.length > 0
+      ? { trustProxy: deps.trustProxy }
+      : {}),
+  });
+
+  app.addHook('onRequest', (request, reply, done) => {
+    void reply.header(REQUEST_ID_HEADER, request.id);
+    done();
+  });
+  registerRequestLogging(app);
+  app.setErrorHandler(handleError);
+
+  const webRoot = deps.webRoot;
+  app.setNotFoundHandler((request, reply) => {
+    if (webRoot !== undefined && isSpaRequest(request)) {
+      return reply.sendFile('index.html');
+    }
+    return reply.status(404).send(errorBody(commandError('not_found', 'Not found.'), request.id));
+  });
+
+  registerHealthRoute(app, deps.health, deps.version);
+
+  if (webRoot !== undefined) {
+    void app.register(fastifyStatic, { root: webRoot, index: ['index.html'] });
+  }
+  return app;
+}

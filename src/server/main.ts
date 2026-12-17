@@ -1,3 +1,93 @@
-import { APP_NAME } from '../shared/index.js';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { systemClock } from '../shared/index.js';
+import { buildApp } from './app.js';
+import { checkMigrations, createHealthProbe } from './api/health.js';
+import { loadConfig } from './config.js';
+import { runMigrations } from './db/migrate.js';
+import { resolveMigrationsDir } from './db/migrations-dir.js';
+import { createPool } from './db/pool.js';
+import { runtimeDatabaseUrl } from './db/runtime-url.js';
+import { redactError } from './security/redact.js';
+import { ensureSecrets } from './security/secrets.js';
 
-process.stdout.write(`${APP_NAME} server: entry point, not implemented yet\n`);
+type Command = 'serve' | 'migrate' | 'seed-demo';
+
+function fatal(message: string): never {
+  process.stderr.write(`${message}\n`);
+  process.exit(1);
+}
+
+function packageVersion(): string {
+  try {
+    const raw = readFileSync(path.join(process.cwd(), 'package.json'), 'utf8');
+    const version = (JSON.parse(raw) as { version?: unknown }).version;
+    return typeof version === 'string' ? version : '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+
+async function migrate(): Promise<void> {
+  const config = loadConfig();
+  if (config.databaseUrl === undefined) fatal('DATABASE_URL is required for migrate.');
+  const secrets = await ensureSecrets(config.dataDir, process.env, systemClock);
+  if (!secrets.ok) fatal(secrets.error.message);
+  const result = await runMigrations({
+    databaseUrl: config.databaseUrl,
+    appPassword: secrets.value.appDbPassword,
+    migrationsDir: resolveMigrationsDir(),
+    log: (line) => process.stdout.write(`${line}\n`),
+  });
+  if (!result.ok) fatal(result.error.message);
+}
+
+async function serve(): Promise<void> {
+  const config = loadConfig();
+  const secrets = await ensureSecrets(config.dataDir, process.env, systemClock);
+  if (!secrets.ok) fatal(secrets.error.message);
+  const url = runtimeDatabaseUrl(
+    config.runtimeDatabaseUrl?.reveal(),
+    config.databaseUrl?.reveal(),
+    secrets.value.appDbPassword,
+  );
+  if (url === undefined) fatal('ANSON_DATABASE_URL (or DATABASE_URL) is required.');
+
+  const pool = createPool(url);
+  const migrationsDir = resolveMigrationsDir();
+  const state = await checkMigrations(pool, migrationsDir);
+  if (!state.ok) {
+    await pool.end().catch(() => undefined);
+    fatal(state.error.message);
+  }
+
+  const app = buildApp({
+    version: packageVersion(),
+    health: createHealthProbe(pool, migrationsDir),
+    logLevel: config.logLevel,
+    webRoot: path.resolve(process.cwd(), 'dist', 'web'),
+    trustProxy: config.trustProxy,
+  });
+  const stop = (): void => {
+    void app
+      .close()
+      .then(() => pool.end())
+      .then(() => process.exit(0))
+      .catch(() => process.exit(1));
+  };
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+  await app.listen({ host: config.host, port: config.port });
+}
+
+async function run(command: Command): Promise<void> {
+  if (command === 'migrate') return migrate();
+  if (command === 'seed-demo') fatal('seed-demo is not implemented until P2-16.');
+  return serve();
+}
+
+const arg = process.argv[2] ?? 'serve';
+if (arg !== 'serve' && arg !== 'migrate' && arg !== 'seed-demo') {
+  fatal(`Unknown command "${arg}". Use serve, migrate or seed-demo.`);
+}
+run(arg).catch((e: unknown) => fatal(`Anson failed: ${redactError(e)}`));

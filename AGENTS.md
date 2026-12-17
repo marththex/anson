@@ -35,9 +35,10 @@ Single npm package (no workspaces). Boundaries are enforced by the tsconfig incl
 - `npm run check:prod-deps` (after `npm ci --omit=dev`) and `npm run check:quickstart` run the static deployment checks.
 - `npm run lint`: ESLint and Prettier check. `npm run format` fixes Prettier formatting.
 - `npm run typecheck`: `tsc --noEmit` for the server, web and test configs.
+- `npm run migrate` applies migrations (owner `DATABASE_URL`); `npm start` runs the built server.
 - `npm test`, `npm run test:cov`: Jest (all projects) and Jest with coverage.
 - `npm run build`: server to `dist/server/main.js` (tsc, outDir `dist`, rootDir `src`), web to `dist/web` (Vite).
-- Scripts for later tasks exit 1 with "not implemented until P1-xx" until their task lands: `dev`, `dev:db`, `migrate`, `e2e`, `test:e2e:smoke`, `test:e2e:ollama`, `eval`, `seed:demo`. Do not work around them.
+- Scripts for later tasks exit 1 with "not implemented until P1-xx" until their task lands: `dev`, `dev:db`, `e2e`, `test:e2e:smoke`, `test:e2e:ollama`, `eval`, `seed:demo`. Do not work around them.
 
 ## Code style
 
