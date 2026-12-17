@@ -27,7 +27,8 @@
     "eval": "node -e \"console.error('npm run eval is not implemented until P6-05'); process.exit(1)\"",
     "seed:demo": "node -e \"console.error('npm run seed:demo is not implemented until P2-16'); process.exit(1)\"",
     "check:prod-deps": "node scripts/check-prod-deps.mjs",
-    "check:quickstart": "tsx scripts/check-quickstart.ts"
+    "check:quickstart": "tsx scripts/check-quickstart.ts",
+    "check:test-leftovers": "tsx scripts/check-test-leftovers.ts"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",

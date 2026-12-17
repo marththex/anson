@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -7,29 +9,22 @@ import type { MigrateSummary } from '../../src/server/db/migrate';
 import { createPool } from '../../src/server/db/pool';
 import type { Pool } from '../../src/server/db/pool';
 import type { Result } from '../../src/shared/result';
+import { devRoot } from '../../scripts/embedded-pg';
+import { appUser, TEST_APP_PASSWORD, urlForDatabase } from '../support/db';
 
 const OWNER_URL = process.env.DATABASE_URL as string;
-const PASSWORD = 'itest-App-Pw-7q\\x\'"';
-const ROOT = path.join(process.cwd(), '.anson-dev');
+const ROOT = devRoot();
 
 let admin: Pool;
 let fixtureRoot: string;
-const created: string[] = [];
 
 function urlFor(database: string, user?: { name: string; password: string }): string {
-  const url = new URL(OWNER_URL);
-  url.pathname = `/${database}`;
-  if (user) {
-    url.username = encodeURIComponent(user.name);
-    url.password = encodeURIComponent(user.password);
-  }
-  return url.toString();
+  return urlForDatabase(OWNER_URL, database, user);
 }
 
 async function newDatabase(): Promise<string> {
   const name = `t_mig_${randomBytes(6).toString('hex')}`;
   await admin.query(`create database ${name}`);
-  created.push(name);
   return name;
 }
 
@@ -52,7 +47,7 @@ const BASE: Record<string, string> = {
 function migrate(
   database: string,
   dir: string,
-  password: string = PASSWORD,
+  password: string = TEST_APP_PASSWORD,
 ): Promise<Result<MigrateSummary>> {
   return runMigrations({
     databaseUrl: urlFor(database),
@@ -84,7 +79,7 @@ async function ownerQuery<R extends pg.QueryResultRow>(
 }
 
 function appPool(database: string): Pool {
-  return createPool(urlFor(database, { name: 'anson_app', password: PASSWORD }), { max: 2 });
+  return createPool(urlFor(database, appUser()), { max: 2 });
 }
 
 beforeAll(async () => {
@@ -93,10 +88,8 @@ beforeAll(async () => {
   fixtureRoot = await fs.mkdtemp(path.join(ROOT, 'migrate-fixtures-'));
 });
 
+// The t_mig_* databases are dropped by the sweep in global teardown (DROP DATABASE is slow).
 afterAll(async () => {
-  await Promise.all(
-    created.map((name) => admin.query(`drop database if exists ${name} with (force)`)),
-  );
   await admin.end();
   await fs.rm(fixtureRoot, { recursive: true, force: true });
 }, 120_000);
@@ -237,12 +230,11 @@ describe('runMigrations', () => {
 
   it('never puts the password in an error message', async () => {
     const db = await newDatabase();
-    const sql = `do $$ begin raise exception 'leak %', '${PASSWORD.replace(/'/g, "''")}'; end $$;`;
+    const sql = `do $$ begin raise exception 'leak %', '${TEST_APP_PASSWORD.replace(/'/g, "''")}'; end $$;`;
     const dir = await newDir({ '0001_boom.sql': sql });
     const text = message(await migrate(db, dir));
     expect(text).toContain('migration 0001_boom.sql failed');
-    expect(text).not.toContain(PASSWORD);
-    expect(text).not.toContain('itest-App-Pw');
+    expect(text).not.toContain(TEST_APP_PASSWORD);
   });
 
   it('reports connection failures without the URL or password', async () => {
@@ -250,7 +242,7 @@ describe('runMigrations', () => {
     url.password = 'wrong-owner-password-xyz';
     const result = await runMigrations({
       databaseUrl: url.toString(),
-      appPassword: PASSWORD,
+      appPassword: TEST_APP_PASSWORD,
       migrationsDir: fixtureRoot,
     });
     const text = message(result);
@@ -269,7 +261,6 @@ describe('runMigrations', () => {
     await admin.query(
       `create database ${name} encoding 'SQL_ASCII' template template0 lc_collate 'C' lc_ctype 'C'`,
     );
-    created.push(name);
     const text = message(await migrate(name, await newDir(BASE)));
     expect(text).toContain('SQL_ASCII');
     expect(text).toContain('UTF8');
@@ -297,19 +288,6 @@ describe('runMigrations', () => {
     } finally {
       await app.end();
     }
-  });
-
-  it('accepts a password with non-ASCII characters', async () => {
-    const db = await newDatabase();
-    const odd = 'pässwörd-密码-🔑-itest';
-    const dir = await newDir({});
-    unwrap(await migrate(db, dir, odd));
-    const client = new pg.Client({
-      connectionString: urlFor(db, { name: 'anson_app', password: odd }),
-    });
-    await client.connect();
-    await client.end();
-    unwrap(await migrate(db, dir));
   });
 });
 
@@ -412,30 +390,6 @@ describe('anson_app role', () => {
     }
   });
 
-  it('resets the role attributes on every run, even on a pre-existing powerful role', async () => {
-    const db = await newDatabase();
-    const attrs = `select rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolinherit,
-      rolreplication, rolbypassrls from pg_roles where rolname = 'anson_app'`;
-    const plain = {
-      rolcanlogin: true,
-      rolsuper: false,
-      rolcreatedb: false,
-      rolcreaterole: false,
-      rolinherit: false,
-      rolreplication: false,
-      rolbypassrls: false,
-    };
-    const dir = await newDir({});
-    unwrap(await migrate(db, dir));
-    expect(await ownerQuery(db, attrs)).toEqual([plain]);
-
-    await admin.query(
-      'alter role anson_app superuser createdb createrole replication bypassrls inherit',
-    );
-    unwrap(await migrate(db, dir));
-    expect(await ownerQuery(db, attrs)).toEqual([plain]);
-  });
-
   it('gives a new table SELECT and INSERT only, and UPDATE only when the migration grants it', async () => {
     const db = await newDatabase();
     const dir = await newDir({
@@ -524,28 +478,139 @@ describe('anson_app role', () => {
       `select rolpassword from pg_authid where rolname = 'anson_app'`,
     );
     expect(rows[0]?.rolpassword).toMatch(/^SCRAM-SHA-256[$]4096:/);
-    expect(rows[0]?.rolpassword).not.toContain(PASSWORD);
+    expect(rows[0]?.rolpassword).not.toContain(TEST_APP_PASSWORD);
+  });
+});
+
+// These tests change the cluster-wide anson_app password and attributes, so they run on a private
+// cluster and never touch the shared role that the other integration files rely on.
+describe('anson_app password changes (private cluster)', () => {
+  let child: ChildProcess | undefined;
+  let stopped: Promise<void> | undefined;
+  let cluster: { ownerUrl: string };
+  let dir: string;
+
+  const privateUrl = (database: string, user?: { name: string; password: string }): string =>
+    urlForDatabase(cluster.ownerUrl, database, user);
+
+  /** Starts scripts/scratch-pg.ts and resolves with its owner URL once it prints READY. */
+  function startCluster(): Promise<{ ownerUrl: string }> {
+    const scratchDir = path.join(ROOT, `pg-itest-${process.pid}`);
+    const proc = spawn(process.execPath, ['--import', 'tsx', 'scripts/scratch-pg.ts', scratchDir], {
+      cwd: process.cwd(),
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    child = proc;
+    stopped = new Promise((resolve) => proc.once('close', () => resolve()));
+    return new Promise((resolve, reject) => {
+      let out = '';
+      let err = '';
+      proc.stdout.on('data', (chunk: Buffer) => {
+        out += chunk.toString();
+        const match = /^READY (.+)$/m.exec(out);
+        if (match?.[1]) resolve({ ownerUrl: match[1].trim() });
+      });
+      proc.stderr.on('data', (chunk: Buffer) => {
+        err += chunk.toString();
+      });
+      proc.once('close', () => reject(new Error(`scratch Postgres exited early: ${err}`)));
+    });
+  }
+
+  async function privateDatabase(): Promise<string> {
+    const name = `t_pw_${randomBytes(6).toString('hex')}`;
+    const pool = createPool(cluster.ownerUrl, { max: 1 });
+    try {
+      await pool.query(`create database ${name}`);
+    } finally {
+      await pool.end();
+    }
+    return name;
+  }
+
+  const run = (database: string, password: string): Promise<Result<MigrateSummary>> =>
+    runMigrations({
+      databaseUrl: privateUrl(database),
+      appPassword: password,
+      migrationsDir: dir,
+    });
+
+  async function connectAs(database: string, password: string): Promise<void> {
+    const client = new pg.Client({
+      connectionString: privateUrl(database, { name: 'anson_app', password }),
+    });
+    await client.connect();
+    await client.end();
+  }
+
+  beforeAll(async () => {
+    cluster = await startCluster();
+    dir = await newDir(BASE);
+  }, 120_000);
+
+  afterAll(async () => {
+    child?.stdin?.end();
+    // Stdin closing stops Postgres; kill the child if it does not exit in time.
+    const timer = setTimeout(() => child?.kill(), 60_000);
+    try {
+      await stopped;
+    } finally {
+      clearTimeout(timer);
+    }
+  }, 120_000);
+
+  it('resets the role attributes on every run, even on a pre-existing powerful role', async () => {
+    const db = await privateDatabase();
+    const attrs = `select rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolinherit,
+      rolreplication, rolbypassrls from pg_roles where rolname = 'anson_app'`;
+    const plain = {
+      rolcanlogin: true,
+      rolsuper: false,
+      rolcreatedb: false,
+      rolcreaterole: false,
+      rolinherit: false,
+      rolreplication: false,
+      rolbypassrls: false,
+    };
+    const pool = createPool(cluster.ownerUrl, { max: 1 });
+    try {
+      unwrap(await run(db, TEST_APP_PASSWORD));
+      expect((await pool.query(attrs)).rows).toEqual([plain]);
+
+      await pool.query(
+        'alter role anson_app superuser createdb createrole replication bypassrls inherit',
+      );
+      unwrap(await run(db, TEST_APP_PASSWORD));
+      expect((await pool.query(attrs)).rows).toEqual([plain]);
+    } finally {
+      await pool.end();
+    }
+  });
+
+  it('accepts a password with non-ASCII characters', async () => {
+    const db = await privateDatabase();
+    const odd = 'pässwörd-密码-🔑-itest';
+    unwrap(await run(db, odd));
+    await connectAs(db, odd);
+    expect(unwrap(await run(db, odd)).line).toBe('0 applied, 3 already applied');
   });
 
   it('resets the password to the secrets-file value after a restore', async () => {
-    const db = await newDatabase();
-    const dir = await newDir(BASE);
-    unwrap(await migrate(db, dir));
-    const connect = async (password: string): Promise<void> => {
-      const client = new pg.Client({
-        connectionString: urlFor(db, { name: 'anson_app', password }),
-      });
-      await client.connect();
-      await client.end();
-    };
-    await connect(PASSWORD);
+    const db = await privateDatabase();
+    unwrap(await run(db, TEST_APP_PASSWORD));
+    await connectAs(db, TEST_APP_PASSWORD);
 
     // A restored database carries the role with whatever password the old instance had.
-    await admin.query(`alter role anson_app password 'password-from-old-instance'`);
-    await expect(connect(PASSWORD)).rejects.toThrow();
+    const pool = createPool(cluster.ownerUrl, { max: 1 });
+    try {
+      await pool.query(`alter role anson_app password 'password-from-old-instance'`);
+    } finally {
+      await pool.end();
+    }
+    await expect(connectAs(db, TEST_APP_PASSWORD)).rejects.toThrow();
 
-    expect(unwrap(await migrate(db, dir)).line).toBe('0 applied, 3 already applied');
-    await connect(PASSWORD);
-    await expect(connect('password-from-old-instance')).rejects.toThrow();
+    expect(unwrap(await run(db, TEST_APP_PASSWORD)).line).toBe('0 applied, 3 already applied');
+    await connectAs(db, TEST_APP_PASSWORD);
+    await expect(connectAs(db, 'password-from-old-instance')).rejects.toThrow();
   });
 });

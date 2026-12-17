@@ -652,7 +652,7 @@
         "npm test -- test/integration",
         "npm run test:cov"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P1-15",

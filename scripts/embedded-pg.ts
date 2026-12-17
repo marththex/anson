@@ -14,6 +14,10 @@ export interface EmbeddedPgOptions {
   port?: number;
   /** Persistent (dev) instances keep their data dir on stop; others delete it. */
   persistent: boolean;
+  /** Test-only: fsync, synchronous_commit and full_page_writes off, so the checkpoint in CREATE and
+   * DROP DATABASE is fast. A crash can corrupt such a cluster, which is fine for a throwaway one.
+   * Never set for the persistent dev cluster. */
+  relaxedDurability?: boolean;
 }
 
 export interface EmbeddedPg {
@@ -144,6 +148,16 @@ export function freePort(): Promise<number> {
  * every OS (the Windows default would be a single-byte code page). */
 export const INITDB_FLAGS = ['--encoding=UTF8', '--locale=C'];
 
+/** postgres flags for throwaway test clusters (see EmbeddedPgOptions.relaxedDurability). */
+export const RELAXED_DURABILITY_FLAGS = [
+  '-c',
+  'fsync=off',
+  '-c',
+  'synchronous_commit=off',
+  '-c',
+  'full_page_writes=off',
+];
+
 /** True when the running cluster's template database is UTF-8. */
 async function isUtf8Cluster(port: number): Promise<boolean> {
   const client = new pgLib.Client({ connectionString: ownerUrlFor(port, 'postgres') });
@@ -199,6 +213,7 @@ export async function startEmbeddedPg(options: EmbeddedPgOptions): Promise<Embed
       port,
       persistent: true,
       initdbFlags: INITDB_FLAGS,
+      postgresFlags: options.relaxedDurability ? RELAXED_DURABILITY_FLAGS : [],
       onLog: quiet,
       onError: quiet,
     });

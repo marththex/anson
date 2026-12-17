@@ -5,9 +5,10 @@ import pg from 'pg';
 import { runMigrations } from '../../src/server/db/migrate';
 import { createPool } from '../../src/server/db/pool';
 import type { Pool } from '../../src/server/db/pool';
+import { devRoot } from '../../scripts/embedded-pg';
+import { appUser, TEST_APP_PASSWORD } from '../support/db';
 
 const OWNER_URL = process.env.DATABASE_URL as string;
-const PASSWORD = 'itest-0001-App-Pw-9k';
 const ANSON_ID = '00000000-0000-4000-8000-00000000a501';
 const MIGRATIONS_DIR = path.join(process.cwd(), 'migrations');
 const ARGON = '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo';
@@ -22,7 +23,6 @@ let admin: Pool;
 let database: string;
 let owner: Pool;
 let app: pg.Client;
-const created: string[] = [];
 
 function urlFor(db: string, user?: { name: string; password: string }): string {
   const url = new URL(OWNER_URL);
@@ -37,37 +37,29 @@ function urlFor(db: string, user?: { name: string; password: string }): string {
 async function newDatabase(): Promise<string> {
   const name = `t_m0001_${randomBytes(6).toString('hex')}`;
   await admin.query(`create database ${name}`);
-  created.push(name);
   return name;
 }
 
 async function migrateReal(db: string): Promise<{ applied: string[]; line: string }> {
   const result = await runMigrations({
     databaseUrl: urlFor(db),
-    appPassword: PASSWORD,
+    appPassword: TEST_APP_PASSWORD,
     migrationsDir: fixtureDir,
   });
   if (!result.ok) throw new Error(`migrate failed: ${result.error.message}`);
   return result.value;
 }
 
-/** Connects as anson_app. The role is cluster-wide and other test files reset its password, so a
- * rejected login re-runs the (idempotent) migration to set it again. A connected session is not
- * affected by later password changes. */
+/** Connects as anson_app with the shared password that global setup set (no retry needed). */
 async function connectApp(db: string): Promise<pg.Client> {
-  for (let attempt = 1; ; attempt++) {
-    const client = new pg.Client({
-      connectionString: urlFor(db, { name: 'anson_app', password: PASSWORD }),
-    });
-    try {
-      await client.connect();
-      return client;
-    } catch (e) {
-      await client.end().catch(() => undefined);
-      if (attempt >= 5 || (e as { code?: string }).code !== '28P01') throw e;
-      await migrateReal(db);
-    }
+  const client = new pg.Client({ connectionString: urlFor(db, appUser()) });
+  try {
+    await client.connect();
+  } catch (e) {
+    await client.end().catch(() => undefined);
+    throw e;
   }
+  return client;
 }
 
 /** Expects the statement to fail as anson_app with a Postgres error code. */
@@ -110,7 +102,7 @@ async function insertUser(
 
 beforeAll(async () => {
   admin = createPool(OWNER_URL, { max: 2, connectionTimeoutMillis: 120_000 });
-  const root = path.join(process.cwd(), '.anson-dev');
+  const root = devRoot();
   await fs.mkdir(root, { recursive: true });
   fixtureDir = await fs.mkdtemp(path.join(root, 'm0001-fixtures-'));
   await fs.copyFile(
@@ -123,12 +115,10 @@ beforeAll(async () => {
   app = await connectApp(database);
 }, 120_000);
 
+// The t_m0001_* databases are dropped by the sweep in global teardown (DROP DATABASE is slow).
 afterAll(async () => {
   await app?.end().catch(() => undefined);
   await owner?.end().catch(() => undefined);
-  await Promise.all(
-    created.map((name) => admin.query(`drop database if exists ${name} with (force)`)),
-  );
   await admin.end();
   if (fixtureDir !== '') await fs.rm(fixtureDir, { recursive: true, force: true });
 }, 120_000);

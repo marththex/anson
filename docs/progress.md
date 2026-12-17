@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 1
-- Current task: P1-14 — Integration harness: template DB, createTestDb as anson_app, grants and no-delete tests
-- Last updated: 2026-12-17 (tasks done: 13/161)
+- Current task: P1-15 — Fastify app skeleton: errors, request ids, health, static SPA, serve and migrate entry
+- Last updated: 2026-12-17 (tasks done: 14/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

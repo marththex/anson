@@ -1,4 +1,3 @@
-import { createPool } from '../../src/server/db/pool';
 import type { Pool } from '../../src/server/db/pool';
 import {
   insertStatement,
@@ -10,7 +9,10 @@ import {
 import { withTx } from '../../src/server/db/tx';
 import { commandError } from '../../src/shared/errors';
 import { err, ok } from '../../src/shared/result';
+import { createTestDb } from '../support/db';
+import type { TestDb } from '../support/db';
 
+let db: TestDb;
 let pool: Pool;
 
 async function count(table: string): Promise<number> {
@@ -19,8 +21,8 @@ async function count(table: string): Promise<number> {
 }
 
 beforeAll(async () => {
-  pool = createPool(process.env.DATABASE_URL as string, { max: 4 });
-  await pool.query('drop table if exists tx_child, tx_parent');
+  db = await createTestDb();
+  pool = db.owner;
   await pool.query(
     'create table tx_parent (id int primary key, name text not null unique, n int check (n >= 0))',
   );
@@ -30,8 +32,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await pool.query('drop table if exists tx_child, tx_parent');
-  await pool.end();
+  await db.drop();
 });
 
 beforeEach(async () => {
