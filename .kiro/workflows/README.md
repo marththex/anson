@@ -9,6 +9,12 @@ each step is one Agent-tool launch with the `model` and `effort` the recipe stat
 | `build-standard.md` | standard | `sonnet`, medium | 1 × `sonnet`, high |
 | `build-complex.md` | complex | `sonnet`, high | 2 × `sonnet`, high, separate sessions; both must approve |
 
+## Lessons
+
+- Coders that start background shells can stall without reporting (P1-13). Prompts say "foreground only". If a coder is idle with no file changes for 30+ minutes, stop it and hand the round to a fresh coder.
+- Parallel tasks must own disjoint files; give one task ownership of `package.json` per round.
+- Coders read their task from `docs/plan.json` by id to keep prompts short.
+
 ## Loop (all recipes)
 
 Input: an ordered list of task ids of one tier, from `docs/plan.json`.
@@ -42,6 +48,8 @@ Task:
 {{TASK_JSON}}
 
 {{#if REVIEW_FILE}}This is a fix round. Read {{REVIEW_FILE}} and fix every HIGH and MEDIUM finding; fix LOW ones when cheap.{{/if}}
+
+Run every command in the foreground (no background shells); wrap long commands with `timeout`.
 
 Do:
 - Implement the task with tests that check behavior (no snapshot tests; mock at module or HTTP boundaries; never call a
