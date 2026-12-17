@@ -42,6 +42,12 @@ export function sendCommandError(
 function frameworkError(error: FastifyError): { error: CommandError; status: number } | undefined {
   const status = error.statusCode;
   if (status === undefined || status < 400 || status >= 500) return undefined;
+  if (status === 429) {
+    const retryAfterMs = (error as { retryAfterMs?: unknown }).retryAfterMs;
+    const limited = commandError('rate_limited', 'Too many requests. Try again later.');
+    if (typeof retryAfterMs === 'number') limited.retryAfterMs = retryAfterMs;
+    return { error: limited, status: 429 };
+  }
   if (status === 413) {
     return {
       error: commandError('payload_too_large', 'The request body is too large.'),

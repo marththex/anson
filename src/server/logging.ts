@@ -65,11 +65,14 @@ export function registerRequestLogging(app: FastifyInstance): void {
   });
   // Name and code only: error messages can quote request data or secrets.
   app.addHook('onError', (request, reply, error, done) => {
-    request.log.error(
+    // A client error (4xx raised by the framework or a hook) is not a server fault.
+    const status = error.statusCode ?? reply.statusCode;
+    const clientError = status >= 400 && status < 500;
+    request.log[clientError ? 'warn' : 'error'](
       {
         method: request.method,
         route: request.routeOptions.url ?? 'unmatched',
-        status: reply.statusCode,
+        status,
         errorName: error.name,
         errorCode: error.code,
       },

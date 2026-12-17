@@ -18,7 +18,7 @@ const common = {
   transform: { '^.+\\.(m?[jt]sx?)$': swc() },
   // Only the innermost node_modules segment is checked, so nested ESM-only copies (light-my-request's cookie@2) are compiled too.
   transformIgnorePatterns: [
-    '/node_modules/(?!.*/node_modules/)(?!(d3-[^/]+|internmap|delaunator|robust-predicates|cookie)/)',
+    '/node_modules/(?!.*/node_modules/)(?!(d3-[^/]+|internmap|delaunator|robust-predicates|cookie|content-disposition)/)',
   ],
   moduleNameMapper: { '^(\\.{1,2}/.*)\\.js$': '$1' },
 };

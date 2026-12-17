@@ -731,7 +731,7 @@
       "verify": [
         "npx jest test/integration/security"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P1-17",
@@ -799,7 +799,8 @@
         "Passwords hash with argon2id (`m=19456`, `t=2`, `p=1`); length 10 to 128; unknown users verify against a fixed dummy hash so wrong-password and unknown-user responses are identical and similarly timed; outdated parameters are rehashed on login.",
         "Sessions store only the SHA-256 of a 32-byte random token plus csrf token; every session timestamp is truncated to the hour and `idle_expires_at` advances at most once an hour; 14 days idle, 30 days absolute; revoked, expired and deactivated-user sessions return 401.",
         "`POST /api/auth/login` accepts username or email; sets the cookie with HttpOnly, SameSite=Lax, Path=/, Secure per `cookieSecure`; limits 10 per 15 min per IP+username and 30 per hour per username with 429 and `Retry-After`; a lockout writes an `audit_log` row (user id when known, count only otherwise); `POST /api/auth/logout` revokes the row; `GET /api/auth/session` returns user, boards (empty in Phase 1) and `csrfToken`.",
-        "No IP or user agent is stored; integration test inspects `sessions` columns; deactivated users cannot log in and open sessions stop on the next request."
+        "No IP or user agent is stored; integration test inspects `sessions` columns; deactivated users cannot log in and open sessions stop on the next request.",
+        "An integration test walks the real route table: every unsafe-method route is either CSRF-checked or one of the four pre-session endpoints carrying PRE_SESSION_CONFIG, and the session hook wires csrfTokenFor (P1-16 review A, L-item)."
       ],
       "verify": [
         "npx jest test/integration/auth"

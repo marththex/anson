@@ -10,11 +10,6 @@ import type { AppDeps } from './app.js';
 import { sendCommandError } from './api/errors.js';
 import type { HealthProbe } from './api/health.js';
 
-// @fastify/static formats Content-Disposition with the ESM-only content-disposition package, which
-// Jest's CommonJS transform does not load. Only the download path uses it, and these tests serve
-// no downloads, so the package is stubbed; the static plugin itself is real.
-jest.mock('content-disposition', () => ({ create: () => 'attachment' }));
-
 const healthy: HealthProbe = { check: () => Promise.resolve(ok({ applied: 1, expected: 1 })) };
 
 function makeApp(extra: Partial<AppDeps> = {}) {

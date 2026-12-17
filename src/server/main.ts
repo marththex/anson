@@ -67,6 +67,8 @@ async function serve(): Promise<void> {
     logLevel: config.logLevel,
     webRoot: path.resolve(process.cwd(), 'dist', 'web'),
     trustProxy: config.trustProxy,
+    publicUrl: config.publicUrl,
+    allowedHosts: config.allowedHosts,
   });
   const stop = (): void => {
     void app

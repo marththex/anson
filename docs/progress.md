@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 1
-- Current task: P1-16 — Security plumbing (in progress); P1-22 done
-- Last updated: 2026-12-17 (tasks done: 16/161)
+- Current task: P1-17 — Audit writers with per-action Zod schemas
+- Last updated: 2026-12-17 (tasks done: 17/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

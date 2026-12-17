@@ -51,6 +51,9 @@ async function buildApp(): Promise<{ app: FastifyInstance; cap: Capture }> {
   app.post('/api/boom', () => {
     throw new Error(`failed with ${SECRET} and ${PROMPT}`);
   });
+  app.get('/api/teapot', () => {
+    throw Object.assign(new Error(`rejected ${SECRET}`), { statusCode: 418 });
+  });
   await app.ready();
   return { app, cap };
 }
@@ -174,6 +177,21 @@ describe('request logging at info', () => {
     for (const leak of [SECRET, PROMPT, 'querysecret', 'failed with']) {
       expect(text).not.toContain(leak);
     }
+  });
+
+  it('logs a client error (4xx) at warn with the error status, not at error', async () => {
+    const built = await buildApp();
+    app = built.app;
+    const res = await app.inject({ url: '/api/teapot' });
+    expect(res.statusCode).toBe(418);
+    const lines = built.cap.lines();
+    expect(lines.find((l) => l.msg === 'request error')).toMatchObject({
+      level: 40,
+      status: 418,
+      route: '/api/teapot',
+    });
+    expect(lines.some((l) => l.level === 50)).toBe(false);
+    expect(built.cap.text()).not.toContain(SECRET);
   });
 });
 

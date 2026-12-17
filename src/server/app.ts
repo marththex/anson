@@ -10,6 +10,12 @@ import { registerHealthRoute } from './api/health.js';
 import type { HealthProbe } from './api/health.js';
 import type { LogLevel } from './config.js';
 import { fastifyLoggingOptions, registerRequestLogging } from './logging.js';
+import { registerCsrf } from './security/csrf.js';
+import type { CsrfOptions } from './security/csrf.js';
+import { applyBaseSecurityHeaders, registerSecurityHeaders } from './security/headers.js';
+import { createOriginPolicy, registerHostRule } from './security/origin.js';
+import { registerRateLimit } from './security/rate-limit.js';
+import type { RateLimitOptions } from './security/rate-limit.js';
 
 export interface AppDeps {
   version: string;
@@ -23,8 +29,17 @@ export interface AppDeps {
   bodyLimit?: number;
   /** Proxy addresses whose forwarded headers are trusted. Default none. */
   trustProxy?: string[];
+  /** `ANSON_PUBLIC_URL`: its host is allowed and its origin is a valid Origin. */
+  publicUrl?: string;
+  /** `ANSON_ALLOWED_HOSTS`: extra hostnames for the Host rule. */
+  allowedHosts?: string[];
+  /** Session CSRF token lookup (the auth layer supplies it; contract in `CsrfOptions`). */
+  csrfTokenFor?: CsrfOptions['csrfTokenFor'];
+  /** Rate-limit key identity and test overrides. */
+  rateLimit?: RateLimitOptions;
 }
 
+const DEFAULT_PUBLIC_URL = 'http://localhost:3000';
 export const REQUEST_ID_HEADER = 'x-request-id';
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 
@@ -53,6 +68,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     // Bad URLs and similar errors raised before routing still get the design 5.4 body.
     frameworkErrors: (error, request, reply) => {
       void reply.header(REQUEST_ID_HEADER, request.id);
+      applyBaseSecurityHeaders(request, reply);
       const body = errorBody(
         commandError('validation_failed', 'The request is not valid.'),
         request.id,
@@ -73,6 +89,16 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
   registerRequestLogging(app);
   app.setErrorHandler(handleError);
+
+  const policy = createOriginPolicy({
+    publicUrl: deps.publicUrl ?? DEFAULT_PUBLIC_URL,
+    allowedHosts: deps.allowedHosts ?? [],
+  });
+  // Headers first, so the Host and CSRF rejections below carry them too.
+  registerSecurityHeaders(app);
+  registerHostRule(app, policy);
+  registerCsrf(app, { policy, ...(deps.csrfTokenFor ? { csrfTokenFor: deps.csrfTokenFor } : {}) });
+  registerRateLimit(app, deps.rateLimit);
 
   const webRoot = deps.webRoot;
   app.setNotFoundHandler((request, reply) => {

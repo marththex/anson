@@ -7,9 +7,6 @@ import { createHealthProbe } from '../../src/server/api/health';
 import { createTestDb } from '../support/db';
 import type { TestDb } from '../support/db';
 
-// content-disposition (used by @fastify/static for downloads only) is ESM-only; Jest cannot load it.
-jest.mock('content-disposition', () => ({ create: () => 'attachment' }));
-
 const REAL_MIGRATIONS = path.join(process.cwd(), 'migrations');
 
 let db: TestDb;
