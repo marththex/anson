@@ -1,0 +1,1 @@
+{"task": "P2-05", "approved": true, "reviewers": ["a", "b"], "rounds": 3, "high": 0, "medium": 0, "low": 4, "carried_over": ["P2-06: cross-board id handling, +1 version test duty, scrub returned error Results", "P2-12: applyParsed lock-set assertion, mergeRuns"]}

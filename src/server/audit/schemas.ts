@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AUTONOMY_ACTION_TYPES } from '../../shared/autonomy.js';
+import { AUTONOMY_ACTION_TYPES, AUTONOMY_MODES } from '../../shared/autonomy.js';
 
 /**
  * Audit `details` schemas (design 3.2, REQ-SEC-06). Every action has one strict schema that holds
@@ -11,7 +11,7 @@ const id = z.uuid();
 const count = z.int().min(0);
 const role = z.enum(['admin', 'user']);
 const boardRole = z.enum(['owner', 'member', 'viewer']);
-const autonomyMode = z.enum(['autopilot', 'supervised']);
+const autonomyMode = z.enum(AUTONOMY_MODES);
 const autonomyLevel = z.enum(['auto', 'ask', 'never']);
 const scheduleKind = z.enum([
   'standup',

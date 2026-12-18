@@ -1,0 +1,59 @@
+import { ok } from '../../shared/result.js';
+import type {
+  AnyCommandDef,
+  BoardCommandDef,
+  NewBoardCommandDef,
+  NewBoardRunContext,
+  RunContext,
+} from './types.js';
+
+/**
+ * Builds a registry entry for a command on an existing board. The generics tie `input`, `load`,
+ * `versionOf` and `run` together at the definition site; the stored entry is type-erased because
+ * the pipeline passes each function the values the same definition produced (parsed input, then
+ * the state its own `load` returned).
+ */
+export function defineCommand<I, O, S = undefined>(def: BoardCommandDef<I, O, S>): AnyCommandDef {
+  return {
+    name: def.name,
+    scope: 'board',
+    input: def.input,
+    minRole: def.minRole,
+    ansonAllowed: def.ansonAllowed ?? false,
+    proposable: def.proposable ?? false,
+    systemMode: def.systemMode ?? 'never',
+    requiresAdmin: def.requiresAdmin ?? false,
+    allowsArchivedBoard: def.allowsArchivedBoard ?? false,
+    // Autonomy action types arrive in Phase 3; until then every command reports none.
+    actionTypes: (input, state) => def.actionTypes?.(input as I, state as S) ?? [],
+    load: (tx, ctx, input) =>
+      def.load === undefined ? Promise.resolve(ok(undefined)) : def.load(tx, ctx, input as I),
+    lockUserIds: (input) => def.lockUserIds?.(input as I) ?? [],
+    constraintErrors: def.constraintErrors ?? {},
+    versioned: def.versionOf !== null,
+    versionOf: (input, state) => def.versionOf?.(input as I, state as S) ?? null,
+    run: (tx, ctx, input, state) => def.run(tx, ctx as RunContext, input as I, state as S),
+  };
+}
+
+/** Builds a registry entry for a command that creates a board (design 4.2, `board.create`). */
+export function defineNewBoardCommand<I, O>(def: NewBoardCommandDef<I, O>): AnyCommandDef {
+  return {
+    name: def.name,
+    scope: 'new_board',
+    input: def.input,
+    minRole: 'viewer',
+    ansonAllowed: def.ansonAllowed ?? false,
+    proposable: def.proposable ?? false,
+    systemMode: def.systemMode ?? 'never',
+    requiresAdmin: false,
+    allowsArchivedBoard: false,
+    actionTypes: (input) => def.actionTypes?.(input as I, undefined) ?? [],
+    load: () => Promise.resolve(ok(undefined)),
+    lockUserIds: (input) => def.lockUserIds?.(input as I) ?? [],
+    constraintErrors: def.constraintErrors ?? {},
+    versioned: false,
+    versionOf: () => null,
+    run: (tx, ctx, input) => def.run(tx, ctx as NewBoardRunContext, input as I),
+  };
+}

@@ -1,0 +1,234 @@
+import type { z } from 'zod';
+import type { AutonomyActionType } from '../../shared/autonomy.js';
+import type { Clock } from '../../shared/clock.js';
+import type { CommandError, ErrorCode } from '../../shared/errors.js';
+import type { Result } from '../../shared/result.js';
+import type { NewAudit } from '../audit/audit.js';
+import type { LockedUser } from '../auth/users.js';
+import type { Pool } from '../db/pool.js';
+import type { Tx } from '../db/tx.js';
+
+/** Board roles, lowest first in `ROLE_ORDER` (permissions.ts). */
+export type BoardRoleName = 'owner' | 'member' | 'viewer';
+
+export interface AnsonTrigger {
+  type: 'request' | 'schedule' | 'event';
+  ref: string;
+}
+
+/** Who runs a command (design 4.1). `instanceRole` is the caller's claim; the pipeline reads the
+ * role from the database under a lock and ignores a stale claim. */
+export type Actor =
+  | { type: 'user'; userId: string; instanceRole: 'admin' | 'user' }
+  | { type: 'system'; job: string }
+  | {
+      type: 'anson';
+      runId: string;
+      trigger: AnsonTrigger;
+      reason?: string;
+      requestMessage?: { id: string; userId: string; text: string };
+    };
+
+export interface OnBehalfOf {
+  approvedBy: string;
+  proposalId: string;
+}
+
+export interface CommandContext {
+  actor: Actor;
+  /** The board's key. Ignored by `new_board` commands (pass an empty string). */
+  boardKey: string;
+  clock: Clock;
+  requestId: string;
+  pool: Pool;
+  onBehalfOf?: OnBehalfOf;
+  /** Receives unexpected exceptions (already turned into `internal`). The caller redacts and logs. */
+  logError?: (error: unknown) => void;
+}
+
+/** The caller's standing on the board, loaded by `loadBoardContext` (the only reader of membership). */
+export interface BoardContext {
+  id: string;
+  key: string;
+  version: number;
+  archived: boolean;
+  ansonPaused: boolean;
+  /** Effective role: an instance Admin acts as Owner, the system actor as Owner. */
+  role: BoardRoleName;
+  /** The caller's own membership row (null for a non-member Admin and for the system actor). */
+  membershipRole: BoardRoleName | null;
+  isAdmin: boolean;
+}
+
+/** What the pipeline hands to `load` and `run` of a board command. Inside the transaction, with the
+ * board lock held. */
+export interface RunContext extends CommandContext {
+  board: BoardContext;
+  commandId: string;
+  /** `clock.now()`, read once: every event of the command carries this time. */
+  now: Date;
+  /** The acting user's id: the user, or Anson's id. Null for the system actor. */
+  actorUserId: string | null;
+  /** The users locked for this command (actor, approver and `lockUserIds`), keyed by id. An id
+   * with no row is absent: check `kind` and `isActive` before using a target user. */
+  users: ReadonlyMap<string, LockedUser>;
+  /** The approver's standing on this board on the approved path, otherwise null. */
+  approver: BoardContext | null;
+}
+
+/** The context of a `new_board` command (`board.create`): there is no board yet. */
+export interface NewBoardRunContext extends CommandContext {
+  commandId: string;
+  users: ReadonlyMap<string, LockedUser>;
+  now: Date;
+  actorUserId: string;
+}
+
+export const EVENT_ENTITY_TYPES = [
+  'item',
+  'sprint',
+  'comment',
+  'board',
+  'column',
+  'member',
+  'proposal',
+  'retro',
+  'chart',
+  'report',
+  'style_guide',
+  'memory',
+  'notice',
+  'budget',
+] as const;
+export type EventEntityType = (typeof EVENT_ENTITY_TYPES)[number];
+
+/** `{before, after, snap?, extra?}` (design 4.4). Retro events carry only ids and counts. */
+export interface EventPayload {
+  before?: Record<string, unknown>;
+  after?: Record<string, unknown>;
+  snap?: Record<string, unknown>;
+  extra?: Record<string, unknown>;
+}
+
+/** An event a command asks the pipeline to write. Actor, trigger, reason, run id, command id,
+ * approver and time come from the context, never from the command. */
+export interface NewEvent {
+  /** Only for `new_board` commands (required there). Board commands leave it out. */
+  boardId?: string;
+  entityType: EventEntityType;
+  entityId?: string | null;
+  /** The row must exist when the event is inserted (composite foreign key). */
+  itemId?: string | null;
+  /** The row must exist when the event is inserted (composite foreign key). */
+  sprintId?: string | null;
+  entityVersion?: number | null;
+  /** 1 to 64 characters, for example `item.created`. */
+  type: string;
+  undoable: boolean;
+  undoOf?: number | null;
+  payload?: EventPayload;
+}
+
+/** A live notification with no event row (`retro.addItem`). The pipeline adds `boardId`. */
+export type BoardNotification = Record<string, string | number | boolean | null>;
+
+export interface CommandRun<O> {
+  value: O;
+  events: NewEvent[];
+  audit?: NewAudit;
+  notifications?: BoardNotification[];
+}
+
+/** One version comparison: `current` is sent to the client on a conflict. */
+export interface VersionCheck {
+  expected: number;
+  actual: number;
+  current: unknown;
+}
+
+/** What `versionOf` returns: one check, several (a command that depends on more than one row, such
+ * as an accepted proposal), or null to skip. */
+export type VersionChecks = VersionCheck | readonly VersionCheck[] | null;
+
+/** Constraint name to the error code it means for this command. Only listed constraints become a
+ * Result; any other unique, foreign key or check violation is a bug and returns `internal`. The
+ * constraint name never reaches the client. */
+export type ConstraintErrors = Readonly<Record<string, ErrorCode>>;
+
+export type CommandOutcome<T> =
+  { status: 'applied'; value: T; eventIds: number[] } | { status: 'proposed'; proposalId: string };
+
+export type SystemMode = 'never' | 'allowed' | 'only';
+
+interface CommandDefBase<I, S> {
+  /** `area.verb`, for example `item.create`. */
+  name: string;
+  /** Strict Zod schema (REQ-CMD-02). Anson's `reason` is not part of it. */
+  input: z.ZodType<I>;
+  /** `ansonAllowed`: default false. True only for the allow-list of design 4.3. */
+  ansonAllowed?: boolean;
+  /** May be stored in a proposal created by `system` (design 4.1). */
+  proposable?: boolean;
+  /** `never` (default): the system actor is refused. `allowed`: users and system. `only`: system only. */
+  systemMode?: SystemMode;
+  /** Autonomy action types for the Phase 3 check. Defaults to `[]` until then. */
+  actionTypes?(input: I, state: S): AutonomyActionType[];
+  /** Other users the command touches (a member, an assignee, a facilitator). The pipeline locks
+   * them in its one ascending `lockUsers` call with the actor and approver, so the lock order
+   * holds; read them from `ctx.users`. Never call `lockUsers` yourself. */
+  lockUserIds?(input: I): string[];
+  /** Constraints this command expects to hit, on top of `DEFAULT_CONSTRAINT_ERRORS`. */
+  constraintErrors?: ConstraintErrors;
+}
+
+/** A command on an existing board. */
+export interface BoardCommandDef<I, O, S> extends CommandDefBase<I, S> {
+  minRole: BoardRoleName;
+  /** Only an instance Admin may call it (`board.restore`). */
+  requiresAdmin?: boolean;
+  /** Runs on an archived board. Requires `requiresAdmin` (design 4.2: only `board.restore`). */
+  allowsArchivedBoard?: boolean;
+  /** SELECT ... FOR UPDATE of the target rows (sprint first, then item ids sorted). Return an error
+   * Result (`not_found` for a row of another board) to stop. Default: no state. */
+  load?(tx: Tx, ctx: RunContext, input: I): Promise<Result<S>>;
+  /** Compares the version in the client's input with the locked row. Required: a command with no
+   * `expectedVersion` (a create, a no-op) declares `versionOf: null` on purpose, so a forgotten
+   * conflict check does not compile. Return null from the function to skip for one input. */
+  versionOf: ((input: I, state: S) => VersionChecks) | null;
+  run(tx: Tx, ctx: RunContext, input: I, state: S): Promise<Result<CommandRun<O>>>;
+}
+
+/** A command that creates a board (`board.create`): signed-in users only, no board context. The
+ * pipeline locks the acting user first; `run` inserts the board and must call `lockBoard` right
+ * after, before any other write (lock order: users, then the new board). */
+export interface NewBoardCommandDef<I, O> extends CommandDefBase<I, undefined> {
+  run(tx: Tx, ctx: NewBoardRunContext, input: I): Promise<Result<CommandRun<O>>>;
+}
+
+/** The type-erased definition the registry and pipeline use. Build it with `defineCommand`. */
+export interface AnyCommandDef {
+  name: string;
+  scope: 'board' | 'new_board';
+  input: z.ZodType<unknown>;
+  minRole: BoardRoleName;
+  ansonAllowed: boolean;
+  proposable: boolean;
+  systemMode: SystemMode;
+  requiresAdmin: boolean;
+  allowsArchivedBoard: boolean;
+  actionTypes(input: unknown, state: unknown): AutonomyActionType[];
+  load(tx: Tx, ctx: RunContext, input: unknown): Promise<Result<unknown>>;
+  /** False when the definition declared `versionOf: null`. */
+  versioned: boolean;
+  versionOf(input: unknown, state: unknown): VersionChecks;
+  lockUserIds(input: unknown): string[];
+  constraintErrors: ConstraintErrors;
+  run(
+    tx: Tx,
+    ctx: RunContext | NewBoardRunContext,
+    input: unknown,
+    state: unknown,
+  ): Promise<Result<CommandRun<unknown>>>;
+}
+
+export type CommandResult = Result<CommandOutcome<unknown>, CommandError>;

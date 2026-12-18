@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P2-05 — Command pipeline: registry, context loader, permissions, version check, events, notify
-- Last updated: 2026-12-18 (tasks done: 32/161)
+- Current task: P2-06 — Board and column commands (create, update, archive, restore, columns)
+- Last updated: 2026-12-18 (tasks done: 33/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

@@ -69,9 +69,12 @@ export type UserLockMode = 'share' | 'update';
 /**
  * Locks the given user rows until commit, in one statement in ascending id order (the same order
  * `updateUser` takes its `FOR UPDATE` locks in, so transactions can wait for each other but never
- * form a cycle). The lock rule (AGENTS.md, Database rules): a transaction that touches a user's
- * rows (sessions, invites, reset links, audit rows, or the user itself) calls this first for every
- * user it will touch, before any dependent row; the foreign keys then take no new lock on them.
+ * form a cycle). The lock rule (AGENTS.md, Database rules): the per-board lock comes first, but
+ * only in a transaction that writes board data (every command through `executeCommand`). Then a
+ * transaction that touches a user's rows (sessions, invites, reset links, audit rows, or the user
+ * itself) calls this for every user it will touch, before any dependent row; the foreign keys then
+ * take no new lock on them. A transaction that writes no board data starts here. Never take a
+ * conflicting board lock (SHARE, NO KEY UPDATE, UPDATE) after calling this.
  * Use `'update'` when the transaction will UPDATE a locked user (a `'share'` lock cannot be
  * upgraded without risking a deadlock), `'share'` otherwise. Ids that match no row are absent
  * from the result; undefined and repeated ids are ignored.

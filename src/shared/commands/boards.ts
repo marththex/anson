@@ -1,9 +1,9 @@
 import { z } from 'zod';
+import { AUTONOMY_MODES } from '../autonomy.js';
 import { BoardRole, Id, StatusGroup, Ver, hasAnyKey } from './common.js';
 
 export const BOARD_KEY_PATTERN = /^[A-Z][A-Z0-9]{1,5}$/;
 export const SPRINT_LENGTHS = [7, 14, 21, 28] as const;
-export const AUTONOMY_MODES = ['autopilot', 'supervised'] as const;
 
 const BoardName = z.string().min(1).max(100);
 const BoardKey = z.string().regex(BOARD_KEY_PATTERN);

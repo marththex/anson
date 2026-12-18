@@ -23,4 +23,9 @@ export const AUTONOMY_ACTION_TYPES = [
   'remember',
 ] as const;
 
+/** Board autonomy modes (design 8.1). The one list for the board schema, the commands and the audit schemas. */
+export const AUTONOMY_MODES = ['autopilot', 'supervised'] as const;
+
+export type AutonomyMode = (typeof AUTONOMY_MODES)[number];
+
 export type AutonomyActionType = (typeof AUTONOMY_ACTION_TYPES)[number];

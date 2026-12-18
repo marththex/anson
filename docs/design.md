@@ -215,7 +215,7 @@ The local fallback when Docker is missing is the `chromium` project run, which e
 - Nothing is deleted. Entities that can go away have `archived_at` (or `removed_at` for members and links). The runtime role `anson_app` is granted `SELECT, INSERT, UPDATE` (no `DELETE`, no `TRUNCATE`). Append-only tables get `SELECT, INSERT` only.
 - Enumerations are `text` with `CHECK (col IN (...))` so adding a value is a forward migration without type surgery.
 - Roles: the migration/owner role owns all objects; `anson_app` is created by the runner (see 3.5).
-- Lock order: a transaction that touches a user's rows locks the affected `users` rows first (ascending id, `lockUsers` in `auth/users.ts`), then dependent rows (sessions, invites, password resets, audit). `withTx` re-runs the whole callback on `40P01` (deadlock) and `40001` (serialization failure), at most 3 attempts with jittered backoff, so callbacks hold no side effects outside the transaction (cookies, in-memory counters and replies are set after commit). Added by P1-21.
+- Lock order: (1) the per-board lock of 4.2 (`boards` row `FOR NO KEY UPDATE`), taken only by transactions that write board data; (2) the affected `users` rows (ascending id, `lockUsers` in `auth/users.ts`); (3) dependent rows (sessions, invites, password resets, audit, board rows in the order of 4.2). A transaction that writes no board data starts at step 2. No code takes a conflicting board lock after `lockUsers`; plain inserts that reference a board by foreign key take only KEY SHARE and are compatible. `board.create` locks users, then the new board right after its insert. Amended by P2-05. `withTx` re-runs the whole callback on `40P01` (deadlock) and `40001` (serialization failure), at most 3 attempts with jittered backoff, so callbacks hold no side effects outside the transaction (cookies, in-memory counters and replies are set after commit). Added by P1-21.
 
 ### 3.2 Tables
 
@@ -351,7 +351,7 @@ export type Actor =
   | { type: 'anson'; runId: string; trigger: { type: 'request' | 'schedule' | 'event'; ref: string }; reason?: string;
       requestMessage?: { id: string; userId: string; text: string } };   // text is the user's latest message
 
-export interface CommandContext { actor: Actor; boardKey: string; clock: Clock; requestId: string; onBehalfOf?: { approvedBy: string; proposalId: string } }
+export interface CommandContext { actor: Actor; boardKey: string; clock: Clock; requestId: string; pool: Pool; onBehalfOf?: { approvedBy: string; proposalId: string }; logError?: (e: unknown) => void }   // amended by P2-05
 
 export type CommandOutcome<T> =
   | { status: 'applied'; value: T; eventIds: number[] }
@@ -361,16 +361,24 @@ export type CommandOutcome<T> =
 `executeCommand(name, rawInput, ctx): Promise<Result<CommandOutcome<unknown>>>` is the only write path. `commands/registry.ts` maps `name` to a definition:
 
 ```ts
-interface CommandDef<I, O> {
+// Amended by P2-05. The real types are in `src/server/commands/types.ts`; build entries with
+// `defineCommand` (board commands) or `defineNewBoardCommand` (`board.create`).
+interface BoardCommandDef<I, O, S> {
   name: string; input: z.ZodType<I>; minRole: BoardRole;
   proposable?: boolean;                          // may be stored in a proposal created by `system` (true for styleGuide.activate)
-  ansonAllowed: boolean;                         // default false; true only for the allow-list in 4.3
-  actionTypes(input: I, state: PreState): ActionType[];   // for the autonomy check
-  load(tx, ctx, input): Promise<PreState>;       // SELECT ... FOR UPDATE of the target rows
-  versionOf?(input: I): { entity: string; id: string; expected: number };
-  run(tx, ctx, input, state): Promise<{ value: O; events: NewEvent[]; audit?: NewAudit }>;
-  preview?(input: I, state: PreState): FieldDiff[];       // for proposals
+  ansonAllowed?: boolean;                        // default false; true only for the allow-list in 4.3
+  systemMode?: 'never' | 'allowed' | 'only';     // default 'never'; who among `system` may call it
+  requiresAdmin?: boolean; allowsArchivedBoard?: boolean;   // board.restore only (allowsArchivedBoard needs requiresAdmin)
+  actionTypes?(input: I, state: S): ActionType[];   // for the autonomy check (Phase 3; default [])
+  lockUserIds?(input: I): string[];              // other users the command touches; locked with the actor in one ascending lockUsers call
+  constraintErrors?: Record<string, ErrorCode>;  // constraint name -> code; unlisted violations are `internal`
+  load?(tx, ctx, input): Promise<Result<S>>;     // SELECT ... FOR UPDATE of the target rows; ctx has board, users, approver, commandId, now
+  versionOf: ((input: I, state: S) => VersionCheck | VersionCheck[] | null) | null;   // {expected, actual, current}; null = no version
+  run(tx, ctx, input, state): Promise<Result<{ value: O; events: NewEvent[]; audit?: NewAudit; notifications?: object[] }>>;
+  preview?(input: I, state: S): FieldDiff[];     // for proposals (Phase 3)
 }
+// `applyCommand(tx, def, input, ctx)` (commands/apply.ts) runs another command's checks, load, version check and run
+// inside the current transaction and returns its CommandRun for the caller to merge (undo, retro.createTask, ...).
 ```
 
 ### 4.2 The five steps (in `commands/pipeline.ts`)

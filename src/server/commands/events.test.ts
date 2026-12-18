@@ -1,0 +1,102 @@
+import { ANSON_USER_ID } from '../../shared/anson.js';
+import { assertIdsAndCounts, eventActorFields } from './events.js';
+import type { Actor } from './types.js';
+
+const anson = (over: Partial<Extract<Actor, { type: 'anson' }>> = {}): Actor => ({
+  type: 'anson',
+  runId: '50000000-0000-4000-8000-000000000001',
+  trigger: { type: 'schedule', ref: 'job-9' },
+  reason: 'Standup summary',
+  ...over,
+});
+
+describe('eventActorFields (actor rules the schema does not enforce)', () => {
+  it('always uses Anson’s user id for an Anson event, with trigger, run and reason', () => {
+    expect(eventActorFields(anson())).toEqual({
+      actorType: 'anson',
+      actorId: ANSON_USER_ID,
+      approvedBy: null,
+      triggerType: 'schedule',
+      triggerRef: 'job-9',
+      reason: 'Standup summary',
+      runId: '50000000-0000-4000-8000-000000000001',
+    });
+  });
+
+  it('carries the approver on the approved path', () => {
+    const fields = eventActorFields(anson(), { approvedBy: 'u1', proposalId: 'p1' });
+    expect(fields.approvedBy).toBe('u1');
+    expect(fields.actorId).toBe(ANSON_USER_ID);
+  });
+
+  it('refuses an Anson event with an empty, blank, missing or long reason', () => {
+    for (const reason of [undefined, '', '   ', 'x'.repeat(201)]) {
+      expect(() => eventActorFields(anson({ reason }))).toThrow('reason');
+    }
+    expect(() => eventActorFields(anson({ reason: 'x'.repeat(200) }))).not.toThrow();
+  });
+
+  it('refuses an Anson event with no run id or trigger reference', () => {
+    expect(() => eventActorFields(anson({ runId: '' }))).toThrow('run id');
+    expect(() => eventActorFields(anson({ trigger: { type: 'event', ref: '' } }))).toThrow(
+      'run id',
+    );
+  });
+
+  it('never uses Anson’s id for a user, and gives a user no reason or run', () => {
+    expect(() =>
+      eventActorFields({ type: 'user', userId: ANSON_USER_ID, instanceRole: 'user' }),
+    ).toThrow('Anson');
+    expect(eventActorFields({ type: 'user', userId: 'u1', instanceRole: 'admin' })).toEqual({
+      actorType: 'user',
+      actorId: 'u1',
+      approvedBy: null,
+      triggerType: 'manual',
+      triggerRef: null,
+      reason: null,
+      runId: null,
+    });
+    expect(() =>
+      eventActorFields(
+        { type: 'user', userId: 'u1', instanceRole: 'user' },
+        { approvedBy: 'u2', proposalId: 'p' },
+      ),
+    ).toThrow('onBehalfOf');
+  });
+
+  it('gives a system event no actor id', () => {
+    expect(eventActorFields({ type: 'system', job: 'rank-rebalance' })).toEqual({
+      actorType: 'system',
+      actorId: null,
+      approvedBy: null,
+      triggerType: null,
+      triggerRef: 'rank-rebalance',
+      reason: null,
+      runId: null,
+    });
+  });
+});
+
+describe('assertIdsAndCounts (retro events hold ids and counts only)', () => {
+  it('accepts ids, counts, booleans, null, enum-like codes and nesting', () => {
+    expect(() =>
+      assertIdsAndCounts({
+        extra: {
+          retroId: '50000000-0000-4000-8000-000000000001',
+          column: 'went_well',
+          count: 3,
+          archived: false,
+          none: null,
+          ids: ['50000000-0000-4000-8000-000000000002'],
+        },
+      }),
+    ).not.toThrow();
+  });
+
+  it('rejects free text anywhere in the payload', () => {
+    for (const text of ['Bob was late', 'a'.repeat(33), 'Went_well', 'x-y', '']) {
+      expect(() => assertIdsAndCounts({ extra: { text } })).toThrow('free text');
+      expect(() => assertIdsAndCounts({ before: [{ deep: { text } }] })).toThrow('free text');
+    }
+  });
+});

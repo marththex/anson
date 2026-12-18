@@ -68,7 +68,8 @@ function makeTx(client: PoolClient): Tx {
  * jittered pause, and then the error is thrown. The callback must therefore have no side effects
  * outside the transaction (no HTTP call, no file write, no in-memory counter); `pg_notify` is
  * fine because it only fires on commit. The primary defence is still the lock order of
- * AGENTS.md (lock `users` rows first, ascending id): this is the safety net.
+ * AGENTS.md (per-board lock first where board data is written, then `users` rows in ascending id,
+ * then dependent rows): this is the safety net.
  */
 export async function withTx<T, E = CommandError>(
   pool: Pool,

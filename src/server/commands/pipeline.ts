@@ -1,0 +1,271 @@
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { ANSON_USER_ID } from '../../shared/anson.js';
+import { parseInput, zodFieldErrors } from '../../shared/commands/common.js';
+import { commandError } from '../../shared/errors.js';
+import type { FieldError } from '../../shared/errors.js';
+import { err, ok } from '../../shared/result.js';
+import type { Result } from '../../shared/result.js';
+import { writeAudit } from '../audit/audit.js';
+import { lockUsers } from '../auth/users.js';
+import type { LockedUser } from '../auth/users.js';
+import { withTx } from '../db/tx.js';
+import type { Tx } from '../db/tx.js';
+import { applyParsed, mapped } from './apply.js';
+import { loadBoardContext, lockBoardByKey, poolQueryable } from './context.js';
+import type { Principal } from './context.js';
+import { eventActorFields, insertEvents, markAnsonEvents, notifyBoard } from './events.js';
+import { commandRegistry } from './registry.js';
+import type { CommandRegistry } from './registry.js';
+import type {
+  AnyCommandDef,
+  BoardContext,
+  CommandContext,
+  CommandOutcome,
+  CommandResult,
+  CommandRun,
+  NewBoardRunContext,
+  RunContext,
+} from './types.js';
+
+/** Anson's identity fields, validated in step 1 together with the input. */
+const ansonActorSchema = z.object({
+  runId: z.uuid(),
+  trigger: z.strictObject({
+    type: z.enum(['request', 'schedule', 'event']),
+    ref: z.string().min(1).max(200),
+  }),
+  reason: z.string().trim().min(1).max(200),
+});
+
+/** Step 1: input schema, plus Anson's run id, trigger and `reason` (1 to 200 characters). */
+function validate(def: AnyCommandDef, rawInput: unknown, ctx: CommandContext): Result<unknown> {
+  const input = parseInput(def.input, rawInput);
+  const fields: FieldError[] = input.ok ? [] : (input.error.fields ?? []);
+  if (ctx.actor.type === 'anson') {
+    const { runId, trigger, reason } = ctx.actor;
+    const parsed = ansonActorSchema.safeParse({ runId, trigger, reason });
+    if (!parsed.success) {
+      fields.push(
+        ...zodFieldErrors(parsed.error).map((f) =>
+          f.path === 'reason' ? f : { ...f, path: `actor.${f.path}` },
+        ),
+      );
+    }
+  }
+  if (fields.length > 0) {
+    return err(commandError('validation_failed', 'Invalid input.', { fields }));
+  }
+  return input;
+}
+
+function actorUserId(ctx: CommandContext): string | null {
+  switch (ctx.actor.type) {
+    case 'user':
+      return ctx.actor.userId;
+    case 'anson':
+      return ANSON_USER_ID;
+    case 'system':
+      return null;
+  }
+}
+
+/** The acting user must exist, be active and be a human (Anson: the Anson row). The role comes
+ * from this locked row, not from the caller's claim. */
+function principalFor(
+  def: AnyCommandDef,
+  ctx: CommandContext,
+  users: ReadonlyMap<string, LockedUser>,
+): Result<Principal> {
+  if (ctx.actor.type === 'system') return ok({ kind: 'system' });
+  const id = actorUserId(ctx);
+  const user = id === null ? undefined : users.get(id);
+  const wanted = ctx.actor.type === 'anson' ? 'anson' : 'human';
+  if (id === null || user === undefined || user.kind !== wanted || !user.isActive) {
+    // On a board the answer is the same as for a missing board, so it does not reveal the board.
+    return def.scope === 'board'
+      ? err(commandError('not_found', 'Board not found.'))
+      : err(commandError('unauthenticated', 'The acting user is not active.'));
+  }
+  return ok({
+    kind: 'user',
+    userId: id,
+    isAdmin: ctx.actor.type === 'user' && user.role === 'admin',
+  });
+}
+
+async function writeAuditRow(
+  tx: Tx,
+  ctx: CommandContext,
+  now: Date,
+  audit: NonNullable<CommandRun<unknown>['audit']>,
+): Promise<void> {
+  await writeAudit(
+    tx,
+    audit.action,
+    { actorId: actorUserId(ctx), clock: { now: () => now } },
+    audit.details,
+  );
+}
+
+/**
+ * Lock-free membership pre-check (L1): a non-member, or a missing board, gets `not_found` at once,
+ * without queueing for the board lock or holding it. It only ever rejects; everything is checked
+ * again under the lock, which is authoritative (a removal commits only under that lock). An
+ * unknown or inactive user gets the same `not_found`.
+ */
+async function precheckMembership(
+  def: AnyCommandDef,
+  ctx: CommandContext,
+): Promise<CommandResult | null> {
+  if (def.scope !== 'board' || ctx.actor.type === 'system') return null;
+  const db = poolQueryable(ctx.pool);
+  let principal: Principal;
+  if (ctx.actor.type === 'anson') {
+    principal = { kind: 'user', userId: ANSON_USER_ID, isAdmin: false };
+  } else {
+    const rows = await db.query<{ role: string; is_active: boolean; kind: string }>(
+      'SELECT role, is_active, kind FROM users WHERE id = $1',
+      [ctx.actor.userId],
+    );
+    const row = rows[0];
+    if (row === undefined || !row.is_active || row.kind !== 'human') {
+      return err(commandError('not_found', 'Board not found.'));
+    }
+    principal = { kind: 'user', userId: ctx.actor.userId, isAdmin: row.role === 'admin' };
+  }
+  const board = await loadBoardContext(db, ctx.boardKey, principal);
+  return board.ok ? null : board;
+}
+
+async function transaction(
+  tx: Tx,
+  def: AnyCommandDef,
+  input: unknown,
+  ctx: CommandContext,
+  commandId: string,
+): Promise<CommandResult> {
+  // Lock order (AGENTS.md): the per-board lock first, so event ids of one board are
+  // commit-ordered; then the users rows; then dependent rows. `board.create` has no board yet: it
+  // locks users here, and its `run` locks the new board right after the insert.
+  let lockedBoardId: string | null = null;
+  if (def.scope === 'board') {
+    lockedBoardId = await lockBoardByKey(tx, ctx.boardKey);
+    if (lockedBoardId === null) return err(commandError('not_found', 'Board not found.'));
+  }
+  // Users: once, ascending id, after the board lock and before any dependent row. The command
+  // names the other users it touches (`lockUserIds`), so they join this one statement.
+  const actorId = actorUserId(ctx);
+  const approverId = ctx.onBehalfOf?.approvedBy;
+  const users = await lockUsers(
+    tx,
+    [actorId ?? undefined, approverId, ...def.lockUserIds(input)],
+    'share',
+  );
+  const principal = principalFor(def, ctx, users);
+  if (!principal.ok) return principal;
+
+  const now = ctx.clock.now();
+  let run: CommandRun<unknown>;
+  let board: BoardContext | null = null;
+
+  if (def.scope === 'new_board') {
+    if (ctx.actor.type !== 'user') {
+      return err(commandError('forbidden', 'Only a signed-in user can create a board.'));
+    }
+    const rc: NewBoardRunContext = {
+      ...ctx,
+      commandId,
+      now,
+      actorUserId: ctx.actor.userId,
+      users,
+    };
+    const ran = await mapped(def, () => def.run(tx, rc, input, undefined));
+    if (!ran.ok) return ran;
+    run = ran.value;
+  } else {
+    // 2. Membership (the approver's too), then permission, load, version check and run.
+    const loaded = await loadBoardContext(tx, ctx.boardKey, principal.value);
+    if (!loaded.ok) return loaded;
+    board = loaded.value;
+    let approver: BoardContext | null = null;
+    if (ctx.onBehalfOf !== undefined) {
+      const approving = users.get(ctx.onBehalfOf.approvedBy);
+      if (approving === undefined || approving.kind !== 'human' || !approving.isActive) {
+        return err(commandError('forbidden', 'The approver is not an active user.'));
+      }
+      const approverBoard = await loadBoardContext(tx, ctx.boardKey, {
+        kind: 'user',
+        userId: ctx.onBehalfOf.approvedBy,
+        isAdmin: approving.role === 'admin',
+      });
+      if (!approverBoard.ok) {
+        return err(commandError('forbidden', 'The approver is not a member of this board.'));
+      }
+      approver = approverBoard.value;
+    }
+    const rc: RunContext = { ...ctx, board, commandId, now, actorUserId: actorId, users, approver };
+    const ran = await applyParsed(tx, def, input, rc);
+    if (!ran.ok) return ran;
+    run = ran.value;
+  }
+
+  // Only the command's own SQL maps constraint errors to Result codes. A failing event or audit
+  // insert is a bug in the pipeline or the command: it throws, rolls everything back and surfaces
+  // as `internal`.
+  const inserted = await insertEvents(tx, {
+    boardId: board?.id ?? null,
+    commandId,
+    now,
+    actor: eventActorFields(ctx.actor, ctx.onBehalfOf),
+    events: run.events,
+  });
+  if (ctx.actor.type === 'anson') await markAnsonEvents(tx, inserted);
+  if (run.audit !== undefined) await writeAuditRow(tx, ctx, now, run.audit);
+  await notifyBoard(tx, inserted, run.notifications ?? [], board?.id ?? lockedBoardId);
+
+  const outcome: CommandOutcome<unknown> = {
+    status: 'applied',
+    value: run.value,
+    eventIds: inserted.map((e) => e.id),
+  };
+  return ok(outcome);
+}
+
+/**
+ * The only write path for board data (design 4.2). Validates, loads the board context under the
+ * per-board lock, checks permission and version, runs the command, and writes its events, audit
+ * row and notification in one transaction. Expected failures are error Results; an unexpected
+ * exception rolls back and returns `internal` with the request id and nothing else.
+ *
+ * Pass `registry` to run against a registry other than the production one (tests).
+ */
+export async function executeCommand(
+  name: string,
+  rawInput: unknown,
+  ctx: CommandContext,
+  registry: CommandRegistry = commandRegistry,
+): Promise<CommandResult> {
+  try {
+    const def = registry.get(name);
+    if (def === undefined) throw new Error(`Unknown command ${name}`);
+    const input = validate(def, rawInput, ctx);
+    if (!input.ok) return input;
+    // A person's own command is never approved on behalf of someone else: a caller bug, refused
+    // before anything runs.
+    if (ctx.actor.type === 'user' && ctx.onBehalfOf !== undefined) {
+      return err(commandError('forbidden', 'A user command cannot carry an approval.'));
+    }
+    const hidden = await precheckMembership(def, ctx);
+    if (hidden !== null) return hidden;
+    const commandId = randomUUID();
+    return await withTx(ctx.pool, (tx) => transaction(tx, def, input.value, ctx, commandId));
+  } catch (e) {
+    try {
+      ctx.logError?.(e);
+    } catch {
+      // A failing logger must not turn the Result into a rejected promise.
+    }
+    return err(commandError('internal', `Internal error. Request id: ${ctx.requestId}`));
+  }
+}

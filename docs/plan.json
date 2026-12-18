@@ -1323,7 +1323,7 @@
       "verify": [
         "npx jest test/integration/pipeline"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P2-06",
@@ -1353,7 +1353,9 @@
         "`board.create` (any signed-in user; one transaction creates the board, `board_state`, the owner membership, Anson membership as Member, the columns with defaults To Do, In Progress (WIP 5), Review (WIP 3), Done, working days Mon to Fri, 14-day sprints starting Monday, Autopilot); duplicate key returns 409 `key_taken`; key and time zone (IANA via `Intl.DateTimeFormat`) validated.",
         "`board.update` (Owner, `expectedVersion`, applies to future sprints only), `board.archive` (Owner) and `board.restore` (Admin) write `audit_log` rows with ids only; an archived board rejects every write with `invalid_state`.",
         "`column.create/update/reorder/archive`: status group fixed at creation, a column with items cannot be archived without `moveItemsTo` naming another active column, a board always keeps one To Do and one Done column, renaming changes no stored status group.",
-        "Integration tests cover each rule, role checks, and audit rows."
+        "Integration tests cover each rule, role checks, and audit rows.",
+        "Carry-over from the P2-05 review: commands that take user-supplied ids of other board rows pre-check them in `load` (returning `not_found` or `invalid_parent`) or list the composite FK in `constraintErrors`, so a cross-board id never answers `internal`; every command test asserts the version bump of exactly 1 and a stale `expectedVersion` giving `version_conflict`.",
+        "Carry-over from the P2-05 review (A-L8): the pipeline scrubs every error Result a command returns (for example from `tx.tryQuery`/`mapPgError`), so no constraint name or `error.constraint` reaches the client; a test returns such a Result from a test command and asserts the scrubbed shape."
       ],
       "verify": [
         "npx jest test/integration/board-commands"
@@ -1570,7 +1572,8 @@
         "`undo.event` builds the inverse from `payload.before` for field edits (only fields whose current value still equals `payload.after[field]`, others skipped and listed in `skippedFields`), created entities (archive), archive (unarchive), move (move back with column and rank), sprint set, links, comments, capacity; nothing restorable returns `undo_conflict`; undo of an undo restores the first change; events flagged not undoable are refused.",
         "`sprint.started` undo only while the sprint is still active, nothing later changed its items' sprint and no item moved to done; it reverts to `planned`, nulls `committed_*`, keeps the commitment rows under their `start_no`; a restart uses `start_no + 1`; `sprint.completed` undo has the similar guard.",
         "The inverse runs through the normal pipeline with `undo_of` set and the original trigger type; `undo.run` is implemented as a reusable function (used in Phase 3 for Anson runs) that applies all or nothing and lists conflicts.",
-        "Integration tests for each family plus start, undo, restart producing a new commitment set."
+        "Integration tests for each family plus start, undo, restart producing a new commitment set.",
+        "Carry-over from the P2-05 review: before undo first uses `applyCommand`, `applyParsed` asserts that a child's `lockUserIds` are all in `ctx.users` (else `internal`, tested), and a `mergeRuns` helper merges children's events, audit rows and notifications into the parent (tested)."
       ],
       "verify": [
         "npx jest test/integration/undo"
