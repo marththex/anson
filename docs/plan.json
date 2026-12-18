@@ -1164,7 +1164,7 @@
       "verify": [
         "npm test -- src/shared/rank"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P2-02",
@@ -1464,7 +1464,8 @@
         "`item.move` (optional position; without it the rank is unchanged), sets `done_at` when entering a Done-group column and clears it on leaving, returns `wipWarning` when the target column is over its soft limit; `item.rank` rewrites exactly one rank (neighbours locked with `FOR UPDATE`); `item.setSprint` records scope-change events when the sprint is active.",
         "`item.archive/unarchive` (archiving an Epic with active children returns 409 unless `archiveChildren`, which archives them in the same transaction) and `item.link/unlink` (blocks-cycle, duplicate and self-link return 422; unlink sets `removed_at`).",
         "`rank.rebalance` (system actor only, never callable by users) renumbers a board in one transaction with one count-only event when any key exceeds 64 chars.",
-        "Integration test repeats the 1,000-move check against the database: exactly one row changes rank per move."
+        "Integration test repeats the 1,000-move check against the database: exactly one row changes rank per move.",
+        "Moving or ranking next to neighbours whose rank keys are equal (or too close for rankBetween) triggers a rebalance of that list in the same transaction instead of a 500; rankBetween throws on tied keys (P2-01 review, L3)."
       ],
       "verify": [
         "npx jest test/integration/item-moves"

@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P2-01 — Fractional rank keys
-- Last updated: 2026-12-18 (tasks done: 27/161)
+- Current task: P2-01 (rank keys) and P2-18 (markdown) in parallel
+- Last updated: 2026-12-18 (tasks done: 28/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 
@@ -29,7 +29,8 @@
 | Design | done (4 rounds; final verdict 0 HIGH, 1 MEDIUM, 3 LOW) |
 | Plan | done (161 tasks) |
 | 1 | done (gate passed 2026-12-17: verify x3, e2e + axe, prod-deps, quickstart, Docker smoke) |
-| 2 – 8 | todo |
+| 2 | in progress |
+| 3 – 8 | todo |
 
 ## Known issues
 
