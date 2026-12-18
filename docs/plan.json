@@ -988,7 +988,7 @@
       "verify": [
         "npm test -- src/web/pages"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P1-24",

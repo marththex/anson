@@ -24,7 +24,8 @@ export type AuthState =
 export interface AuthContextValue {
   state: AuthState;
   /** Re-reads `GET /api/auth/session` (after login, logout or setup). */
-  refresh: () => Promise<void>;
+  /** Resolves true when the session read shows a signed-in user. */
+  refresh: () => Promise<boolean>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -33,7 +34,7 @@ export function AuthProvider({ children }: { children: ReactNode }): ReactNode {
   const [state, setState] = useState<AuthState>({ status: 'loading' });
   const begin = useLatest();
 
-  const apply = useCallback((result: Result<SessionInfo, CommandError>): void => {
+  const apply = useCallback((result: Result<SessionInfo, CommandError>): boolean => {
     const keepOrError = (prev: AuthState): AuthState =>
       prev.status === 'signed-in' ? prev : { status: 'error' };
     if (result.ok) {
@@ -41,9 +42,9 @@ export function AuthProvider({ children }: { children: ReactNode }): ReactNode {
       if (typeof value?.csrfToken === 'string' && value.user) {
         api.setCsrfToken(value.csrfToken);
         setState({ status: 'signed-in', user: value.user });
-      } else {
-        setState(keepOrError);
+        return true;
       }
+      setState(keepOrError);
     } else if (result.error.code === 'unauthenticated') {
       api.setCsrfToken(undefined);
       setState({ status: 'signed-out' });
@@ -51,12 +52,13 @@ export function AuthProvider({ children }: { children: ReactNode }): ReactNode {
       // Outage or server error is not a logout: keep a signed-in state, else offer a retry.
       setState(keepOrError);
     }
+    return false;
   }, []);
 
-  const refresh = useCallback(async (): Promise<void> => {
+  const refresh = useCallback(async (): Promise<boolean> => {
     const current = begin();
     const result = await api.get<SessionInfo>('/api/auth/session');
-    if (current()) apply(result);
+    return current() ? apply(result) : false;
   }, [begin, apply]);
 
   useEffect(() => {

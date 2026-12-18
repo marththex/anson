@@ -104,3 +104,33 @@ main:focus {
     scroll-behavior: auto !important;
   }
 }
+
+.auth-form {
+  max-width: 28rem;
+  display: grid;
+  gap: 1rem;
+}
+
+.form-field {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.form-hint {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.form-error,
+.form-errors {
+  color: var(--danger, #b00020);
+}
+
+.form-error {
+  margin: 0;
+}
+
+.form-errors {
+  border: 2px solid currentColor;
+  padding: 0.5rem 1rem;
+}
