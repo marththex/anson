@@ -3,6 +3,7 @@ import { createElement } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { fakeResponse } from '../../src/web/api/fakeResponse.js';
 import { AuthProvider } from '../../src/web/app/auth.js';
+import { AppRoutes } from '../../src/web/app/router.js';
 import { Announcer } from '../../src/web/components/Announcer.js';
 import { InviteAccept } from '../../src/web/pages/InviteAccept.js';
 import { Login } from '../../src/web/pages/Login.js';
@@ -89,4 +90,38 @@ export function renderPublic(
 export function bodyOf(calls: Calls, url: string): unknown {
   const call = calls().find((c) => c[0] === url);
   return JSON.parse((call?.[1]?.body as string | undefined) ?? 'null');
+}
+
+export interface SettingsUser {
+  id: string;
+  role: 'admin' | 'user';
+  displayName?: string;
+  username?: string;
+  email?: string;
+}
+
+/** Renders the real routes at `path` with a signed-in session; other calls use `handlers`. */
+export function renderSettings(
+  handlers: Record<string, () => Response | Promise<Response>>,
+  path: string,
+  user: SettingsUser,
+): Calls {
+  const recorded: Array<[string, RequestInit | undefined]> = [];
+  globalThis.fetch = ((url: string, init?: RequestInit) => {
+    recorded.push([url, init]);
+    const handler = handlers[`${init?.method ?? 'GET'} ${url}`];
+    if (handler) return Promise.resolve(handler());
+    if (url === '/api/auth/session') {
+      return Promise.resolve(fakeResponse({ csrfToken: 't', user }));
+    }
+    return Promise.resolve(errorBody('internal', 500));
+  }) as typeof fetch;
+  render(
+    createElement(
+      MemoryRouter,
+      { initialEntries: [path] },
+      createElement(Announcer, null, createElement(AuthProvider, null, createElement(AppRoutes))),
+    ),
+  );
+  return () => recorded;
 }

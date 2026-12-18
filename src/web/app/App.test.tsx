@@ -29,7 +29,7 @@ describe('router', () => {
   it('redirects a signed-in user at / to account settings', async () => {
     mockSession(true);
     renderAt('/');
-    expect(await screen.findByRole('heading', { name: 'Settings: account' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument();
   });
 
   it('sends a signed-out user at / to login', async () => {
@@ -65,13 +65,14 @@ describe('router', () => {
       .fn()
       .mockResolvedValueOnce(fakeResponse({ error: { code: 'internal', message: 'x' } }, 500))
       .mockRejectedValueOnce(new TypeError('network'))
-      .mockResolvedValueOnce(fakeResponse({ csrfToken: 't', user: { id: 'u1' } }));
+      .mockResolvedValueOnce(fakeResponse({ csrfToken: 't', user: { id: 'u1' } }))
+      .mockResolvedValue(fakeResponse({ sessions: [] }));
     renderAt('/');
     const retry = await screen.findByRole('button', { name: 'Retry' });
     expect(screen.queryByRole('heading', { name: 'Sign in' })).not.toBeInTheDocument();
     await userEvent.click(retry);
     await userEvent.click(await screen.findByRole('button', { name: 'Retry' }));
-    expect(await screen.findByRole('heading', { name: 'Settings: account' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument();
   });
 
   it('renders Not found for unknown routes', async () => {

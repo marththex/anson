@@ -1,0 +1,90 @@
+import { useEffect, useId, useRef } from 'react';
+import type { ReactNode } from 'react';
+
+/**
+ * A native modal `<dialog>`. Mount it to open it and unmount it to close it. The browser traps
+ * focus and makes the rest of the page inert; this component moves focus into the dialog (the
+ * element marked `data-autofocus`, else the first control) and gives it back to the opener on
+ * close. Escape calls `onClose`.
+ */
+export function ModalDialog({
+  title,
+  onClose,
+  children,
+  describedBy,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  describedBy?: string;
+}): ReactNode {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const closeRef = useRef(onClose);
+  useEffect(() => {
+    closeRef.current = onClose;
+  });
+
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return undefined;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (!dialog.open) dialog.showModal();
+    const target =
+      dialog.querySelector<HTMLElement>('[data-autofocus]') ??
+      dialog.querySelector<HTMLElement>('button, input, select, textarea, a[href]');
+    (target ?? dialog).focus();
+    return () => {
+      if (dialog.open) dialog.close();
+      if (opener?.isConnected) opener.focus();
+    };
+  }, []);
+
+  return (
+    <dialog
+      ref={ref}
+      className="modal-dialog"
+      aria-labelledby={titleId}
+      aria-describedby={describedBy}
+      onCancel={(event) => {
+        event.preventDefault();
+        closeRef.current();
+      }}
+    >
+      <h2 id={titleId}>{title}</h2>
+      {children}
+    </dialog>
+  );
+}
+
+/** Confirmation for a destructive action. The cancel button has the first focus. */
+export function ConfirmDialog({
+  title,
+  message,
+  confirmLabel,
+  busy = false,
+  onConfirm,
+  onCancel,
+}: {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  busy?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}): ReactNode {
+  const messageId = useId();
+  return (
+    <ModalDialog title={title} onClose={onCancel} describedBy={messageId}>
+      <p id={messageId}>{message}</p>
+      <div className="dialog-actions">
+        <button type="button" data-autofocus onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="button" disabled={busy} onClick={onConfirm}>
+          {confirmLabel}
+        </button>
+      </div>
+    </ModalDialog>
+  );
+}

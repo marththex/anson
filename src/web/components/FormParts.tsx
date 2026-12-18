@@ -75,6 +75,7 @@ export function TextField({
   error,
   required = true,
   maxLength,
+  defaultValue,
 }: {
   formId: string;
   name: string;
@@ -85,6 +86,7 @@ export function TextField({
   error?: string | undefined;
   required?: boolean;
   maxLength?: number;
+  defaultValue?: string;
 }): ReactNode {
   const id = fieldId(formId, name);
   const describedBy =
@@ -104,6 +106,7 @@ export function TextField({
         autoComplete={autoComplete}
         required={required}
         maxLength={maxLength}
+        defaultValue={defaultValue}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy}
       />

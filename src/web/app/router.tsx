@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { InviteAccept } from '../pages/InviteAccept.js';
 import { Login } from '../pages/Login.js';
 import { ResetPassword } from '../pages/ResetPassword.js';
+import { Settings as SettingsPage } from '../pages/Settings.js';
 import { Setup } from '../pages/Setup.js';
 import { useAuth } from './auth.js';
 
@@ -41,7 +42,7 @@ function Settings(): ReactNode {
   if (state.status === 'loading') return <p role="status">Loading</p>;
   if (state.status === 'error') return <SessionError />;
   if (state.status === 'signed-out') return <Navigate to="/login" replace />;
-  return <Page title={`Settings: ${tab ?? 'account'}`} />;
+  return <SettingsPage tab={tab} />;
 }
 
 export function NotFound(): ReactNode {

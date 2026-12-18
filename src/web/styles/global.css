@@ -134,3 +134,39 @@ main:focus {
   border: 2px solid currentColor;
   padding: 0.5rem 1rem;
 }
+
+.settings-tabs {
+  display: flex;
+  gap: 1rem;
+  margin-block-end: 1rem;
+}
+
+.modal-dialog {
+  max-width: 32rem;
+  padding: 1rem 1.5rem;
+}
+
+.modal-dialog input[readonly] {
+  width: 100%;
+}
+
+.dialog-actions {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}
+
+.warning-text {
+  font-weight: bold;
+}
+
+.data-table {
+  border-collapse: collapse;
+}
+
+.data-table th,
+.data-table td {
+  padding: 0.25rem 0.75rem;
+  text-align: start;
+  border-block-end: 1px solid currentColor;
+}

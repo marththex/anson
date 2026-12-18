@@ -6,6 +6,7 @@ import type { CommandError, Result } from '../../shared/index.js';
 export interface SessionUser {
   id: string;
   displayName?: string;
+  username?: string;
   email?: string;
   role?: string;
 }

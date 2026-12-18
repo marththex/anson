@@ -1061,7 +1061,7 @@
       "verify": [
         "npm test -- src/web/features/settings"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P1-26",
