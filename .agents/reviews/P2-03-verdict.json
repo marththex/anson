@@ -1,0 +1,1 @@
+{"task": "P2-03", "approved": true, "reviewers": ["a", "b"], "high": 0, "medium": 0, "low": 9, "carried_over": ["P2-04: array_ndims, invites board_role CHECK, audit_log.board_id FK", "P2-07: per-board lock + concurrent last-owner test, re-add upsert test"]}

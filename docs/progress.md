@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P2-03 — Migration 0002: boards, board_state, board_members, columns, invite FK
-- Last updated: 2026-12-18 (tasks done: 30/161)
+- Current task: P2-04 — Migration 0003: items, links, comments, sprints, commitments, capacity, events
+- Last updated: 2026-12-18 (tasks done: 31/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

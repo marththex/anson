@@ -125,7 +125,8 @@ describe('main.ts subcommands', () => {
       const migrated = await run(['migrate'], baseEnv({ DATABASE_URL: ownerUrl }));
       expect(migrated.stderr).toBe('');
       expect(migrated.code).toBe(0);
-      expect(migrated.stdout).toMatch(/1 applied, 0 already applied/);
+      const fileCount = (await fs.readdir(REAL_MIGRATIONS)).length;
+      expect(migrated.stdout).toContain(`${fileCount} applied, 0 already applied`);
 
       const url = new URL(urlForDatabase(db.ownerUrl, name));
       url.username = 'anson_app';

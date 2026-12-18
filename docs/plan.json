@@ -1240,7 +1240,7 @@
       "verify": [
         "npx jest test/integration/migration-0002 test/integration/grants"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P2-04",
@@ -1269,7 +1269,8 @@
       "acceptance": [
         "Creates `items` (key, number, rank `text collate \"C\"`, criteria jsonb, labels, `done_at`, `blocked_reason`, `last_anson_event_id`, generated `search` tsvector over title and description with a GIN index, composite FKs), `item_links`, `comments`, `sprints` (partial unique index: one active sprint per board; unique number per board; `start_no`), `sprint_commitments` (append-only, keyed by `start_no`), `sprint_capacity`, and `events` (identity id, all columns of design 3.2, `undo_of`, `command_id`, `payload` jsonb) with indexes (board,id), (item,id).",
         "`events`, `sprint_commitments` get the `forbid_update_delete()` trigger and INSERT/SELECT-only grants; every other table gets SELECT, INSERT, UPDATE only.",
-        "Integration test: second active sprint rejected by the partial unique index, duplicate item number rejected, events UPDATE/DELETE rejected even for the owner role, grants test still passes."
+        "Integration test: second active sprint rejected by the partial unique index, duplicate item number rejected, events UPDATE/DELETE rejected even for the owner role, grants test still passes.",
+        "Carry-over from the P2-03 review: `is_iso_weekday_set` (0002) is replaced so multi-dimensional arrays are rejected (`array_ndims(days) = 1`); invites get the CHECK `(board_id is null) = (board_role is null)`; `audit_log.board_id` gets a foreign key to `boards` (nullable). Each has an integration test."
       ],
       "verify": [
         "npx jest test/integration/migration-0003 test/integration/grants"
@@ -1387,7 +1388,8 @@
       "acceptance": [
         "`member.add/setRole/remove` (Owner): removal sets `removed_at` and history keeps naming the person; the board always keeps at least one Owner (409 `last_owner`); Anson can never be Owner or changed; audit rows with ids only.",
         "`POST /api/boards/:key/invites` (Owner) creates an invite with a board role; accepting adds the `board_members` row in the same transaction as the user creation; a signed-in user opening an invite is handled by the accept path; the creating Owner or an Admin can revoke.",
-        "Invite and accept paths from Phase 1 now fill `invites.board_id` and `board_role`; tests prove an expired or revoked board invite returns 410 and adds no membership."
+        "Invite and accept paths from Phase 1 now fill `invites.board_id` and `board_role`; tests prove an expired or revoked board invite returns 410 and adds no membership.",
+        "Every member command takes the per-board lock (`FOR NO KEY UPDATE` on `boards`) before reading owners; an integration test runs two concurrent demotions of the last two Owners and proves exactly one succeeds and the other returns 409 `last_owner`; a test covers removing and re-adding a member (upsert clears `removed_at`) under the runtime role's grants."
       ],
       "verify": [
         "npx jest test/integration/members"
