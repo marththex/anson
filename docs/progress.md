@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 1
-- Current task: P1-21 — Admin user management (follow-up fixes); P1-23 done
-- Last updated: 2026-12-18 (tasks done: 22/161)
+- Current task: P1-21 — Admin user management (follow-up review); P1-24 done
+- Last updated: 2026-12-18 (tasks done: 23/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

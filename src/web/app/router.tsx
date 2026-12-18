@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { InviteAccept } from '../pages/InviteAccept.js';
 import { Login } from '../pages/Login.js';
 import { ResetPassword } from '../pages/ResetPassword.js';
+import { Setup } from '../pages/Setup.js';
 import { useAuth } from './auth.js';
 
 function Page({ title, children }: { title: string; children?: ReactNode }): ReactNode {
@@ -57,7 +58,7 @@ export function AppRoutes(): ReactNode {
     <Routes>
       <Route path="/" element={<Home />} />
       <Route path="/login" element={<Login />} />
-      <Route path="/setup" element={<Page title="Set up Anson" />} />
+      <Route path="/setup" element={<Setup />} />
       <Route path="/invite/:token" element={<InviteAccept />} />
       <Route path="/reset/:token" element={<ResetPassword />} />
       <Route path="/settings/:tab" element={<Settings />} />

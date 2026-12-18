@@ -1024,7 +1024,7 @@
       "verify": [
         "npm test -- src/web/pages/Setup"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P1-25",

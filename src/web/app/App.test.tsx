@@ -39,13 +39,25 @@ describe('router', () => {
   });
 
   it.each([
-    ['/setup', 'Set up Anson'],
     ['/invite/abc', 'Accept invite'],
     ['/reset/abc', 'Reset password'],
   ])('renders %s', async (path, title) => {
     mockSession(false);
     renderAt(path);
     expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument();
+  });
+
+  it('renders the setup form at /setup', async () => {
+    globalThis.fetch = jest.fn((url: string) =>
+      Promise.resolve(
+        url === '/api/setup/status'
+          ? fakeResponse({ needsSetup: true })
+          : fakeResponse({ error: { code: 'unauthenticated', message: 'No' } }, 401),
+      ),
+    ) as typeof fetch;
+    renderAt('/setup');
+    expect(await screen.findByLabelText('Setup code')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create admin account' })).toBeInTheDocument();
   });
 
   it('shows a retry, not the login page, when the session check fails', async () => {
