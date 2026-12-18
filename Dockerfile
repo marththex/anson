@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Multi-stage image for Anson (design 17.2). Node 24 is the production runtime.
 
-FROM node:24-bookworm-slim AS deps
+FROM node:25-bookworm-slim AS deps
 WORKDIR /app
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 COPY package.json package-lock.json ./
@@ -13,13 +13,13 @@ COPY index.html vite.config.ts tsconfig.base.json tsconfig.server.json tsconfig.
 COPY src src
 RUN npm run build
 
-FROM node:24-bookworm-slim AS prod-deps
+FROM node:25-bookworm-slim AS prod-deps
 WORKDIR /app
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
-FROM node:24-bookworm-slim AS runtime
+FROM node:25-bookworm-slim AS runtime
 # Phase 1 installs Chromium for later PDF export; the apt line grows in Phase 4.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-noto-color-emoji tini ca-certificates \
