@@ -12,3 +12,4 @@ blob-report/
 *.log
 .DS_Store
 Thumbs.db
+.agents/logs/
