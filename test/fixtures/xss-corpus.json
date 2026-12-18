@@ -1,0 +1,154 @@
+[
+  { "name": "script tag", "markdown": "<script>alert(1)</script>" },
+  { "name": "script tag uppercase", "markdown": "<SCRIPT SRC=//evil.example/x.js></SCRIPT>" },
+  { "name": "script split", "markdown": "<scr<script>ipt>alert(1)</scr</script>ipt>" },
+  { "name": "img onerror", "markdown": "<img src=x onerror=alert(1)>" },
+  { "name": "body onload", "markdown": "<body onload=alert(1)>" },
+  { "name": "div onmouseover", "markdown": "<div onmouseover=\"alert(1)\">hover</div>" },
+  { "name": "anchor onclick", "markdown": "<a href=\"#\" onclick=\"alert(1)\">x</a>" },
+  { "name": "javascript link", "markdown": "[x](javascript:alert(1))" },
+  { "name": "javascript link uppercase", "markdown": "[x](JaVaScRiPt:alert(1))" },
+  { "name": "javascript link entity colon", "markdown": "[x](javascript&colon;alert(1))" },
+  {
+    "name": "javascript link numeric entity",
+    "markdown": "[x](&#106;&#97;&#118;&#97;&#115;&#99;&#114;&#105;&#112;&#116;&#58;alert(1))"
+  },
+  { "name": "javascript link hex entity", "markdown": "[x](&#x6A;avascript&#x3A;alert(1))" },
+  { "name": "javascript link tab", "markdown": "[x](java\tscript:alert(1))" },
+  { "name": "javascript link newline angle", "markdown": "[x](<java&#10;script:alert(1)>)" },
+  { "name": "javascript link leading space", "markdown": "[x](<  javascript:alert(1)>)" },
+  { "name": "javascript link percent", "markdown": "[x](javascript%3Aalert(1))" },
+  { "name": "javascript link zero width", "markdown": "[x](java\u200bscript:alert(1))" },
+  { "name": "vbscript link", "markdown": "[x](vbscript:msgbox(1))" },
+  { "name": "data html link", "markdown": "[x](data:text/html,<script>alert(1)</script>)" },
+  {
+    "name": "data html base64 link",
+    "markdown": "[x](data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==)"
+  },
+  { "name": "data link entity", "markdown": "[x](&#100;ata:text/html,<script>alert(1)</script>)" },
+  { "name": "javascript autolink", "markdown": "<javascript:alert(1)>" },
+  { "name": "data autolink", "markdown": "<data:text/html,<script>alert(1)</script>>" },
+  { "name": "reference link javascript", "markdown": "[x][1]\n\n[1]: javascript:alert(1)" },
+  { "name": "reference link data", "markdown": "[x]\n\n[x]: data:text/html,hi" },
+  { "name": "nested brackets", "markdown": "[[x](javascript:alert(1))](javascript:alert(2))" },
+  {
+    "name": "link title breakout",
+    "markdown": "[x](http://a.example \"t\" onmouseover=\"alert(1)\")"
+  },
+  { "name": "link text html", "markdown": "[<img src=x onerror=alert(1)>](http://a.example)" },
+  { "name": "image javascript", "markdown": "![x](javascript:alert(1))" },
+  {
+    "name": "image onerror breakout",
+    "markdown": "![x\"onerror=\"alert(1)](http://a.example/x.png)"
+  },
+  {
+    "name": "image data svg",
+    "markdown": "![x](data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+)"
+  },
+  {
+    "name": "image reference",
+    "markdown": "![x][1]\n\n[1]: data:image/svg+xml,<svg onload=alert(1)>"
+  },
+  { "name": "svg onload", "markdown": "<svg onload=alert(1)>" },
+  { "name": "svg script", "markdown": "<svg><script>alert(1)</script></svg>" },
+  { "name": "svg animate", "markdown": "<svg><animate onbegin=alert(1) attributeName=x dur=1s>" },
+  {
+    "name": "svg use",
+    "markdown": "<svg><use href=\"data:image/svg+xml,<svg id='x' xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>#x\"/></svg>"
+  },
+  {
+    "name": "svg foreignObject",
+    "markdown": "<svg><foreignObject><iframe srcdoc=\"<script>alert(1)</script>\"></iframe></foreignObject></svg>"
+  },
+  {
+    "name": "math mglyph",
+    "markdown": "<math><mtext><table><mglyph><style><img src=x onerror=alert(1)>"
+  },
+  { "name": "math href", "markdown": "<math href=\"javascript:alert(1)\">x</math>" },
+  {
+    "name": "math maction",
+    "markdown": "<math><maction actiontype=\"statusline#\" xlink:href=\"javascript:alert(1)\">x</maction></math>"
+  },
+  { "name": "iframe", "markdown": "<iframe src=\"javascript:alert(1)\"></iframe>" },
+  { "name": "iframe srcdoc", "markdown": "<iframe srcdoc=\"<script>alert(1)</script>\"></iframe>" },
+  { "name": "object", "markdown": "<object data=\"javascript:alert(1)\"></object>" },
+  {
+    "name": "object data url",
+    "markdown": "<object data=\"data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==\"></object>"
+  },
+  { "name": "embed", "markdown": "<embed src=\"javascript:alert(1)\">" },
+  {
+    "name": "style tag expression",
+    "markdown": "<style>body{background:url(javascript:alert(1))}</style>"
+  },
+  {
+    "name": "style attribute expression",
+    "markdown": "<div style=\"width:expression(alert(1))\">x</div>"
+  },
+  { "name": "style import", "markdown": "<style>@import 'http://evil.example/x.css';</style>" },
+  {
+    "name": "link tag stylesheet",
+    "markdown": "<link rel=stylesheet href=\"http://evil.example/x.css\">"
+  },
+  {
+    "name": "meta refresh",
+    "markdown": "<meta http-equiv=\"refresh\" content=\"0;url=javascript:alert(1)\">"
+  },
+  { "name": "base tag", "markdown": "<base href=\"javascript:alert(1)//\">" },
+  {
+    "name": "form action",
+    "markdown": "<form action=\"javascript:alert(1)\"><input type=submit></form>"
+  },
+  {
+    "name": "formaction button",
+    "markdown": "<form><button formaction=\"javascript:alert(1)\">x</button></form>"
+  },
+  { "name": "input autofocus", "markdown": "<input autofocus onfocus=alert(1)>" },
+  { "name": "textarea breakout", "markdown": "<textarea><script>alert(1)</script></textarea>" },
+  { "name": "details ontoggle", "markdown": "<details open ontoggle=alert(1)>x</details>" },
+  { "name": "video source onerror", "markdown": "<video><source onerror=\"alert(1)\"></video>" },
+  { "name": "audio src", "markdown": "<audio src=x onerror=alert(1)>" },
+  { "name": "html comment script", "markdown": "<!-- --><script>alert(1)</script><!-- -->" },
+  {
+    "name": "html comment conditional",
+    "markdown": "<!--[if IE]><script>alert(1)</script><![endif]-->"
+  },
+  { "name": "cdata", "markdown": "<![CDATA[<script>alert(1)</script>]]>" },
+  { "name": "code span script", "markdown": "`<script>alert(1)</script>`" },
+  {
+    "name": "code fence info breakout",
+    "markdown": "```\"onmouseover=\"alert(1)\n<script>alert(1)</script>\n```"
+  },
+  { "name": "unicode homoglyph scheme cyrillic", "markdown": "[x](jаvascript:alert(1))" },
+  { "name": "unicode fullwidth scheme", "markdown": "[x](ｊａｖａｓｃｒｉｐｔ:alert(1))" },
+  { "name": "unicode homoglyph data", "markdown": "[x](dаta:text/html,hi)" },
+  { "name": "right to left override", "markdown": "[x](\u202ejavascript:alert(1))" },
+  { "name": "linkify javascript bare", "markdown": "javascript:alert(1) and www.example.com" },
+  { "name": "protocol relative link", "markdown": "[x](//evil.example/x)" },
+  { "name": "file scheme", "markdown": "[x](file:///etc/passwd)" },
+  { "name": "blob scheme", "markdown": "[x](blob:http://a.example/1)" },
+  { "name": "angle bracket html in heading", "markdown": "# <img src=x onerror=alert(1)>" },
+  { "name": "table cell html", "markdown": "| a |\n|---|\n| <script>alert(1)</script> |" },
+  { "name": "blockquote html", "markdown": "> <img src=x onerror=alert(1)>" },
+  { "name": "list html", "markdown": "- <a href=\"javascript:alert(1)\">x</a>" },
+  { "name": "emphasis in tag", "markdown": "<img src=x *onerror*=alert(1)>" },
+  { "name": "null byte", "markdown": "<scr\u0000ipt>alert(1)</scr\u0000ipt>" },
+  {
+    "name": "mixed entity text",
+    "markdown": "&lt;script&gt;alert(1)&lt;/script&gt; &#60;img src=x onerror=alert(1)&#62;"
+  },
+  {
+    "name": "mxss noscript",
+    "markdown": "<noscript><p title=\"</noscript><img src=x onerror=alert(1)>\">"
+  },
+  {
+    "name": "mxss style comment",
+    "markdown": "<style><!--</style><img src=x onerror=alert(1)>-->"
+  },
+  { "name": "template tag", "markdown": "<template><script>alert(1)</script></template>" },
+  { "name": "dom clobbering id", "markdown": "<img name=\"body\" id=\"cookie\" src=x>" },
+  {
+    "name": "xlink href",
+    "markdown": "<svg><a xlink:href=\"javascript:alert(1)\"><text>x</text></a></svg>"
+  }
+]

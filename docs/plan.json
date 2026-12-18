@@ -1772,7 +1772,7 @@
       "verify": [
         "npm test -- src/web/lib/markdown"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P2-19",

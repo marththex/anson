@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P2-01 (rank keys) and P2-18 (markdown) in parallel
-- Last updated: 2026-12-18 (tasks done: 28/161)
+- Current task: P2-02 — Shared command schemas and pure domain rules (in review)
+- Last updated: 2026-12-18 (tasks done: 29/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 
