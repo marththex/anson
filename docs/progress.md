@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P2-02 — Shared command schemas and pure domain rules (in review)
-- Last updated: 2026-12-18 (tasks done: 29/161)
+- Current task: P2-03 — Migration 0002: boards, board_state, board_members, columns, invite FK
+- Last updated: 2026-12-18 (tasks done: 30/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

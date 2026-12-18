@@ -18,6 +18,9 @@ each step is one Agent-tool launch with the `model` and `effort` the recipe stat
   embedded cluster and `.anson-dev`, and the contention shows up as flaky timeouts that reviewers then report.
 - Coders on Windows must write text files as UTF-8 (P1-26 wrote cp1252 dashes into `docs/decisions.md` through
   PowerShell). Prompts that ask for docs edits say: use the Edit tool, or `-Encoding utf8` in PowerShell.
+- When committing one task while another runs, stage shared files (`src/shared/index.ts`, `docs/decisions.md`,
+  `package.json`) as a snapshot built from HEAD plus that task's lines, not the working copy: the other coder can
+  write between the check and `git add` (P2-01's commit picked up P2-02's export line).
 - The orchestrator must always have a running agent or a next launch queued. When an agent finishes, check
   `ListAgents` and the review files, then launch the next step at once.
 

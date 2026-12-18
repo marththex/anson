@@ -1205,7 +1205,7 @@
       "verify": [
         "npm test -- src/shared/commands src/server/domain"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P2-03",
@@ -1315,7 +1315,8 @@
         "`executeCommand(name, rawInput, ctx)` implements the five steps of design 4.2: Zod validation (strict; Anson `reason` 1 to 200 chars required for Anson callers), `loadBoardContext` as the only place membership is read (non-member and non-admin gets `not_found`; archived board gives `invalid_state` except `board.restore` by an Admin; Admin acts as Owner), role check from the minRole table (`forbidden`), per-board advisory lock taken first so event ids are commit-ordered, `load` with `FOR UPDATE` and `expectedVersion` compare returning `version_conflict` with current values, `run` plus events inserted in the same transaction (shared `command_id`, injected Clock time, actor, trigger fields), `pg_notify` on channel `anson_board` inside the transaction.",
         "`CommandDef` includes `ansonAllowed` (default false), `proposable`, `actionTypes` (stub returning `[]` until Phase 3) and `minRole`; a golden-list test asserts the Anson allow-list equals the list in design 4.3 (initially empty for Phase 2 commands that are allowed, filled as defined).",
         "Fault-injection test: when the event insert throws, the state change rolls back (REQ-CMD-05#1); two edits from the same version give one success and one `version_conflict` and no silent overwrite; a successful change bumps version by exactly 1; counters in `board_state` never bump `boards.version`.",
-        "Known DB errors map to Result codes through `mapPgError`; unexpected exceptions return `internal` with only a request id; a viewer calling a member command gets `forbidden`; every non-member attempt returns `not_found`."
+        "Known DB errors map to Result codes through `mapPgError`; unexpected exceptions return `internal` with only a request id; a viewer calling a member command gets `forbidden`; every non-member attempt returns `not_found`.",
+        "AUTONOMY_MODES lives in src/shared/autonomy.ts next to AUTONOMY_ACTION_TYPES, and src/server/audit/schemas.ts imports it instead of hard-coding the enum (P2-02 review L1)."
       ],
       "verify": [
         "npx jest test/integration/pipeline"
@@ -1425,7 +1426,8 @@
         "`item.create` takes the next number from `board_state.next_item_number` in the same transaction (two parallel creates never share a number; keys never reused), validates parent rules (`invalid_parent` 422), ranks last in the target column unless `position` is given, and stores description up to 20,000 chars raw.",
         "`item.update` edits title, description, criteria (add, edit, reorder, tick, remove with stable ids), points, priority, labels (max 10), parent, `blockedReason` and returns `version_conflict` on a stale `expectedVersion`; `item.toggleCriterion` records the criterion id in the event; `item.assign` requires an active non-Anson board member.",
         "Every item event stores `payload.before`, `payload.after` and `payload.snap {group, points, sprintId, archived, columnId}` and sets `items.last_anson_event_id` when the actor is Anson (Phase 3 fills it).",
-        "Integration tests: events written in the same transaction, conflict path, label and criteria limits, assignee rules."
+        "Integration tests: events written in the same transaction, conflict path, label and criteria limits, assignee rules.",
+        "blockedReason is trimmed before validation and storage, so a whitespace-only reason is rejected and the stored value, isBlocked and any SQL check agree (P2-02 review L3)."
       ],
       "verify": [
         "npx jest test/integration/item-commands"
@@ -1465,7 +1467,8 @@
         "`item.archive/unarchive` (archiving an Epic with active children returns 409 unless `archiveChildren`, which archives them in the same transaction) and `item.link/unlink` (blocks-cycle, duplicate and self-link return 422; unlink sets `removed_at`).",
         "`rank.rebalance` (system actor only, never callable by users) renumbers a board in one transaction with one count-only event when any key exceeds 64 chars.",
         "Integration test repeats the 1,000-move check against the database: exactly one row changes rank per move.",
-        "Moving or ranking next to neighbours whose rank keys are equal (or too close for rankBetween) triggers a rebalance of that list in the same transaction instead of a 500; rankBetween throws on tied keys (P2-01 review, L3)."
+        "Moving or ranking next to neighbours whose rank keys are equal (or too close for rankBetween) triggers a rebalance of that list in the same transaction instead of a 500; rankBetween throws on tied keys (P2-01 review, L3).",
+        "itemRankInput.position requires exactly one of afterItemId or beforeItemId (or an explicit top/bottom anchor if the design has one); {} is rejected. Add the undo.event, undo.run and rank.rebalance schemas the design lists if this task or P2-12 needs them (P2-02 review L2, L4)."
       ],
       "verify": [
         "npx jest test/integration/item-moves"
