@@ -1137,7 +1137,7 @@
         "npm run e2e",
         "npx playwright test e2e/setup-wizard.spec.ts --project=chromium"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P2-01",

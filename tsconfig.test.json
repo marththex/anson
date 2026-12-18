@@ -12,6 +12,7 @@
     "test/**/*.ts",
     "e2e/**/*.ts",
     "evals/**/*.ts",
+    "playwright.config.ts",
     "scripts/**/*.ts",
     "src/**/*.test.ts",
     "src/**/*.test.tsx"

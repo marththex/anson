@@ -12,6 +12,7 @@ const typedFiles = [
   'e2e/**/*.{ts,tsx}',
   'evals/**/*.{ts,tsx}',
   'scripts/**/*.{ts,tsx}',
+  'playwright.config.ts',
 ];
 
 // Guards for no-restricted-syntax. Flat config replaces a rule's options per block, so each block

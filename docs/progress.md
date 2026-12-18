@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 1
-- Current task: P1-27 — Playwright config and `e2e/setup-wizard.spec.ts` (Phase 1) with axe and screenshots
-- Last updated: 2026-12-18 (tasks done: 26/161)
+- Current task: P2-01 — Fractional rank keys
+- Last updated: 2026-12-18 (tasks done: 27/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

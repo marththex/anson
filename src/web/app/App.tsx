@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Announcer } from '../components/Announcer.js';
 import '../styles/global.css';
 import { AuthProvider } from './auth.js';
+import { SignOut } from './SignOut.js';
 import { AppRoutes } from './router.js';
 
 export function Shell(): ReactNode {
@@ -13,6 +14,7 @@ export function Shell(): ReactNode {
       </a>
       <header className="app-header">
         <strong>Anson</strong>
+        <SignOut />
       </header>
       <main id="main" tabIndex={-1}>
         <AppRoutes />

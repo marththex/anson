@@ -99,7 +99,11 @@ export async function startE2eServer(options: Partial<E2eArgs> = {}): Promise<E2
 
   try {
     mkdirSync(dataDir, { recursive: true });
-    const pg = await startEmbeddedPg({ persistent: false, relaxedDurability: true });
+    const pg = await startEmbeddedPg({
+      persistent: false,
+      relaxedDurability: true,
+      handleSignals: false,
+    });
     pgStop = () => pg.stop();
     pgDir = pg.dir;
 

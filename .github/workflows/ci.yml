@@ -95,9 +95,7 @@ jobs:
         run: npm ci
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
-      - name: Build
-        run: npm run build
-      - name: End-to-end tests
+      - name: End-to-end tests (builds the app first)
         run: npm run e2e
       - name: Upload screenshots and traces
         if: ${{ !cancelled() }}
@@ -105,6 +103,7 @@ jobs:
         with:
           name: playwright-results
           path: |
+            .agents/screenshots/
             test-results/
             playwright-report/
           if-no-files-found: ignore

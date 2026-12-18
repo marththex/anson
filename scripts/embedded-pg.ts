@@ -18,6 +18,9 @@ export interface EmbeddedPgOptions {
    * DROP DATABASE is fast. A crash can corrupt such a cluster, which is fine for a throwaway one.
    * Never set for the persistent dev cluster. */
   relaxedDurability?: boolean;
+  /** Stop and `process.exit(0)` on SIGINT/SIGTERM (default true). A host that owns its signals
+   * (the Playwright runner) sets false so Ctrl+C keeps its own exit code. */
+  handleSignals?: boolean;
 }
 
 export interface EmbeddedPg {
@@ -275,8 +278,10 @@ export async function startEmbeddedPg(options: EmbeddedPgOptions): Promise<Embed
       return stopped;
     };
     process.on('exit', onExit);
-    process.on('SIGINT', onSignal);
-    process.on('SIGTERM', onSignal);
+    if (options.handleSignals !== false) {
+      process.on('SIGINT', onSignal);
+      process.on('SIGTERM', onSignal);
+    }
 
     try {
       await pg.createDatabase(DATABASE);
