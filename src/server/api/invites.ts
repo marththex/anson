@@ -1,7 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { commandError } from '../../shared/errors.js';
-import { ok } from '../../shared/result.js';
 import { PUBLIC_ROUTE_CONFIG } from '../auth/hook.js';
 import type { AuthService } from '../auth/hook.js';
 import {
@@ -56,16 +55,14 @@ export function registerInviteRoutes(
       );
     }
     const invite = await withTx(pool, async (tx) =>
-      ok(
-        await createInvite(
-          tx,
-          {
-            createdBy: actorId,
-            role: body.data.role ?? 'user',
-            days: body.data.expiresInDays ?? INVITE_DEFAULT_DAYS,
-          },
-          clock,
-        ),
+      createInvite(
+        tx,
+        {
+          createdBy: actorId,
+          role: body.data.role ?? 'user',
+          days: body.data.expiresInDays ?? INVITE_DEFAULT_DAYS,
+        },
+        clock,
       ),
     );
     if (!invite.ok) return sendCommandError(request, reply, invite.error);
@@ -134,7 +131,7 @@ export function registerInviteRoutes(
         token,
         { username, email, displayName, passwordHash: hashed.value },
         clock,
-        previous?.id,
+        previous === undefined ? undefined : { id: previous.id, userId: previous.user.id },
       );
       if (!accepted.ok) return sendCommandError(request, reply, accepted.error);
       startSessionCookies(auth, request, reply, accepted.value.session);

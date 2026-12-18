@@ -8,6 +8,8 @@ import { commandError } from '../shared/errors.js';
 import { errorBody, handleError } from './api/errors.js';
 import { registerAuthRoutes } from './api/auth.js';
 import { registerHealthRoute } from './api/health.js';
+import { registerAccountRoutes } from './api/account.js';
+import { registerAdminUserRoutes } from './api/admin-users.js';
 import { registerInviteRoutes } from './api/invites.js';
 import { registerResetRoutes } from './api/resets.js';
 import { registerSetupRoutes } from './api/setup.js';
@@ -162,6 +164,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     const links = { policy, publicUrl: deps.publicUrl ?? DEFAULT_PUBLIC_URL };
     registerInviteRoutes(app, deps.auth, links);
     registerResetRoutes(app, deps.auth, links);
+    registerAdminUserRoutes(app, deps.auth);
+    registerAccountRoutes(app, deps.auth);
   }
 
   if (webRoot !== undefined) {

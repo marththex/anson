@@ -932,6 +932,10 @@ describe('the real route table', () => {
         'POST /api/admin/invites',
         'POST /api/admin/invites/:id/revoke',
         'POST /api/admin/users/:id/reset-link',
+        'PATCH /api/admin/users/:id',
+        'POST /api/auth/password',
+        'PATCH /api/auth/account',
+        'POST /api/auth/sessions/:id/revoke',
       ]),
     );
 

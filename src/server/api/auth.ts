@@ -1,12 +1,13 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { commandError } from '../../shared/errors.js';
-import { ok } from '../../shared/result.js';
+import { err, ok } from '../../shared/result.js';
 import { writeAudit } from '../audit/audit.js';
 import type { AuthService } from '../auth/hook.js';
 import { hashPassword, needsRehash, verifyDummy, verifyPassword } from '../auth/password.js';
 import { createSession, revokeSession, revokeSessionIn } from '../auth/sessions.js';
 import type { NewSession, SessionUser } from '../auth/sessions.js';
+import { lockUsers } from '../auth/users.js';
 import { withTx } from '../db/tx.js';
 import { clearSessionCookies, cookieSecure, sessionSetCookies } from '../security/cookies.js';
 import { PRE_SESSION_CONFIG } from '../security/csrf.js';
@@ -181,6 +182,17 @@ export function registerAuthRoutes(app: FastifyInstance, auth: AuthService): voi
           ? await hashPassword(password)
           : undefined;
       const session = await withTx(pool, async (tx) => {
+        // Lock rule: the user (and the owner of the session being replaced) before any session row.
+        // A password upgrade updates the user row, so then the lock is the exclusive one.
+        const locked = await lockUsers(
+          tx,
+          [user.id, previous?.user.id],
+          upgraded?.ok === true ? 'update' : 'share',
+        );
+        // Deactivated since the password check above: same answer as a wrong password.
+        if (locked.get(user.id)?.isActive !== true) {
+          return err(commandError('unauthenticated', LOGIN_FAILED));
+        }
         if (upgraded?.ok === true) {
           // Guarded by the old hash, so a password changed meanwhile is never overwritten.
           await tx.query(
@@ -191,7 +203,7 @@ export function registerAuthRoutes(app: FastifyInstance, auth: AuthService): voi
         if (previous !== undefined) await revokeSessionIn(tx, previous.id, clock);
         return ok(await createSession(tx, user.id, clock));
       });
-      if (!session.ok) throw new Error('login: session creation failed');
+      if (!session.ok) return sendCommandError(request, reply, session.error);
 
       startSessionCookies(auth, request, reply, session.value);
       return {

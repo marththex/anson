@@ -73,7 +73,13 @@ export function registerResetRoutes(
       if (!hashed.ok) return sendCommandError(request, reply, hashed.error);
 
       const previous = await auth.loadSession(request);
-      const used = await useReset(pool, token, hashed.value, clock, previous?.id);
+      const used = await useReset(
+        pool,
+        token,
+        hashed.value,
+        clock,
+        previous === undefined ? undefined : { id: previous.id, userId: previous.user.id },
+      );
       if (!used.ok) return sendCommandError(request, reply, used.error);
       // The reset is also the way back in after a lockout.
       failures.clear('user', used.value.user.id);

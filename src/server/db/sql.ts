@@ -70,7 +70,11 @@ export function mapPgError(e: unknown): CommandError {
   const where = typeof constraint === 'string' ? ` (${constraint})` : '';
   switch (code) {
     case '23505':
-      return commandError('key_taken', `That value is already in use${where}`);
+      return commandError(
+        'key_taken',
+        `That value is already in use${where}`,
+        typeof constraint === 'string' ? { constraint } : {},
+      );
     case '23503':
       return commandError('invalid_parent', `Referenced record does not exist${where}`);
     case '23514':

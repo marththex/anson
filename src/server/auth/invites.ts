@@ -8,7 +8,8 @@ import { withTx } from '../db/tx.js';
 import type { Tx } from '../db/tx.js';
 import { generateLinkToken, LINK_GONE_MESSAGE, linkTokenHash } from './link-token.js';
 import { createSession, revokeSessionIn } from './sessions.js';
-import type { NewSession, SessionUser } from './sessions.js';
+import { isActiveAdmin, lockUsers } from './users.js';
+import type { NewSession, PreviousSession, SessionUser } from './sessions.js';
 
 const DAY_MS = 86_400_000;
 
@@ -34,7 +35,13 @@ export async function createInvite(
   tx: Tx,
   input: { createdBy: string; role: InstanceRole; days: number },
   clock: Clock,
-): Promise<CreatedInvite> {
+): Promise<Result<CreatedInvite>> {
+  // Held until commit: a parallel deactivation or demotion of the creator (FOR UPDATE) waits for
+  // this invite or runs first, in which case this refuses. No invite outlives its creator's rights.
+  const locked = await lockUsers(tx, [input.createdBy], 'share');
+  if (!isActiveAdmin(locked.get(input.createdBy))) {
+    return err(commandError('forbidden', 'Only an admin can create an invite.'));
+  }
   const now = clock.now();
   const expiresAt = new Date(now.getTime() + input.days * DAY_MS);
   const token = generateLinkToken();
@@ -54,7 +61,7 @@ export async function createInvite(
     { actorId: input.createdBy, clock },
     { inviteId: id, role: input.role, boardId: null, boardRole: null },
   );
-  return { id, token, role: input.role, createdAt: now, expiresAt };
+  return ok({ id, token, role: input.role, createdAt: now, expiresAt });
 }
 
 export interface OpenInvite {
@@ -108,11 +115,13 @@ export async function acceptInvite(
   token: string,
   account: NewAccount,
   clock: Clock,
-  previousSessionId?: string,
+  previous?: PreviousSession,
 ): Promise<Result<AcceptedInvite>> {
   const hash = linkTokenHash(token);
   if (hash === undefined) return err(commandError('gone', LINK_GONE_MESSAGE));
   return withTx(pool, async (tx) => {
+    // Lock rule: the owner of the session that will be replaced is locked before any dependent row.
+    await lockUsers(tx, [previous?.userId], 'share');
     const now = clock.now();
     const claimed = await tx.query<{ id: string; instance_role: InstanceRole }>(
       `UPDATE invites SET used_at = $2
@@ -139,8 +148,8 @@ export async function acceptInvite(
     );
     if (!inserted.ok) {
       if (inserted.error.code !== 'key_taken') return err(inserted.error);
-      // The error names the index, so the field that clashed is the one reported.
-      const field = inserted.error.message.includes('users_email_lower_key') ? 'email' : 'username';
+      // The violated index decides which field is reported.
+      const field = inserted.error.constraint === 'users_email_lower_key' ? 'email' : 'username';
       return err(
         commandError('validation_failed', 'That username or email is not available.', {
           fields: [{ path: field, message: 'Already in use.' }],
@@ -163,9 +172,7 @@ export async function acceptInvite(
       { actorId: userId, clock },
       { inviteId: invite.id, userId },
     );
-    if (previousSessionId !== undefined) {
-      await revokeSessionIn(tx, previousSessionId, clock);
-    }
+    if (previous !== undefined) await revokeSessionIn(tx, previous.id, clock);
     const session = await createSession(tx, userId, clock);
     return ok({
       user: {
@@ -188,6 +195,11 @@ export async function revokeInvite(
   clock: Clock,
 ): Promise<Result<void>> {
   return withTx(pool, async (tx) => {
+    // Lock rule: the acting admin first (the audit row points at them), and they must still be one.
+    const locked = await lockUsers(tx, [actorId], 'share');
+    if (!isActiveAdmin(locked.get(actorId))) {
+      return err(commandError('forbidden', 'Only an admin can revoke an invite.'));
+    }
     const now = clock.now();
     const revoked = await tx.query(
       `UPDATE invites SET revoked_at = $2

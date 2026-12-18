@@ -909,7 +909,7 @@
       "verify": [
         "npx jest test/integration/users"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P1-22",

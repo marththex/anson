@@ -6,7 +6,7 @@ import {
   quoteLiteral,
   updateStatement,
 } from '../../src/server/db/sql';
-import { withTx } from '../../src/server/db/tx';
+import { TX_MAX_ATTEMPTS, withTx } from '../../src/server/db/tx';
 import { commandError } from '../../src/shared/errors';
 import { err, ok } from '../../src/shared/result';
 import { createTestDb } from '../support/db';
@@ -114,6 +114,80 @@ describe('withTx', () => {
       return ok(null);
     });
     expect(await count('tx_parent')).toBe(1);
+  });
+});
+
+describe('retry on deadlock and serialization failure', () => {
+  function pgError(code: string): Error {
+    return Object.assign(new Error('forced'), { code });
+  }
+
+  it('re-runs the whole callback after a real deadlock and both transactions commit', async () => {
+    await pool.query("insert into tx_parent (id, name) values (1, 'a'), (2, 'b')");
+    const attempts = [0, 0];
+    let arrived = 0;
+    let release: () => void = () => undefined;
+    const bothHoldOne = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const run = (index: 0 | 1, first: number, second: number, useTry: boolean) =>
+      withTx(pool, async (tx) => {
+        attempts[index] = (attempts[index] ?? 0) + 1;
+        await tx.query('select id from tx_parent where id = $1 for update', [first]);
+        // Only the first round waits for the other side, so the locks cross exactly once.
+        arrived += 1;
+        if (arrived >= 2) release();
+        await bothHoldOne;
+        const sql = 'update tx_parent set n = $2 where id = $1';
+        if (useTry) {
+          const res = await tx.tryQuery(sql, [second, index]);
+          if (!res.ok) return res;
+        } else {
+          await tx.query(sql, [second, index]);
+        }
+        return ok(index);
+      });
+    const [a, b] = await Promise.all([run(0, 1, 2, false), run(1, 2, 1, true)]);
+    expect(a.ok && b.ok).toBe(true);
+    // Exactly one transaction was the victim and ran twice; the other ran once.
+    expect([...attempts].sort()).toEqual([1, 2]);
+    expect(await count('tx_parent')).toBe(2);
+  });
+
+  it('gives up after the maximum number of attempts and throws the error', async () => {
+    let calls = 0;
+    await expect(
+      withTx(pool, async (tx) => {
+        calls += 1;
+        await tx.query("insert into tx_parent (id, name) values (9, 'x')");
+        throw pgError('40P01');
+      }),
+    ).rejects.toMatchObject({ code: '40P01' });
+    expect(calls).toBe(TX_MAX_ATTEMPTS);
+    expect(await count('tx_parent')).toBe(0);
+  });
+
+  it('retries a serialization failure and returns the first successful result', async () => {
+    let calls = 0;
+    const result = await withTx(pool, async (tx) => {
+      calls += 1;
+      await tx.query("insert into tx_parent (id, name) values (1, 'a')");
+      if (calls === 1) throw pgError('40001');
+      return ok(calls);
+    });
+    expect(result).toEqual({ ok: true, value: 2 });
+    expect(await count('tx_parent')).toBe(1);
+  });
+
+  it('does not retry other errors', async () => {
+    let calls = 0;
+    await expect(
+      withTx(pool, () => {
+        calls += 1;
+        throw pgError('23505');
+      }),
+    ).rejects.toMatchObject({ code: '23505' });
+    expect(calls).toBe(1);
   });
 });
 

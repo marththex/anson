@@ -41,6 +41,8 @@ export interface CommandError {
   current?: unknown;
   /** rate_limited: how long to wait. */
   retryAfterMs?: number;
+  /** key_taken: the violated unique constraint (server use only, never put in a response body). */
+  constraint?: string;
 }
 
 const HTTP_STATUS: Record<ErrorCode, number> = {

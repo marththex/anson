@@ -87,6 +87,7 @@ export const AUDIT_ACTIONS = [
   'user.created',
   'user.role_changed',
   'user.display_name_changed',
+  'user.login_changed',
   'user.active_changed',
   'user.password_changed',
   'user.password_reset',
@@ -131,9 +132,33 @@ export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 const definitions = {
   'setup.admin_created': def('user', z.strictObject({ userId: id })),
   'user.created': def('user', z.strictObject({ userId: id, role, viaInvite: z.boolean() })),
-  'user.role_changed': def('user', z.strictObject({ userId: id, from: role, to: role })),
+  // Link counts are present when the change consumed the user's links (a demotion from admin).
+  'user.role_changed': def(
+    'user',
+    z.strictObject({
+      userId: id,
+      from: role,
+      to: role,
+      invitesRevoked: count.optional(),
+      resetLinksConsumed: count.optional(),
+    }),
+  ),
   'user.display_name_changed': def('user', z.strictObject({ userId: id })),
-  'user.active_changed': def('user', z.strictObject({ userId: id, isActive: z.boolean() })),
+  // Own username or email changed; which ones, never the values.
+  'user.login_changed': def(
+    'user',
+    z.strictObject({ userId: id, usernameChanged: z.boolean(), emailChanged: z.boolean() }),
+  ),
+  // Link counts are present when the change consumed the user's links (a deactivation).
+  'user.active_changed': def(
+    'user',
+    z.strictObject({
+      userId: id,
+      isActive: z.boolean(),
+      invitesRevoked: count.optional(),
+      resetLinksConsumed: count.optional(),
+    }),
+  ),
   'user.password_changed': def('user', z.strictObject({ userId: id, otherSessionsRevoked: count })),
   'user.password_reset': def('user', z.strictObject({ userId: id, sessionsRevoked: count })),
   'user.sessions_revoked': def('user', z.strictObject({ userId: id, sessionsRevoked: count })),

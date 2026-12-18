@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 1
-- Current task: P1-21 — Admin user management (lock-order fix); P1-25 done
-- Last updated: 2026-12-18 (tasks done: 24/161)
+- Current task: P1-26 — Dev runner and e2e server: `npm run dev`, scripts/e2e-server.ts
+- Last updated: 2026-12-18 (tasks done: 25/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 
@@ -45,3 +45,4 @@
 - P1-15 LOW open: `serve` does not check that `dist/web/index.html` exists; a missing web build fails inside `@fastify/static` instead of printing "run npm run build". (L1 and L2 were handed to P1-16.)
 - P1-18 LOW open: the global limit (300/min) is per client IP, so users behind one NAT address share a bucket. Fine for small self-hosted teams; revisit if a team reports 429s.
 - P1-24 LOWs open: a 200 setup-status reply with JSON of the wrong shape (for example `{}`) is read as "setup done" and redirects to login instead of showing retry; the client check for a display name over 200 characters has no test.
+- P1-25 LOWs open: some settings branches untested (L4); focus after a revoked row disappears is not managed (L5); the Profile and Password submit buttons use `disabled`, so focus drops while a request runs.

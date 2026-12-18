@@ -73,6 +73,7 @@ Single npm package (no workspaces). Boundaries are enforced by the tsconfig incl
 - The runtime role (`anson_app`) cannot DELETE. Archive or flag rows instead.
 - Every board write goes through the command layer, which takes the per-board lock first, and writes the audit or event row in the same transaction as the change it records.
 - Audit and event details hold only ids and counts, never free-form text.
+- Lock `users` rows first (ascending id), then dependent rows. Use `lockUsers` in `src/server/auth/users.ts` before touching sessions, invites, reset links or audit rows of a user. `withTx` re-runs a callback that PostgreSQL aborts with a deadlock (40P01) or serialization failure (40001), up to 3 attempts, so callbacks must have no side effects outside the transaction.
 - Live updates use `pg_notify` inside the command transaction, so they fire only on commit.
 
 ## Privacy and security rules

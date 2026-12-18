@@ -7,7 +7,8 @@ import type { Pool } from '../db/pool.js';
 import { withTx } from '../db/tx.js';
 import { generateLinkToken, LINK_GONE_MESSAGE, linkTokenHash } from './link-token.js';
 import { createSession, revokeSessionIn, revokeUserSessions } from './sessions.js';
-import type { NewSession, SessionUser } from './sessions.js';
+import type { NewSession, PreviousSession, SessionUser } from './sessions.js';
+import { isActiveAdmin, lockUsers } from './users.js';
 
 export const RESET_LINK_MS = 24 * 3_600_000;
 
@@ -32,13 +33,17 @@ export async function createReset(
   clock: Clock,
 ): Promise<Result<CreatedReset>> {
   return withTx(pool, async (tx) => {
-    const users = await tx.query<{ is_active: boolean }>(
-      `SELECT is_active FROM users WHERE id = $1 AND kind = 'human'`,
-      [userId],
-    );
-    const target = users[0];
-    if (target === undefined) return err(commandError('not_found', 'User not found.'));
-    if (!target.is_active) {
+    // Both rows are locked up front, in id order and until commit, like `updateUser` does: the
+    // creator must still be an active admin, and the target cannot be deactivated meanwhile.
+    const locked = await lockUsers(tx, [actorId, userId], 'share');
+    if (!isActiveAdmin(locked.get(actorId))) {
+      return err(commandError('forbidden', 'Only an admin can create a reset link.'));
+    }
+    const target = locked.get(userId);
+    if (target === undefined || target.kind !== 'human') {
+      return err(commandError('not_found', 'User not found.'));
+    }
+    if (!target.isActive) {
       return err(commandError('invalid_state', 'A deactivated user cannot have a reset link.'));
     }
     const now = clock.now();
@@ -91,12 +96,20 @@ export async function useReset(
   token: string,
   passwordHash: string,
   clock: Clock,
-  previousSessionId?: string,
+  previous?: PreviousSession,
 ): Promise<Result<UsedReset>> {
   const hash = linkTokenHash(token);
   if (hash === undefined) return err(commandError('gone', LINK_GONE_MESSAGE));
   return withTx(pool, async (tx) => {
     const now = clock.now();
+    // Lock rule: users first. Read whose link this is, lock that user (and the owner of the session
+    // that will be replaced), and only then claim the link row.
+    const owner = await tx.query<{ user_id: string }>(
+      'SELECT user_id::text AS user_id FROM password_resets WHERE token_hash = $1',
+      [hash],
+    );
+    if (owner[0] === undefined) return err(commandError('gone', LINK_GONE_MESSAGE));
+    await lockUsers(tx, [owner[0].user_id, previous?.userId], 'update');
     const claimed = await tx.query<{ user_id: string }>(
       `UPDATE password_resets SET used_at = $2
         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2
@@ -126,7 +139,7 @@ export async function useReset(
       [userId, now],
     );
     const sessionsRevoked = await revokeUserSessions(tx, userId, clock);
-    if (previousSessionId !== undefined) await revokeSessionIn(tx, previousSessionId, clock);
+    if (previous !== undefined) await revokeSessionIn(tx, previous.id, clock);
     await writeAudit(
       tx,
       'user.password_reset',

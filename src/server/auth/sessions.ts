@@ -36,6 +36,12 @@ export interface LoadedSession {
   user: SessionUser;
 }
 
+/** The session a browser already holds when it signs in again: its id and its owner. */
+export interface PreviousSession {
+  id: string;
+  userId: string;
+}
+
 export interface NewSession {
   id: string;
   /** The raw token: goes into the cookie once and is never stored. */
