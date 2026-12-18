@@ -1275,7 +1275,7 @@
       "verify": [
         "npx jest test/integration/migration-0003 test/integration/grants"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P2-05",
@@ -1317,7 +1317,8 @@
         "`CommandDef` includes `ansonAllowed` (default false), `proposable`, `actionTypes` (stub returning `[]` until Phase 3) and `minRole`; a golden-list test asserts the Anson allow-list equals the list in design 4.3 (initially empty for Phase 2 commands that are allowed, filled as defined).",
         "Fault-injection test: when the event insert throws, the state change rolls back (REQ-CMD-05#1); two edits from the same version give one success and one `version_conflict` and no silent overwrite; a successful change bumps version by exactly 1; counters in `board_state` never bump `boards.version`.",
         "Known DB errors map to Result codes through `mapPgError`; unexpected exceptions return `internal` with only a request id; a viewer calling a member command gets `forbidden`; every non-member attempt returns `not_found`.",
-        "AUTONOMY_MODES lives in src/shared/autonomy.ts next to AUTONOMY_ACTION_TYPES, and src/server/audit/schemas.ts imports it instead of hard-coding the enum (P2-02 review L1)."
+        "AUTONOMY_MODES lives in src/shared/autonomy.ts next to AUTONOMY_ACTION_TYPES, and src/server/audit/schemas.ts imports it instead of hard-coding the enum (P2-02 review L1).",
+        "Carry-over from the P2-04 review: the pipeline writes events with actor rules the schema does not enforce: `actor_type='anson'` always uses the Anson user's id and carries trigger, run and reason as the design requires; `actor_type='user'` never uses the Anson id; `system` events have no `actor_id`; `reason`, when present, is non-empty. Unit or integration tests cover each rule."
       ],
       "verify": [
         "npx jest test/integration/pipeline"
@@ -1470,7 +1471,8 @@
         "`rank.rebalance` (system actor only, never callable by users) renumbers a board in one transaction with one count-only event when any key exceeds 64 chars.",
         "Integration test repeats the 1,000-move check against the database: exactly one row changes rank per move.",
         "Moving or ranking next to neighbours whose rank keys are equal (or too close for rankBetween) triggers a rebalance of that list in the same transaction instead of a 500; rankBetween throws on tied keys (P2-01 review, L3).",
-        "itemRankInput.position requires exactly one of afterItemId or beforeItemId (or an explicit top/bottom anchor if the design has one); {} is rejected. Add the undo.event, undo.run and rank.rebalance schemas the design lists if this task or P2-12 needs them (P2-02 review L2, L4)."
+        "itemRankInput.position requires exactly one of afterItemId or beforeItemId (or an explicit top/bottom anchor if the design has one); {} is rejected. Add the undo.event, undo.run and rank.rebalance schemas the design lists if this task or P2-12 needs them (P2-02 review L2, L4).",
+        "Carry-over from the P2-04 review: `item.setSprint` rejects an archived sprint, and item reads treat a sprint with `archived_at` set as no sprint."
       ],
       "verify": [
         "npx jest test/integration/item-moves"
@@ -1536,7 +1538,8 @@
       "acceptance": [
         "`sprint.start`: only one active sprint (partial unique index, `invalid_state` otherwise), writes `sprint_commitments` rows with points at that moment under the current `start_no`, stores `committed_points` and `committed_item_count`, returns 422 for an empty sprint unless `allowEmpty`; scope changes afterwards are recorded events.",
         "`sprint.complete`: per-item carry-over (`next_sprint` creating one if none planned, `backlog`, or a named planned sprint; default next sprint); Done-group items stay; stores `completed_points` and `completed_item_count`; all moves in one transaction with one event per changed item sharing a `command_id`; a completed sprint cannot be restarted or edited except its summary notes.",
-        "Integration tests cover empty start, double start, carry-over variants, and events sharing a command id."
+        "Integration tests cover empty start, double start, carry-over variants, and events sharing a command id.",
+        "Carry-over from the P2-04 review: tests prove the sprint state machine in the command layer (planned -> active -> completed only, plus undo of start and complete): an active sprint always has `start_no >= 1` and `started_at`, a completed sprint cannot return to planned except via undo, and every commitment row's `start_no` equals the sprint's current `start_no` when written."
       ],
       "verify": [
         "npx jest test/integration/sprint-lifecycle"
@@ -1677,7 +1680,8 @@
         "`GET /api/boards/:key/items` supports `q, type, assignee, label, priority, sprint, column, epic, blocked, archived, limit, cursor`; key match is exact then prefix (`ANS-12`, `ans-1`); other text uses prefix-aware full-text (`word:*` tsquery built safely from user input, injection-proof) over title and description.",
         "`GET .../items/:itemKey` (criteria, links in both directions with inverse labels, recent comments, `blocked` flag), `GET .../items/:itemKey/history` (50 per page, newest first, description and comment edits carry before and after text), `GET .../sprints` and `/sprints/:id` (items, commitments, capacity with per-person and team capacity days), `GET .../events` (`after, limit, actor, itemKey, type`).",
         "Cursor pagination returns `{items, nextCursor}`; a key from another board returns 404.",
-        "Integration tests cover filters, search by partial word, archived visibility, pagination and the blocked rule."
+        "Integration tests cover filters, search by partial word, archived visibility, pagination and the blocked rule.",
+        "Carry-over from the P2-04 review: if the events feed filters by actor or sprint, a new forward migration adds the supporting index (for example `(board_id, actor_id, id)`), and readers exclude archived sprints."
       ],
       "verify": [
         "npx jest test/integration/reads"

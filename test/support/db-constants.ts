@@ -11,4 +11,9 @@ export const TEST_APP_PASSWORD = 'itest-App-Pw-7q\\x\'"';
 export const TEST_DB_LIKE = String.raw`t\_%`;
 
 /** Directory prefixes (under `.anson-dev/`) of fixture dirs that integration files create. */
-export const FIXTURE_DIR_PREFIXES = ['migrate-fixtures-', 'm0001-fixtures-', 'm0002-fixtures-'];
+export const FIXTURE_DIR_PREFIXES = [
+  'migrate-fixtures-',
+  'm0001-fixtures-',
+  'm0002-fixtures-',
+  'm0003-fixtures-',
+];

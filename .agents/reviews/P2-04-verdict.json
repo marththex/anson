@@ -1,0 +1,1 @@
+{"task": "P2-04", "approved": true, "reviewers": ["a", "b"], "high": 0, "medium": 0, "low": 11, "fixed_before_commit": ["sprints.archived_at for undo of sprint.created"], "carried_over": ["P2-05 actor rules", "P2-09 archived sprint", "P2-11 sprint state machine tests", "P2-15 actor index"]}

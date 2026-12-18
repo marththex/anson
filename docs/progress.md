@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P2-04 — Migration 0003: items, links, comments, sprints, commitments, capacity, events
-- Last updated: 2026-12-18 (tasks done: 31/161)
+- Current task: P2-05 — Command pipeline: registry, context loader, permissions, version check, events, notify
+- Last updated: 2026-12-18 (tasks done: 32/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

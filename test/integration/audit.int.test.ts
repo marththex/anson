@@ -23,6 +23,13 @@ const details = { userId: OTHER_ID, from: 'user', to: 'admin' } as const;
 
 beforeAll(async () => {
   db = await createTestDb();
+  // audit_log.board_id points at boards (migration 0003), so the board must exist.
+  await db.owner.query(
+    `insert into boards (id, key, name, timezone, working_days, sprint_length_days,
+       sprint_start_dow, autonomy_mode, created_by)
+     values ($1, 'AUD', 'Audit', 'UTC', '{1,2,3,4,5}', 14, 1, 'supervised', $2)`,
+    [BOARD_ID, ANSON_ID],
+  );
 });
 
 afterAll(async () => {

@@ -380,9 +380,9 @@ describe('board-scoped tables (reads the catalog, so it covers later migrations)
     }>(
       db.owner,
       `select c.conrelid::regclass::text as child, c.confrelid::regclass::text as parent,
-         array(select a.attname from unnest(c.conkey) with ordinality k(n, o)
+         array(select a.attname::text from unnest(c.conkey) with ordinality k(n, o)
                join pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.n order by k.o) as child_cols,
-         array(select a.attname from unnest(c.confkey) with ordinality k(n, o)
+         array(select a.attname::text from unnest(c.confkey) with ordinality k(n, o)
                join pg_attribute a on a.attrelid = c.confrelid and a.attnum = k.n order by k.o) as parent_cols
        from pg_constraint c
        where c.contype = 'f' and c.connamespace = 'public'::regnamespace`,
