@@ -9,7 +9,8 @@ import pg from 'pg';
 import { FIXTURE_DIR_PREFIXES, TEMPLATE_DB, TEST_DB_LIKE } from '../test/support/db-constants.js';
 import { devRoot } from './embedded-pg.js';
 
-const TEST_DIR_PREFIXES = ['pg-test-', 'pg-itest-', ...FIXTURE_DIR_PREFIXES];
+// `e2e-<pid>` is the data dir of scripts/e2e-server.ts.
+const TEST_DIR_PREFIXES = ['pg-test-', 'pg-itest-', 'e2e-', ...FIXTURE_DIR_PREFIXES];
 
 /** Names in `root` that belong to the test harness. */
 export function findDirLeftovers(root: string): string[] {
@@ -29,7 +30,7 @@ export function findProcessLeftovers(commandLines: string[], root: string): stri
   });
 }
 
-function postgresCommandLines(): string[] {
+export function postgresCommandLines(): string[] {
   if (process.platform === 'win32') {
     const out = execFileSync(
       'powershell',

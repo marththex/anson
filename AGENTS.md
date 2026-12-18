@@ -38,7 +38,9 @@ Single npm package (no workspaces). Boundaries are enforced by the tsconfig incl
 - `npm run migrate` applies migrations (owner `DATABASE_URL`); `npm start` runs the built server.
 - `npm test`, `npm run test:cov`: Jest (all projects) and Jest with coverage.
 - `npm run build`: server to `dist/server/main.js` (tsc, outDir `dist`, rootDir `src`), web to `dist/web` (Vite).
-- Scripts for later tasks exit 1 with "not implemented until P1-xx" until their task lands: `dev`, `dev:db`, `e2e`, `test:e2e:smoke`, `test:e2e:ollama`, `eval`, `seed:demo`. Do not work around them.
+- `npm run dev` (`scripts/dev.ts`): embedded dev Postgres (or `DATABASE_URL`), migrations, `tsx watch` API on a free loopback port, Vite on `127.0.0.1:5173` (`ANSON_DEV_WEB_PORT`, `ANSON_DEV_API_PORT` override) proxying `/api`. Open the Vite URL it prints. Ctrl+C stops everything; `--exit-on-stdin-close` stops it when a parent closes the pipe.
+- `npm run e2e:server` (`tsx scripts/e2e-server.ts [--no-build] [--port N] [--setup-code-file F] [--self-test]`): throwaway Postgres and data dir (`.anson-dev/pg-test-<pid>`, `.anson-dev/e2e-<pid>`), rebuilds the app on every start (`--no-build` or `ANSON_E2E_BUILD=0` skips) and serves it, writes the setup code to `ANSON_SETUP_CODE_FILE`, prints `ANSON_E2E_READY {json}` (Playwright waits for that line, not the port, and passes a fixed `--port` and `ANSON_SETUP_CODE_FILE`). `--self-test` starts, probes `/api/health`, stops and checks nothing is left. `--exit-on-stdin-close` is the hard-kill safety net on Windows.
+- Scripts for later tasks exit 1 with "not implemented until P1-xx" until their task lands: `e2e`, `test:e2e:smoke`, `test:e2e:ollama`, `eval`, `seed:demo`. Do not work around them.
 
 ## Code style
 

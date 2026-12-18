@@ -39,7 +39,7 @@ const USER = 'postgres';
 const PASSWORD = 'postgres';
 const DATABASE = 'anson';
 const TEST_DIR_PREFIX = 'pg-test-';
-const STALE_PREFIXES = [TEST_DIR_PREFIX, 'pg-itest-'];
+const STALE_PREFIXES = [TEST_DIR_PREFIX, 'pg-itest-', 'e2e-'];
 
 export function devRoot(): string {
   return path.resolve(process.env.ANSON_DEV_DIR ?? path.join(process.cwd(), '.anson-dev'));
@@ -112,7 +112,7 @@ function killTree(pid: number): void {
   }
 }
 
-/** Removes `pg-test-<pid>` and `pg-itest-<pid>` dirs whose owner process is gone, killing a postgres left in them. */
+/** Removes `pg-test-<pid>`, `pg-itest-<pid>` and `e2e-<pid>` (scripts/e2e-server.ts data) dirs whose owner process is gone, killing a postgres left in them. */
 export function cleanStaleTestDirs(root: string = devRoot()): void {
   if (!existsSync(root)) return;
   for (const name of readdirSync(root)) {

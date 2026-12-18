@@ -16,6 +16,8 @@ each step is one Agent-tool launch with the `model` and `effort` the recipe stat
 - Coders read their task from `docs/plan.json` by id to keep prompts short.
 - Run only one task that runs database integration tests at a time (P1-14/P1-15): concurrent Jest runs share the
   embedded cluster and `.anson-dev`, and the contention shows up as flaky timeouts that reviewers then report.
+- Coders on Windows must write text files as UTF-8 (P1-26 wrote cp1252 dashes into `docs/decisions.md` through
+  PowerShell). Prompts that ask for docs edits say: use the Edit tool, or `-Encoding utf8` in PowerShell.
 - The orchestrator must always have a running agent or a next launch queued. When an agent finishes, check
   `ListAgents` and the review files, then launch the next step at once.
 

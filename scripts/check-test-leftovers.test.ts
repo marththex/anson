@@ -7,9 +7,17 @@ describe('findDirLeftovers', () => {
   it('reports harness dirs and ignores the persistent dev cluster', () => {
     const root = mkdtempSync(join(tmpdir(), 'anson-leftovers-'));
     try {
-      const names = ['pg', 'pg-test-12', 'pg-itest-3', 'migrate-fixtures-x', 'm0001-fixtures-y'];
+      const names = [
+        'pg',
+        'pg-test-12',
+        'pg-itest-3',
+        'e2e-9',
+        'migrate-fixtures-x',
+        'm0001-fixtures-y',
+      ];
       for (const name of names) mkdirSync(join(root, name));
       expect(findDirLeftovers(root)).toEqual([
+        'e2e-9',
         'm0001-fixtures-y',
         'migrate-fixtures-x',
         'pg-itest-3',

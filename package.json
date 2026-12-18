@@ -9,7 +9,8 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "dev": "node -e \"console.error('npm run dev is not implemented until P1-26'); process.exit(1)\"",
+    "dev": "tsx scripts/dev.ts",
+    "e2e:server": "tsx scripts/e2e-server.ts",
     "migrate": "tsx src/server/main.ts migrate",
     "start": "node dist/server/main.js serve",
     "dev:db": "tsx scripts/dev-db.ts",
