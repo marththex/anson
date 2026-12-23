@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { api, useLatest } from '../api/client.js';
+import { clearWizardBoard } from '../features/wizard/wizardBoard.js';
 import { useAnnouncer } from '../components/Announcer.js';
 import { useAuth } from './auth.js';
 import { clearLastBoard } from './boards.js';
@@ -28,6 +29,7 @@ export function SignOut(): ReactNode {
       return;
     }
     clearLastBoard();
+    clearWizardBoard();
     await refresh();
     announce('Signed out');
     void navigate('/login', { replace: true });

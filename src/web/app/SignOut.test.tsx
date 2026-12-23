@@ -48,6 +48,17 @@ describe('SignOut', () => {
     expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument();
   });
 
+  it('forgets the wizard board in this tab', async () => {
+    window.sessionStorage.setItem(
+      'anson.wizardBoard',
+      JSON.stringify({ userId: 'u1', key: 'OPS' }),
+    );
+    setup(() => fakeResponse({ ok: true }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+    expect(window.sessionStorage.getItem('anson.wizardBoard')).toBeNull();
+  });
+
   it('shows an alert and stays signed in when the server fails', async () => {
     setup(() => fakeResponse({ error: { code: 'internal', message: 'x' } }, 500));
     await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }));

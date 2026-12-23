@@ -31,6 +31,10 @@ each step is one Agent-tool launch with the `model` and `effort` the recipe stat
   tests (runs `npm test -- src/web`, lint, typecheck, build), does not touch `package.json`, `src/server/**` or
   `docs/decisions.md`, and writes decisions to `.agents/notes/<id>-decisions.md`. The orchestrator merges them and
   runs the full verify before committing, using `approve.sh <id> "<msg>" <paths...>`.
+- Two web tasks that both edit `router.tsx` or `global.css` cannot be committed separately without a broken
+  intermediate state; commit them together with `approve.sh P2-21,P2-24 "<msg>"` (P2-21/P2-24).
+- Web coders that skip `verify` must still run `npx prettier --check src/web` (P2-24 failed verify on formatting only).
+  Coders put scratch scripts in the OS temp dir, never in `.agents/` or the repo.
 - After editing acceptance criteria in `docs/plan.json`, run `node .agents/sync-plan-md.cjs "$(pwd)"` so
   `docs/plan.md` carries the same text (it drifted by 25 carry-overs before P2-12).
 - Fold small review findings into later tasks' acceptance criteria in `docs/plan.json` ("Carry-over from the

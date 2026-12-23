@@ -1961,7 +1961,7 @@
       "verify": [
         "npm test -- src/web/features/backlog/PlanningPanel"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P2-23",
@@ -2076,7 +2076,7 @@
       "verify": [
         "npm test -- src/web/features/settings"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P2-26",
@@ -2155,6 +2155,42 @@
       ],
       "verify": [
         "npx playwright test e2e/setup-wizard.spec.ts --project=chromium"
+      ],
+      "status": "todo"
+    },
+    {
+      "id": "P2-28",
+      "phase": 2,
+      "title": "List open invites: board and instance invite list routes, Members and Users tabs show them",
+      "tier": "standard",
+      "depends_on": [
+        "P2-25"
+      ],
+      "requirements": [
+        "REQ-ACC-05",
+        "REQ-BRD-04"
+      ],
+      "design_refs": [
+        "design.md §5.2",
+        "design.md §16.9"
+      ],
+      "files": [
+        "src/server/api/board-invites.ts",
+        "src/server/auth/board-invites.ts",
+        "src/server/api/registry.ts",
+        "src/web/features/settings/BoardInvites.tsx",
+        "test/integration/invite-list.int.test.ts"
+      ],
+      "acceptance": [
+        "GET /api/boards/:key/invites (session; Owner or Admin acting as Owner; a non-member gets the same 404 as an unknown board, a Member or Viewer gets 403 or 404 per the read-route conventions) returns {items:[{id, boardRole, createdBy:{id,displayName}, createdAt, expiresAt}], nextCursor:null} for open (unrevoked, unused, unexpired) invites only; never the token or its hash; Cache-Control no-store; registered in ROUTE_REGISTRY as mutates:false and covered by the isolation walk.",
+        "GET /api/admin/invites (Admin only) lists open instance invites with the same shape (role instead of boardRole), never the token or hash; the Users tab in Settings lists them with Revoke.",
+        "The Members tab lists open board invites from the new route (not only those created in the session) with Revoke; revoking refreshes the list; a non-creator Owner sees the server reason in plain language.",
+        "Integration tests: open-only filtering (revoked, used, expired excluded), no token or hash in any response body, role gating, non-member 404 parity; web tests for the lists. Reason for the task: without a list an Owner cannot revoke an earlier leaked link after a reload (P2-25 review).",
+        "Carry-over from the P2-25 review: ConfirmDialog forwards busy to ModalDialog and disables Cancel while busy, and BusyConfirmDialog is removed in its favour (AccountTab and UsersTab get the protection); the settings test helper pushLiveUpdate is documented as equal to a resync frame; a column.archive that fails with not_found because someone else archived the column shows a notice instead of closing silently (clear ownArchive before the failure refetch)."
+      ],
+      "verify": [
+        "npx jest test/integration/invite-list",
+        "npm test -- src/web/features/settings"
       ],
       "status": "todo"
     },

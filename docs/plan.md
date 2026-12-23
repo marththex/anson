@@ -461,6 +461,7 @@ Commands, in order (all must pass):
 | P2-25 | standard | Settings tabs: board, members, columns editor, archive | P2-24 |
 | P2-26 | standard | Playwright specs: Board, Backlog, item drawer, live updates, accessibility | P2-22, P2-23, P2-25, P2-17 |
 | P2-27 | standard | Setup-wizard spec grows: create board and invite | P2-26, P2-24 |
+| P2-28 | standard | List open invites: board and instance invite list routes, Members and Users tabs show them | P2-25 |
 
 ### P2-01 · Fractional rank keys
 
@@ -843,6 +844,20 @@ Commands, in order (all must pass):
   - Closing the browser mid-wizard and returning resumes at the first unfinished step (asserted).
   - Carry-over from P2-24: the wizard now continues from the admin step to the board step (labels Board name, Board key, Create board, Create invite link, Finish setup, Skip and finish) and ends on /b/:key/board, showing Setup complete only when the board step is skipped; e2e/setup-wizard.spec.ts (also used by the Docker smoke test) is updated to this flow, and the Phase 1 wizard text in design §2.6 is brought in line.
 - Verify: `npx playwright test e2e/setup-wizard.spec.ts --project=chromium`.
+
+### P2-28 · List open invites: board and instance invite list routes, Members and Users tabs show them
+
+- Tier: standard. Depends on: P2-25.
+- Requirements: REQ-ACC-05, REQ-BRD-04.
+- Design: design.md §5.2, design.md §16.9.
+- Files: `src/server/api/board-invites.ts`, `src/server/auth/board-invites.ts`, `src/server/api/registry.ts`, `src/web/features/settings/BoardInvites.tsx`, `test/integration/invite-list.int.test.ts`.
+- Acceptance:
+  - GET /api/boards/:key/invites (session; Owner or Admin acting as Owner; a non-member gets the same 404 as an unknown board, a Member or Viewer gets 403 or 404 per the read-route conventions) returns {items:[{id, boardRole, createdBy:{id,displayName}, createdAt, expiresAt}], nextCursor:null} for open (unrevoked, unused, unexpired) invites only; never the token or its hash; Cache-Control no-store; registered in ROUTE_REGISTRY as mutates:false and covered by the isolation walk.
+  - GET /api/admin/invites (Admin only) lists open instance invites with the same shape (role instead of boardRole), never the token or hash; the Users tab in Settings lists them with Revoke.
+  - The Members tab lists open board invites from the new route (not only those created in the session) with Revoke; revoking refreshes the list; a non-creator Owner sees the server reason in plain language.
+  - Integration tests: open-only filtering (revoked, used, expired excluded), no token or hash in any response body, role gating, non-member 404 parity; web tests for the lists. Reason for the task: without a list an Owner cannot revoke an earlier leaked link after a reload (P2-25 review).
+  - Carry-over from the P2-25 review: ConfirmDialog forwards busy to ModalDialog and disables Cancel while busy, and BusyConfirmDialog is removed in its favour (AccountTab and UsersTab get the protection); the settings test helper pushLiveUpdate is documented as equal to a resync frame; a column.archive that fails with not_found because someone else archived the column shows a notice instead of closing silently (clear ownArchive before the failure refetch).
+- Verify: `npx jest test/integration/invite-list`, `npm test -- src/web/features/settings`.
 
 ### Phase 2 gate
 

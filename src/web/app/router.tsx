@@ -1,7 +1,8 @@
 import { Navigate, Outlet, Route, Routes, useParams } from 'react-router';
 import type { ReactNode } from 'react';
 import { NewBoardPage, CreateFirstBoard } from '../features/boards/BoardCreatePages.js';
-import { BoardSettingsPage, HomePage, RetroPage } from '../pages/BoardPages.js';
+import { BoardSettings } from '../pages/BoardSettings.js';
+import { HomePage, RetroPage } from '../pages/BoardPages.js';
 import { BacklogPage } from '../pages/BacklogPage.js';
 import { BoardPage } from '../pages/BoardPage.js';
 import { InviteAccept } from '../pages/InviteAccept.js';
@@ -101,7 +102,7 @@ export function AppRoutes(): ReactNode {
         <Route path="backlog" element={<BacklogPage />} />
         <Route path="retro" element={<RetroPage />} />
         <Route path="retro/:retroId" element={<RetroPage />} />
-        <Route path="settings/:tab?" element={<BoardSettingsPage />} />
+        <Route path="settings/:tab?" element={<BoardSettings />} />
         <Route path="items/:itemKey" element={<BoardPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>

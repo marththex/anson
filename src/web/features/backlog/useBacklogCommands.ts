@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client.js';
+import { err, ok } from '../../../shared/index.js';
+import type { CommandError, Result } from '../../../shared/index.js';
 import type { BoardItem, MovePosition } from '../board/boardItems.js';
 import { queryKeys } from '../live/queryKeys.js';
 import { applyRank, flatItems, patchItem } from './backlogItems.js';
@@ -26,6 +28,15 @@ export interface BacklogCommands {
   archive: (item: BoardItem, archived: boolean, focusAfter: string) => Promise<void>;
   /** Resolves to the failure text, or undefined when the item was added. */
   create: (input: NewItem) => Promise<string | undefined>;
+  /** Runs a sprint command (planning panel and dialogs). Refreshes the lists either way. */
+  sprintCommand: (
+    name: string,
+    input: unknown,
+  ) => Promise<Result<Record<string, unknown> | undefined, CommandError>>;
+  /** Shows an info message in the notice region. */
+  announce: (text: string) => void;
+  /** Shows an error in the notice region. */
+  fail: (text: string) => void;
   /** Item ids with a command running. */
   busy: ReadonlySet<string>;
   notice: BacklogNotice | undefined;
@@ -33,6 +44,8 @@ export interface BacklogCommands {
   /** The item whose row should take focus once it is on the page. */
   focusId: string | undefined;
   clearFocus: () => void;
+  /** Asks for focus on a row or a `heading:<scope>` once the lists have settled. */
+  focus: (id: string) => void;
 }
 
 interface Applied<V> {
@@ -216,7 +229,47 @@ export function useBacklogCommands(boardKey: string): BacklogCommands {
     [queryClient, post, refresh, say],
   );
 
+  const sprintCommand = useCallback(
+    async (
+      name: string,
+      input: unknown,
+    ): Promise<Result<Record<string, unknown> | undefined, CommandError>> => {
+      const result = await post<Record<string, unknown>>(name, input);
+      // A capacity change touches only sprint reads (the stream frame covers the rest).
+      const settled =
+        name === 'sprint.setCapacity'
+          ? queryClient.invalidateQueries({ queryKey: queryKeys.sprints(boardKey) })
+          : Promise.all([
+              refresh(queryClient),
+              queryClient.invalidateQueries({ queryKey: queryKeys.view(boardKey) }),
+            ]);
+      if (!result.ok) {
+        void settled;
+        return err(result.error);
+      }
+      await settled;
+      return ok(result.value.value);
+    },
+    [boardKey, queryClient, post, refresh],
+  );
+  const announce = useCallback((text: string) => say({ kind: 'info', text }), [say]);
+  const fail = useCallback((text: string) => say({ kind: 'error', text }), [say]);
+
   const dismissNotice = useCallback(() => setNotice(undefined), []);
   const clearFocus = useCallback(() => setFocusId(undefined), []);
-  return { rank, setSprint, archive, create, busy, notice, dismissNotice, focusId, clearFocus };
+  return {
+    rank,
+    setSprint,
+    archive,
+    create,
+    sprintCommand,
+    announce,
+    fail,
+    focus: setFocusId,
+    busy,
+    notice,
+    dismissNotice,
+    focusId,
+    clearFocus,
+  };
 }

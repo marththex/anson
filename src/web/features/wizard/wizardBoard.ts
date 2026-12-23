@@ -29,6 +29,15 @@ export function writeWizardBoard(userId: string, key: string): void {
   }
 }
 
+/** Forgets the remembered board: the wizard has finished, or the person signed out. */
+export function clearWizardBoard(): void {
+  try {
+    window.sessionStorage.removeItem(STORED);
+  } catch {
+    // Storage can be blocked; nothing was stored then.
+  }
+}
+
 /** The board to invite to: the one made in step 3 if it is still listed, else the only board, else the first. */
 export function pickWizardBoard(
   boards: ReadonlyArray<{ key: string; archived: boolean }>,

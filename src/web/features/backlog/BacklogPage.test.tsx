@@ -95,6 +95,30 @@ function install(setup: Setup = {}): Installed {
       }
       return Promise.resolve(fakeResponse({ items: SPRINTS, nextCursor: null }));
     }
+    const detail = /^\/api\/boards\/ANS\/sprints\/(s\d)$/.exec(url);
+    if (detail) {
+      const sprint = SPRINTS.find((x) => x.id === detail[1]);
+      return Promise.resolve(
+        fakeResponse({
+          sprint: {
+            ...sprint,
+            goal: null,
+            startDate: '2027-01-11',
+            endDate: '2027-01-22',
+            version: 1,
+            commitments: { projected: true, itemCount: 0, points: 0, items: [] },
+            totals: {
+              itemCount: 0,
+              points: 0,
+              unestimated: 0,
+              completed: { itemCount: 0, points: 0 },
+            },
+            items: [],
+            capacity: { workingDays: 10, members: [], team: { availableDays: 0, capacityDays: 0 } },
+          },
+        }),
+      );
+    }
     if (url === '/api/boards/ANS/members') {
       return Promise.resolve(
         fakeResponse({

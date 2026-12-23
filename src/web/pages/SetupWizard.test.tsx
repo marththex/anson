@@ -150,6 +150,21 @@ describe('setup wizard steps 3 and 4', () => {
     expect(puts[1]?.body).toEqual({ done: ['admin', 'board'], skipped: ['invite'] });
   });
 
+  it('clears the remembered board when the wizard finishes', async () => {
+    const user = userEvent.setup();
+    mount({
+      'GET /api/setup/wizard': () => wizardBody(['admin']),
+      'POST /api/boards': created,
+      'PUT /api/setup/wizard': echo,
+    });
+    await createBoard(user);
+    await screen.findByRole('button', { name: 'Skip and finish' });
+    expect(window.sessionStorage.getItem('anson.wizardBoard')).not.toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Skip and finish' }));
+    expect(await screen.findByText('Board page')).toBeInTheDocument();
+    expect(window.sessionStorage.getItem('anson.wizardBoard')).toBeNull();
+  });
+
   it('can revoke a link from the dialog', async () => {
     const user = userEvent.setup();
     const calls = mount({

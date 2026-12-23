@@ -12,17 +12,22 @@ export function ModalDialog({
   onClose,
   children,
   describedBy,
+  busy = false,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   describedBy?: string;
+  /** A command is running: Escape does not close the dialog. */
+  busy?: boolean;
 }): ReactNode {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const closeRef = useRef(onClose);
+  const busyRef = useRef(busy);
   useEffect(() => {
     closeRef.current = onClose;
+    busyRef.current = busy;
   });
 
   useEffect(() => {
@@ -48,7 +53,7 @@ export function ModalDialog({
       aria-describedby={describedBy}
       onCancel={(event) => {
         event.preventDefault();
-        closeRef.current();
+        if (!busyRef.current) closeRef.current();
       }}
     >
       <h2 id={titleId}>{title}</h2>

@@ -1,9 +1,11 @@
 import { useIsFetching, useQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { getJson } from '../api/query.js';
 import { useBoard } from '../app/boardContext.js';
+import { CreateSprintDialog } from '../features/backlog/CreateSprintDialog.js';
+import type { PlanningActions } from '../features/backlog/sprintDetail.js';
 import { FilterBar } from '../features/backlog/FilterBar.js';
 import { SprintSection } from '../features/backlog/SprintSection.js';
 import type { SectionSprint } from '../features/backlog/SprintSection.js';
@@ -21,6 +23,7 @@ interface SprintRow {
   number: number;
   name: string;
   state: string;
+  startDate?: string;
 }
 
 interface SprintList {
@@ -43,7 +46,13 @@ function openSprints(rows: readonly SprintRow[]): SectionSprint[] {
   return rows
     .filter((s) => s.state === 'active' || s.state === 'planned')
     .sort((a, b) => rank(a) - rank(b) || a.number - b.number)
-    .map((s) => ({ id: s.id, name: s.name, state: s.state }));
+    .map((s) => ({
+      id: s.id,
+      name: s.name,
+      state: s.state,
+      number: s.number,
+      ...(s.startDate === undefined ? {} : { startDate: s.startDate }),
+    }));
 }
 
 /**
@@ -61,6 +70,7 @@ export function BacklogPage({ debounceMs }: { debounceMs?: number } = {}): React
   const rankOff = isKeySearch(filters.q);
   const commands = useBacklogCommands(board.key);
   const { clearFocus, focusId } = commands;
+  const h1 = useRef<HTMLHeadingElement>(null);
 
   const sprintsQuery = useQuery({
     queryKey: [...queryKeys.sprints(board.key), 'open'],
@@ -85,10 +95,22 @@ export function BacklogPage({ debounceMs }: { debounceMs?: number } = {}): React
   // lists have settled, the item is not on the page (filtered out, archived): drop the request.
   const fetching = useIsFetching({ queryKey: queryKeys.items(board.key) });
   useEffect(() => {
-    if (focusId !== undefined && fetching === 0) clearFocus();
+    if (focusId !== undefined && fetching === 0) {
+      // No section took a heading request (a Sprint filter hides it): focus the page heading.
+      const active = document.activeElement;
+      if (focusId.startsWith('heading:') && (active === null || active === document.body)) {
+        h1.current?.focus();
+      }
+      clearFocus();
+    }
   }, [focusId, fetching, clearFocus]);
 
-  const { rank, setSprint, archive, create } = commands;
+  const { rank, setSprint, archive, create, sprintCommand, announce, fail, focus } = commands;
+  const [creating, setCreating] = useState(false);
+  const actions = useMemo<PlanningActions>(
+    () => ({ run: sprintCommand, say: announce, fail, focus }),
+    [sprintCommand, announce, fail, focus],
+  );
   const onRank = useCallback(
     (item: BoardItem, listKey: readonly unknown[], position: MovePosition) =>
       void rank(item, listKey, position),
@@ -123,6 +145,14 @@ export function BacklogPage({ debounceMs }: { debounceMs?: number } = {}): React
     showBacklog = false;
   }
   const choices = sprints.map((s) => ({ id: s.id, name: s.name }));
+  // The server's "next sprint": the planned sprint with the earliest start date, then number.
+  const plannedByStart = sprints
+    .filter((s) => s.state === 'planned')
+    .sort(
+      (a, b) =>
+        (a.startDate ?? '').localeCompare(b.startDate ?? '') || (a.number ?? 0) - (b.number ?? 0),
+    )
+    .map((s) => ({ id: s.id, name: s.name }));
 
   let body: ReactNode;
   if (sprintsQuery.data === undefined) {
@@ -162,6 +192,11 @@ export function BacklogPage({ debounceMs }: { debounceMs?: number } = {}): React
             onArchive={onArchive}
             onAdd={onAdd}
             rankOff={rankOff}
+            planning={{
+              actions,
+              planned: plannedByStart.filter((c) => c.id !== sprint?.id),
+              otherActive: sprints.some((s) => s.state === 'active' && s.id !== sprint?.id),
+            }}
           />
         ))}
       </>
@@ -171,7 +206,9 @@ export function BacklogPage({ debounceMs }: { debounceMs?: number } = {}): React
   const notice = commands.notice;
   return (
     <section>
-      <h1>Backlog</h1>
+      <h1 ref={h1} tabIndex={-1}>
+        Backlog
+      </h1>
       <p>{board.name}</p>
       <p role="status" className={notice ? `notice-${notice.kind}` : undefined}>
         {notice && notice.kind !== 'error' ? notice.text : ''}
@@ -189,6 +226,16 @@ export function BacklogPage({ debounceMs }: { debounceMs?: number } = {}): React
         sprints={choices}
         {...(debounceMs === undefined ? {} : { debounceMs })}
       />
+      {canEdit ? (
+        <p>
+          <button type="button" onClick={() => setCreating(true)}>
+            Create sprint
+          </button>
+        </p>
+      ) : null}
+      {creating ? (
+        <CreateSprintDialog actions={actions} onClose={() => setCreating(false)} />
+      ) : null}
       {rankOff && canEdit ? (
         <p className="notice-warning">Ranking is off while searching by key.</p>
       ) : null}

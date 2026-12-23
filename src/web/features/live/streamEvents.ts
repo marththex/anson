@@ -34,6 +34,20 @@ const COLUMN_CHANGING_ITEM_EVENTS: ReadonlySet<string> = new Set([
   'item.unarchived',
 ]);
 
+/**
+ * Item events that change a sprint's membership, totals or commitment (sprint detail reads):
+ * moving into or out of a sprint, a new or archived item, a move (Done changes totals) and an
+ * edit (points). Ranks, assignments, links and criteria change none of it.
+ */
+const SPRINT_CHANGING_ITEM_EVENTS: ReadonlySet<string> = new Set([
+  'item.created',
+  'item.moved',
+  'item.archived',
+  'item.unarchived',
+  'item.sprintSet',
+  'item.updated',
+]);
+
 /** Query-key prefixes to invalidate for one event type. Unknown types refresh the whole board. */
 export function invalidationsFor(boardKey: string, type: string): QueryKey[] {
   const k = queryKeys;
@@ -41,11 +55,10 @@ export function invalidationsFor(boardKey: string, type: string): QueryKey[] {
   const prefix = type.split('.')[0];
   switch (prefix) {
     case 'item':
-      // Moves and sprint changes also change sprint totals and the status bar.
       return [
         ...itemReads,
         k.events(boardKey),
-        k.sprints(boardKey),
+        ...(SPRINT_CHANGING_ITEM_EVENTS.has(type) ? [k.sprints(boardKey)] : []),
         ...(COLUMN_CHANGING_ITEM_EVENTS.has(type) ? [k.wip(boardKey)] : []),
       ];
     case 'comment':

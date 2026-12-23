@@ -16,6 +16,7 @@ import {
 } from '../../components/FormParts.js';
 import type { FieldProblem } from '../../components/FormParts.js';
 import { queryKeys } from '../live/queryKeys.js';
+import { Field, describedBy } from './Field.js';
 import {
   KEY_MESSAGE,
   KEY_TAKEN_MESSAGE,
@@ -50,54 +51,6 @@ const AUTONOMY_LABELS: Record<AutonomyMode, { label: string; help: string }> = {
     help: 'Anson proposes changes and waits for your approval.',
   },
 };
-
-function describedBy(id: string, hint: boolean, error: string | undefined): string | undefined {
-  return (
-    [hint ? `${id}-hint` : '', error ? `${id}-error` : ''].filter(Boolean).join(' ') || undefined
-  );
-}
-
-function Field({
-  formId,
-  name,
-  label,
-  hint,
-  error,
-  children,
-}: {
-  formId: string;
-  name: string;
-  label: string;
-  hint?: string;
-  error?: string | undefined;
-  children: (props: {
-    id: string;
-    'aria-describedby': string | undefined;
-    'aria-invalid': true | undefined;
-  }) => ReactNode;
-}): ReactNode {
-  const id = fieldId(formId, name);
-  return (
-    <div className="form-field">
-      <label htmlFor={id}>{label}</label>
-      {hint ? (
-        <p id={`${id}-hint`} className="form-hint">
-          {hint}
-        </p>
-      ) : null}
-      {children({
-        id,
-        'aria-describedby': describedBy(id, Boolean(hint), error),
-        'aria-invalid': error ? true : undefined,
-      })}
-      {error ? (
-        <p id={`${id}-error`} className="form-error">
-          {error}
-        </p>
-      ) : null}
-    </div>
-  );
-}
 
 /**
  * The create-board form (REQ-BRD-01), used by "Create your first board", the switcher's "New

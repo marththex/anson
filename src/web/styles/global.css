@@ -431,3 +431,62 @@ main:focus {
   flex-wrap: wrap;
   gap: 0.5rem;
 }
+
+.planning-panel {
+  margin-block: 0.75rem;
+  padding-inline-start: 0.75rem;
+  border-inline-start: 2px solid currentColor;
+}
+
+.planning-panel input[type='number'] {
+  width: 5rem;
+}
+
+.dialog-list {
+  max-height: 14rem;
+  overflow-y: auto;
+  padding-inline-start: 1.25rem;
+}
+
+.form-error {
+  font-weight: bold;
+}
+
+.settings-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+}
+
+.settings-facts dd {
+  margin: 0;
+}
+
+.settings-danger {
+  margin-block-start: 2rem;
+  padding-block-start: 1rem;
+  border-block-start: 1px solid currentColor;
+}
+
+.column-add {
+  margin-block-start: 1rem;
+  max-width: 24rem;
+}
+
+.settings-board-form .check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-right: 1rem;
+}
+
+.column-editor .column-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 0.5rem;
+  align-items: end;
+}
+
+.column-editor > li {
+  display: block;
+}

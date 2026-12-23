@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createQueryClient } from '../../api/query.js';
@@ -227,14 +227,23 @@ describe('CreateBoardForm', () => {
 });
 
 describe('columns editor focus', () => {
+  afterEach(() => jest.useRealTimers());
+
+  /** Lets the 2 s Announcer batch flush without waiting. */
+  const flushAnnouncer = (): void => {
+    act(() => {
+      jest.advanceTimersByTime(2100);
+    });
+  };
+
   it('keeps focus on the moved column button and announces the move', async () => {
-    const user = userEvent.setup();
+    jest.useFakeTimers();
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     setup();
     await user.click(screen.getByRole('button', { name: 'Move down: To Do' }));
     expect(screen.getByRole('button', { name: 'Move down: To Do' })).toHaveFocus();
-    expect(
-      await screen.findByText('To Do moved to position 2 of 4', {}, { timeout: 4000 }),
-    ).toBeInTheDocument();
+    flushAnnouncer();
+    expect(screen.getByText('To Do moved to position 2 of 4')).toBeInTheDocument();
   });
 
   it('moves focus to the sibling button when the pressed one becomes disabled', async () => {
@@ -249,14 +258,14 @@ describe('columns editor focus', () => {
   });
 
   it('focuses the next Remove button after a remove, then the previous, then Add column', async () => {
-    const user = userEvent.setup();
+    jest.useFakeTimers();
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     setup();
     await user.click(screen.getByRole('button', { name: 'Add column' }));
     await user.click(screen.getByRole('button', { name: 'Remove: In Progress' }));
     expect(screen.getByRole('button', { name: 'Remove: Review' })).toHaveFocus();
-    expect(
-      await screen.findByText('In Progress removed', {}, { timeout: 4000 }),
-    ).toBeInTheDocument();
+    flushAnnouncer();
+    expect(screen.getByText('In Progress removed')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Remove: Column 4' }));
     expect(screen.getByRole('button', { name: 'Remove: Done' })).toHaveFocus();
     await user.click(screen.getByRole('button', { name: 'Remove: Review' }));

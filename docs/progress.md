@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P2-22 — Sprint planning UI: capacity, goal, start and complete dialogs
-- Last updated: 2026-12-23 (tasks done: 49/161)
+- Current task: P2-23 — Item drawer: fields, criteria, links, comments, history, conflicts
+- Last updated: 2026-12-23 (tasks done: 51/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

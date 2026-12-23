@@ -1,0 +1,29 @@
+{
+  "note": "Golden capacity numbers. test/capacity-contract.test.ts checks them against memberCapacity and teamCapacityTotal (src/server/domain/rules.ts); the Planning panel test shows the same numbers.",
+  "cases": [
+    {
+      "name": "two people, one with 2 days off",
+      "workingDays": 10,
+      "members": [
+        { "daysOff": 2, "focusFactor": 0.8, "availableDays": 8, "capacityDays": 6.4 },
+        { "daysOff": 0, "focusFactor": 0.5, "availableDays": 10, "capacityDays": 5 }
+      ],
+      "team": { "availableDays": 18, "capacityDays": 11.4 }
+    },
+    {
+      "name": "half-day off",
+      "workingDays": 10,
+      "members": [
+        { "daysOff": 3.5, "focusFactor": 0.8, "availableDays": 6.5, "capacityDays": 5.2 },
+        { "daysOff": 0, "focusFactor": 0.5, "availableDays": 10, "capacityDays": 5 }
+      ],
+      "team": { "availableDays": 16.5, "capacityDays": 10.2 }
+    },
+    {
+      "name": "days off beyond the working days are clamped",
+      "workingDays": 5,
+      "members": [{ "daysOff": 9, "focusFactor": 1, "availableDays": 0, "capacityDays": 0 }],
+      "team": { "availableDays": 0, "capacityDays": 0 }
+    }
+  ]
+}

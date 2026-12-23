@@ -135,12 +135,18 @@ export function FilterBar({
   const filters = readBacklogFilters(params);
   // Bumped by Clear filters: remounts the text fields, dropping any pending debounce.
   const [reset, setReset] = useState(0);
+  const form = useRef<HTMLFormElement>(null);
+  // Clear filters removes its own button and remounts the fields: focus lands in Search.
+  useEffect(() => {
+    if (reset > 0) form.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+  }, [reset]);
   const set = (name: FilterParam, value: string): void =>
     setParams((current) => withBacklogFilter(current, name, value), { replace: true });
   const plain = (values: readonly string[]): { value: string; text: string }[] =>
     values.map((v) => ({ value: v, text: v }));
   return (
     <form
+      ref={form}
       className="board-filters"
       aria-label="Filter items"
       onSubmit={(event) => event.preventDefault()}

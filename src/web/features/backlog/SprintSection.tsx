@@ -6,6 +6,10 @@ import { api } from '../../api/client.js';
 import type { ItemList, MovePosition } from '../board/boardItems.js';
 import type { BoardItem } from '../board/boardItems.js';
 import { AddItemForm } from './AddItemForm.js';
+import { PlanningPanel } from './PlanningPanel.js';
+import type { PlannedChoice } from './CompleteSprintDialog.js';
+import { dayText, plural, useSprintDetail } from './sprintDetail.js';
+import type { PlanningActions } from './sprintDetail.js';
 import { BacklogRow } from './BacklogRow.js';
 import type { SprintChoice } from './BacklogRow.js';
 import { sectionKey, sectionPath } from './backlogFilters.js';
@@ -17,6 +21,9 @@ export interface SectionSprint {
   id: string;
   name: string;
   state: string;
+  /** YYYY-MM-DD; the server picks the next sprint by this, then by number. */
+  startDate?: string;
+  number?: number;
 }
 
 export interface SprintSectionProps {
@@ -37,13 +44,16 @@ export interface SprintSectionProps {
   onAdd: (sprintId: string | undefined, type: string, title: string) => Promise<string | undefined>;
   /** Ranking is off (a key search lists in number order). */
   rankOff: boolean;
+  /** Planning panel wiring (sprint sections only). */
+  planning: {
+    actions: PlanningActions;
+    /** Planned sprints other than this one. */
+    planned: readonly PlannedChoice[];
+    otherActive: boolean;
+  };
 }
 
 const STATE_TEXT: Record<string, string> = { active: 'Active', planned: 'Planned' };
-
-function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? '' : 's'}`;
-}
 
 /**
  * One section of the Backlog page: a planned or active sprint, or the Backlog. The items are an
@@ -65,6 +75,7 @@ export function SprintSection({
   onArchive,
   onAdd,
   rankOff,
+  planning,
 }: SprintSectionProps): ReactNode {
   const headingId = useId();
   const scope = sprint?.id ?? 'none';
@@ -85,6 +96,8 @@ export function SprintSection({
     // Keep showing the old list while a new filter set loads: no flash, no error between keystrokes.
     placeholderData: keepPreviousData,
   });
+  const detailQuery = useSprintDetail(boardKey, sprint?.id);
+  const detail = detailQuery.data?.sprint;
   const heading = useRef<HTMLHeadingElement>(null);
   const headingFocus = focusId === `heading:${scope}`;
   useEffect(() => {
@@ -198,8 +211,30 @@ export function SprintSection({
           {plural(totals.count, 'item')}, {totals.points} points
           {totals.unestimated > 0 ? `, ${totals.unestimated} without points` : ''}
           {filtered ? ' (filtered)' : ''}
+          {detail ? (
+            <span className="section-capacity">
+              {' '}
+              Team capacity: {dayText(detail.capacity.team.capacityDays)}
+            </span>
+          ) : null}
         </p>
       )}
+      {sprint === null ? null : detail ? (
+        <PlanningPanel
+          detail={detail}
+          canEdit={canEdit}
+          planned={planning.planned}
+          otherActive={planning.otherActive}
+          actions={planning.actions}
+        />
+      ) : detailQuery.isError ? (
+        <p>
+          The planning details could not be loaded.{' '}
+          <button type="button" onClick={() => void detailQuery.refetch()}>
+            Retry planning details
+          </button>
+        </p>
+      ) : null}
       {body}
     </section>
   );

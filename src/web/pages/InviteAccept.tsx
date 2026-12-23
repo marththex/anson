@@ -1,9 +1,11 @@
-import { useEffect, useId, useState } from 'react';
+import { useContext, useEffect, useId, useState } from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
 import type { FormEvent, ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, useLatest } from '../api/client.js';
 import { useAuth } from '../app/auth.js';
 import { useAnnouncer } from '../components/Announcer.js';
+import { queryKeys } from '../features/live/queryKeys.js';
 import {
   EMAIL_MESSAGE,
   ErrorSummary,
@@ -20,15 +22,31 @@ import {
 } from '../components/FormParts.js';
 import type { FieldProblem } from '../components/FormParts.js';
 
+interface BoardInvite {
+  key: string;
+  name: string;
+  role: string;
+}
+
 interface InviteInfo {
-  invite: { role: string; expiresAt: string };
+  invite: { role: string; expiresAt: string; board?: BoardInvite | null };
+}
+
+const BOARD_ROLE_NAMES: Record<string, string> = {
+  owner: 'an Owner',
+  member: 'a Member',
+  viewer: 'a Viewer',
+};
+
+function boardRoleName(role: string): string {
+  return BOARD_ROLE_NAMES[role] ?? 'a member';
 }
 
 type Preview =
   | { status: 'loading' }
-  | { status: 'gone' }
+  | { status: 'gone'; board: boolean }
   | { status: 'error'; message: string }
-  | { status: 'ready'; role: string; expiresAt: string };
+  | { status: 'ready'; role: string; expiresAt: string; board: BoardInvite | null };
 
 const DISPLAY_NAME_MESSAGE =
   'Enter a display name of up to 200 characters, without control characters.';
@@ -60,7 +78,9 @@ export function InviteAccept(): ReactNode {
 
 function InviteAcceptForm({ token }: { token: string }): ReactNode {
   const formId = useId().replace(/:/g, '');
-  const { refresh } = useAuth();
+  const { refresh, state } = useAuth();
+  // Absent when the page is rendered without the data layer (public page tests).
+  const queryClient = useContext(QueryClientContext);
   const { announce } = useAnnouncer();
   const navigate = useNavigate();
   const begin = useLatest();
@@ -68,6 +88,7 @@ function InviteAcceptForm({ token }: { token: string }): ReactNode {
   const [preview, setPreview] = useState<Preview>({ status: 'loading' });
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [joinProblem, setJoinProblem] = useState<string | undefined>();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -79,9 +100,10 @@ function InviteAcceptForm({ token }: { token: string }): ReactNode {
             status: 'ready',
             role: result.value.invite.role,
             expiresAt: result.value.invite.expiresAt,
+            board: result.value.invite.board ?? null,
           });
         } else if (result.error.code === 'gone' || result.error.code === 'not_found') {
-          setPreview({ status: 'gone' });
+          setPreview({ status: 'gone', board: false });
         } else if (result.error.code === 'rate_limited') {
           setPreview({ status: 'error', message: retryMessage(result.error.retryAfterMs) });
         } else {
@@ -139,7 +161,7 @@ function InviteAcceptForm({ token }: { token: string }): ReactNode {
     }
     const error = result.error;
     if (error.code === 'gone') {
-      setPreview({ status: 'gone' });
+      setPreview({ status: 'gone', board: preview.status === 'ready' && preview.board !== null });
     } else if (error.code === 'rate_limited') {
       form.fail([], retryMessage(error.retryAfterMs));
     } else if (error.code === 'validation_failed') {
@@ -154,12 +176,51 @@ function InviteAcceptForm({ token }: { token: string }): ReactNode {
     }
   };
 
+  const join = async (): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
+    setJoinProblem(undefined);
+    announce('Joining the board');
+    const current = begin();
+    const result = await api.post<{ board: { key: string; name: string } }>(
+      `/api/invites/${encodeURIComponent(token)}/join`,
+    );
+    if (!current()) return;
+    if (result.ok) {
+      await queryClient?.invalidateQueries({ queryKey: queryKeys.boardsAll });
+      if (!current()) return;
+      announce(`Joined ${result.value.board.name}`);
+      void navigate(`/b/${encodeURIComponent(result.value.board.key)}/board`, { replace: true });
+      return; // stays busy: the page navigates away
+    }
+    setBusy(false);
+    const error = result.error;
+    if (error.code === 'gone' || error.code === 'not_found') {
+      setPreview({ status: 'gone', board: preview.status === 'ready' && preview.board !== null });
+    } else if (error.code === 'invalid_state') {
+      setJoinProblem(
+        /already a member/i.test(error.message)
+          ? 'You are already a member of this board.'
+          : 'This invite cannot be used to join a board with your account.',
+      );
+    } else if (error.code === 'rate_limited') {
+      setJoinProblem(retryMessage(error.retryAfterMs));
+    } else if (error.code === 'unauthenticated') {
+      setJoinProblem('Your session has ended. Sign in, then open this link again.');
+    } else {
+      setJoinProblem('Could not join the board. Try again.');
+    }
+  };
+
   if (preview.status === 'loading') return <p role="status">Loading</p>;
   if (preview.status === 'gone') {
     return (
       <section>
         <h1>This link no longer works</h1>
-        <p>The invite link has expired or was already used. Ask an admin for a new one.</p>
+        <p>
+          The invite link has expired or was already used.{' '}
+          {preview.board ? 'Ask a board Owner for a new link.' : 'Ask an admin for a new one.'}
+        </p>
       </section>
     );
   }
@@ -181,12 +242,39 @@ function InviteAcceptForm({ token }: { token: string }): ReactNode {
     );
   }
 
+  const board = preview.board;
+  if (board !== null && state.status === 'loading') return <p role="status">Loading</p>;
+  if (board !== null && state.status === 'signed-in') {
+    return (
+      <section>
+        <h1>Join {board.name}</h1>
+        <p>
+          You are invited to join {board.name} as {boardRoleName(board.role)}. You will use the
+          account you are signed in with. The link expires on{' '}
+          {new Date(preview.expiresAt).toLocaleDateString()}.
+        </p>
+        {joinProblem ? <p role="alert">{joinProblem}</p> : null}
+        <button type="button" disabled={busy} onClick={() => void join()}>
+          {busy ? 'Joining board' : 'Join board'}
+        </button>
+      </section>
+    );
+  }
+
   return (
     <section>
       <h1>Accept invite</h1>
+      {board !== null ? (
+        <p>
+          You are invited to join {board.name} as {boardRoleName(board.role)}. Create an account to
+          join, or <Link to="/login">sign in</Link> and then open this link again.
+        </p>
+      ) : null}
       <p>
-        You are invited as {preview.role === 'admin' ? 'an admin' : 'a user'}. The link expires on{' '}
-        {new Date(preview.expiresAt).toLocaleDateString()}.
+        {board === null
+          ? `You are invited as ${preview.role === 'admin' ? 'an admin' : 'a user'}. `
+          : ''}
+        The link expires on {new Date(preview.expiresAt).toLocaleDateString()}.
       </p>
       <form
         ref={formRef}

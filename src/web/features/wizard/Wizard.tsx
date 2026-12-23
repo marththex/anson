@@ -5,7 +5,7 @@ import { useAuth } from '../../app/auth.js';
 import type { WizardState, WizardStep } from '../../../shared/wizard.js';
 import { StepBoard } from './StepBoard.js';
 import { StepInvite } from './StepInvite.js';
-import { writeWizardBoard } from './wizardBoard.js';
+import { clearWizardBoard, writeWizardBoard } from './wizardBoard.js';
 import { WizardProgress, knownSteps, visibleStep } from './WizardSteps.js';
 
 export interface WizardProgressState {
@@ -62,7 +62,10 @@ export function Wizard({
     setBoardKey(key);
     if (key !== undefined && userId !== undefined) writeWizardBoard(userId, key);
     setProgress(next);
-    if (visibleStep(next.done, next.skipped) === 'complete') onFinished(key);
+    if (visibleStep(next.done, next.skipped) === 'complete') {
+      clearWizardBoard();
+      onFinished(key);
+    }
   };
 
   return (

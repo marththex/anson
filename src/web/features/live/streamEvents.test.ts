@@ -1,5 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
-import { announcementFor } from './streamEvents.js';
+import { announcementFor, invalidationsFor } from './streamEvents.js';
 import { queryKeys } from './queryKeys.js';
 
 describe('announcementFor', () => {
@@ -22,5 +22,28 @@ describe('announcementFor', () => {
         'me',
       ),
     ).toBe('ANS-5 was archived');
+  });
+});
+
+describe('invalidationsFor sprint reads', () => {
+  const sprints = queryKeys.sprints('ANS');
+  it.each([
+    'item.sprintSet',
+    'item.created',
+    'item.archived',
+    'item.unarchived',
+    'item.moved',
+    'item.updated',
+  ])('%s refreshes the sprint reads', (type) => {
+    expect(invalidationsFor('ANS', type)).toContainEqual(sprints);
+  });
+  it.each(['item.ranked', 'item.assigned', 'item.linked', 'item.criterionToggled'])(
+    '%s leaves the sprint reads alone',
+    (type) => {
+      expect(invalidationsFor('ANS', type)).not.toContainEqual(sprints);
+    },
+  );
+  it('refreshes them for every sprint event', () => {
+    expect(invalidationsFor('ANS', 'sprint.capacitySet')).toContainEqual(sprints);
   });
 });
