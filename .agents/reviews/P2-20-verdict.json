@@ -1,0 +1,1 @@
+{"task": "P2-20", "approved": true, "reviewers": ["a"], "rounds": 2, "high": 0, "medium": 0, "low": 4, "carried_over": ["P2-21: move success patch after stale refetch, focus target cleanup, WIP fetch invalidation and cap, header/notice sync"]}

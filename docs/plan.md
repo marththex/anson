@@ -758,6 +758,8 @@ Commands, in order (all must pass):
   - Filter bar covers text, type, assignee, label, priority, sprint, epic, blocked, archived and keeps filters in the URL query string; key prefix search works (`ans-1`).
   - Tests: rank menu keyboard use, add to sprint, filters round-trip through the URL, empty and error states.
   - Carry-over from the P2-15 review: the items cursor filter hash (filterHash in src/server/domain/cursor.ts) sorts and de-duplicates comma-list values and lower-cases q before hashing, so reordered filters keep a cursor valid; the Backlog client drops its cursor whenever a filter or q changes.
+  - Carry-over from the P2-20 review: useMoveItem patches the moved card on success whenever the cached card is still at the starting version (whatever its cached column), so a stale refetch during a move never leaves the card in its old column; BoardPage clears its pending focus target when the moved card is not on the page; a test releases the move after a stale refetch.
+  - Carry-over from the P2-20 review: the Board WIP count fetch is invalidated only by column-changing frames (item moved, created, archived or restored, column changes, resync), reads at most a few pages and shows "n or more" beyond that, and shows visible text when the count cannot be read instead of silently falling back; the column header count updates together with the post-move notice.
 - Verify: `npm test -- src/web/features/backlog`.
 
 ### P2-22 · Sprint planning UI: capacity, goal, start and complete dialogs

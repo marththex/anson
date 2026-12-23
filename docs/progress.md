@@ -4,7 +4,7 @@
 
 - Phase: 2
 - Current task: P2-17 — Seed integration tests: determinism, idempotency, shape
-- Last updated: 2026-12-23 (tasks done: 45/161)
+- Last updated: 2026-12-23 (tasks done: 46/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

@@ -83,6 +83,15 @@ function renderAt(path: string, extra?: ReactNode): void {
   );
 }
 
+function storeBoard(key: string, userId = 'me'): void {
+  window.localStorage.setItem('anson.lastBoard', JSON.stringify({ userId, key }));
+}
+
+function storedKey(): string | undefined {
+  const raw = window.localStorage.getItem('anson.lastBoard');
+  return raw === null ? undefined : (JSON.parse(raw) as { key: string }).key;
+}
+
 beforeEach(() => {
   window.localStorage.clear();
   FakeEventSource.instances = [];
@@ -149,12 +158,12 @@ describe('Shell', () => {
     renderAt('/b/ANS');
     await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Board' }), 'DEV');
     expect(await screen.findByText('Dev')).toBeInTheDocument();
-    expect(window.localStorage.getItem('anson.lastBoard')).toBe('DEV');
+    expect(storedKey()).toBe('DEV');
   });
 
   it('redirects / to the last board, else the first board', async () => {
     mockApi('member');
-    window.localStorage.setItem('anson.lastBoard', 'DEV');
+    storeBoard('DEV');
     renderAt('/');
     expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument();
     expect(await screen.findByText('Dev')).toBeInTheDocument();
@@ -226,7 +235,7 @@ describe('Shell', () => {
   });
   it('lists all five links on pages without a board once a last board is known', async () => {
     mockApi('member');
-    window.localStorage.setItem('anson.lastBoard', 'DEV');
+    storeBoard('DEV');
     renderAt('/settings/account');
     const nav = await screen.findByRole('navigation', { name: 'Main' });
     expect(
@@ -249,7 +258,7 @@ describe('Shell', () => {
 
   it('falls back to the first board when the remembered board is gone', async () => {
     mockApi('member');
-    window.localStorage.setItem('anson.lastBoard', 'GONE');
+    storeBoard('GONE');
     renderAt('/');
     expect(await screen.findByText('Anson', { selector: 'p' })).toBeInTheDocument();
   });
@@ -346,7 +355,8 @@ describe('Shell', () => {
     session = null;
     await userEvent.click(screen.getByRole('button', { name: 'Reload session' }));
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
-    expect(window.localStorage.getItem('anson.lastBoard')).toBeNull();
+    // An expired session does not forget the board; a different user signing in does.
+    expect(storedKey()).toBe('ANS');
 
     let leaked = false;
     const watcher = new MutationObserver(() => {
@@ -368,5 +378,100 @@ describe('Shell', () => {
     expect(await screen.findByText('Dev', { selector: 'p' })).toBeInTheDocument();
     watcher.disconnect();
     expect(leaked).toBe(false);
+    expect(storedKey()).not.toBe('ANS');
+  });
+
+  it('keeps the remembered board when the session has expired on load', async () => {
+    storeBoard('DEV');
+    mockApi('member', (url) =>
+      url === '/api/auth/session'
+        ? fakeResponse({ error: { code: 'unauthenticated', message: 'No' } }, 401)
+        : undefined,
+    );
+    renderAt('/b/DEV');
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+    expect(storedKey()).toBe('DEV');
+  });
+
+  it("never renders the previous user's board on a direct swap with no signed-out state", async () => {
+    let userId = 'A';
+    mockApi('member', (url) => {
+      if (url === '/api/auth/session') {
+        return fakeResponse({ csrfToken: 't', user: { id: userId, role: 'member' } });
+      }
+      if (url === '/api/boards/ANS' && userId === 'B') return notFound();
+      return undefined;
+    });
+    renderAt('/b/ANS', <Controls />);
+    expect(await screen.findByText('Anson', { selector: 'p' })).toBeInTheDocument();
+
+    const seen: string[] = [];
+    const watcher = new MutationObserver(() => {
+      if (document.querySelector('main')?.textContent?.includes('Anson')) seen.push('leak');
+    });
+    watcher.observe(document.body, { childList: true, subtree: true, characterData: true });
+    userId = 'B';
+    await userEvent.click(screen.getByRole('button', { name: 'Reload session' }));
+    expect(await screen.findByRole('heading', { name: 'Not found' })).toBeInTheDocument();
+    watcher.disconnect();
+    expect(seen).toEqual([]);
+    expect(screen.queryByText('Anson', { selector: 'p' })).not.toBeInTheDocument();
+  });
+
+  it("never lets a request of the previous user finish into the next user's cache", async () => {
+    let userId = 'A';
+    let release: (r: Response) => void = () => undefined;
+    const slowItems = new Promise<Response>((resolve) => (release = resolve));
+    mockApi('member', (url) => {
+      if (url === '/api/auth/session') {
+        return fakeResponse({ csrfToken: 't', user: { id: userId, role: 'member' } });
+      }
+      if (url === '/api/boards/ANS') {
+        return userId === 'A'
+          ? fakeResponse({
+              ...(view('ANS', 'Anson') as object),
+              sprint: { id: 's1', name: 'Sprint', goal: null, state: 'active' },
+            })
+          : notFound();
+      }
+      if (url.startsWith('/api/boards/ANS/items?') && userId === 'A') return slowItems;
+      return undefined;
+    });
+    renderAt('/b/ANS/board', <Controls />);
+    expect(await screen.findByText('Loading cards')).toBeInTheDocument();
+    userId = 'B';
+    await userEvent.click(screen.getByRole('button', { name: 'Reload session' }));
+    expect(await screen.findByRole('heading', { name: 'Not found' })).toBeInTheDocument();
+    release(
+      fakeResponse({
+        items: [{ id: 'i1', key: 'ANS-1', title: 'Secret of A', columnId: 'c1', labels: [] }],
+        nextCursor: null,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByText(/Secret of A/)).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Not found' })).toBeInTheDocument();
+  });
+
+  it("does not link the next user to the previous user's last board on a direct swap", async () => {
+    let userId = 'A';
+    mockApi('member', (url) =>
+      url === '/api/auth/session'
+        ? fakeResponse({ csrfToken: 't', user: { id: userId, role: 'member' } })
+        : undefined,
+    );
+    renderAt('/settings/account', <Controls />);
+    storeBoard('ANS', 'A');
+    await userEvent.click(screen.getByRole('button', { name: 'Reload session' }));
+    userId = 'B';
+    await userEvent.click(screen.getByRole('button', { name: 'Reload session' }));
+    const nav = await screen.findByRole('navigation', { name: 'Main' });
+    await waitFor(() =>
+      expect(
+        within(nav)
+          .getAllByRole('link')
+          .map((a) => a.textContent),
+      ).toEqual(['Home', 'Settings']),
+    );
   });
 });

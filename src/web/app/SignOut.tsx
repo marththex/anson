@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router';
 import { api, useLatest } from '../api/client.js';
 import { useAnnouncer } from '../components/Announcer.js';
 import { useAuth } from './auth.js';
+import { clearLastBoard } from './boards.js';
 
 /** Header control for a signed-in user: ends the session, then shows the login page. */
 export function SignOut(): ReactNode {
@@ -26,6 +27,7 @@ export function SignOut(): ReactNode {
       alert('Could not sign out. Try again.');
       return;
     }
+    clearLastBoard();
     await refresh();
     announce('Signed out');
     void navigate('/login', { replace: true });

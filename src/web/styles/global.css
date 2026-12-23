@@ -219,3 +219,101 @@ main:focus {
     border-block-end: 1px solid var(--border);
   }
 }
+
+.board-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: end;
+  margin-block: 0.5rem;
+}
+
+.board-filters label {
+  display: grid;
+  gap: 0.125rem;
+}
+
+.board-columns {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+  overflow-x: auto;
+}
+
+.board-column {
+  flex: 0 0 16rem;
+  padding: 0.5rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+}
+
+.board-column.over-limit {
+  border: 2px solid var(--danger);
+}
+
+.board-column h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.column-stats {
+  margin: 0.25rem 0;
+  color: var(--muted);
+}
+
+.card-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+  min-height: 2rem;
+}
+
+.card {
+  padding: 0.5rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+}
+
+.card-dragging {
+  opacity: 0.7;
+}
+
+.card-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.card-key {
+  font-weight: bold;
+}
+
+.card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  margin: 0.25rem 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.badge-blocked {
+  color: var(--danger);
+  font-weight: bold;
+}
+
+.anson-marker {
+  font-weight: bold;
+}
+
+.notice-error {
+  color: var(--danger);
+}
+
+.notice-warning {
+  font-weight: bold;
+}

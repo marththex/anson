@@ -8,7 +8,7 @@ import { queryKeys } from './queryKeys.js';
 import { invalidationsFor } from './streamEvents.js';
 import type { BoardFrameData } from './streamEvents.js';
 import { FakeChannelBus, FakeEventSource, FakeLocks, fakeDeps } from './streamFakes.js';
-import type { TransportDeps } from './streamTransport.js';
+import type { ChannelLike, TransportDeps } from './streamTransport.js';
 import { useBoardStream } from './useBoardStream.js';
 
 const reads = { items: 0, view: 0, members: 0, retro: 0, sprints: 0 };
@@ -267,6 +267,41 @@ describe('transport with Web Locks and BroadcastChannel', () => {
     await waitFor(() => expect(reads.items).toBe(before + 1));
   });
 
+  it('detects an existing owner by the lock, not by messages, so a takeover always resyncs', async () => {
+    // Two tabs opening at once can miss each other's hello: the channel here delivers nothing.
+    const locks = new FakeLocks();
+    const deaf = (): ChannelLike => ({
+      postMessage: () => undefined,
+      close: () => undefined,
+      onmessage: null,
+    });
+    const deps = fakeDeps({ locks, createChannel: deaf });
+    const a = mount('ANS', deps);
+    await settle();
+    mount('ANS', deps);
+    await settle();
+    expect(FakeEventSource.instances).toHaveLength(1);
+    const before = reads.items;
+    a.unmount();
+    await settle();
+    expect(FakeEventSource.instances).toHaveLength(2);
+    act(() => FakeEventSource.instances[1]?.emit('open'));
+    await waitFor(() => expect(reads.items).toBe(before + 1));
+  });
+
+  it('falls back to a stream of its own when the lock request fails', async () => {
+    const locks = new FakeLocks();
+    jest.spyOn(locks, 'request').mockRejectedValue(new Error('SecurityError'));
+    const bus = new FakeChannelBus();
+    const deps = fakeDeps({ locks, createChannel: (n) => bus.create(n) });
+    mount('ANS', deps);
+    await settle();
+    expect(FakeEventSource.instances).toHaveLength(1);
+    const before = reads.items;
+    act(() => FakeEventSource.instances[0]?.emit('board', frame('item.moved')));
+    await waitFor(() => expect(reads.items).toBe(before + 1));
+  });
+
   it('a tab that unmounts while waiting for the lock never opens a stream', async () => {
     const locks = new FakeLocks();
     const bus = new FakeChannelBus();
@@ -281,6 +316,32 @@ describe('transport with Web Locks and BroadcastChannel', () => {
     expect(FakeEventSource.instances).toHaveLength(1);
     expect(bus.openCount()).toBe(0);
     expect(locks.held.size).toBe(0);
+  });
+});
+
+describe('unmount and access lost', () => {
+  it('flushes frames still waiting for the flush window when the hook unmounts', async () => {
+    const spy = jest.spyOn(client, 'invalidateQueries');
+    const view = mount('ANS', fakeDeps());
+    await settle();
+    spy.mockClear();
+    act(() => FakeEventSource.instances[0]?.emit('board', frame('item.moved')));
+    // Unmount before the 10 ms flush window ends.
+    view.unmount();
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['board', 'ANS', 'items'] });
+  });
+
+  it('keeps the view query when access is lost, so no Loading or error screen shows first', async () => {
+    const checkAccess = jest.fn(() => Promise.resolve('lost' as const));
+    mount('ANS', fakeDeps({ checkAccess }));
+    await screen.findByText(/signed-in/);
+    await settle();
+    client.setQueryData(['board', 'ANS', 'view'], { columns: [] });
+    client.setQueryData(['board', 'ANS', 'items', 'backlog'], { items: [] });
+    act(() => FakeEventSource.instances[0]?.fail());
+    await screen.findByText(/\blost\b/);
+    expect(client.getQueryData(['board', 'ANS', 'view'])).toBeDefined();
+    expect(client.getQueryData(['board', 'ANS', 'items', 'backlog'])).toBeUndefined();
   });
 });
 

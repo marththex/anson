@@ -17,10 +17,11 @@ export interface EventSourceLike {
 }
 
 export interface LockManagerLike {
+  /** `ifAvailable` and `signal` are mutually exclusive; `callback` gets null when not available. */
   request: (
     name: string,
-    options: { signal: AbortSignal },
-    callback: () => Promise<unknown>,
+    options: { signal?: AbortSignal; ifAvailable?: boolean },
+    callback: (lock: unknown) => Promise<unknown>,
   ) => Promise<unknown>;
 }
 
@@ -81,11 +82,6 @@ function isFrame(value: unknown): value is StreamFrame {
   const v = value as { kind?: unknown; data?: unknown };
   if (v.kind === 'board') return isBoardFrameData(v.data);
   return v.kind === 'resync' || v.kind === 'retro' || v.kind === 'lost';
-}
-
-/** Messages between tabs that are not frames: a new tab asks, the owner answers. */
-function isControl(value: unknown, kind: 'hello' | 'owner'): boolean {
-  return typeof value === 'object' && value !== null && (value as { kind?: unknown }).kind === kind;
 }
 
 function resyncFrame(event: { lastEventId?: string }): StreamFrame {
@@ -178,9 +174,9 @@ function startSource(
 /**
  * One stream per board per browser. With Web Locks and BroadcastChannel, the tab holding the lock
  * `anson-board-stream:<key>` owns the `EventSource` and posts every frame to the channel; the
- * other tabs only listen. A new tab says `hello`; an existing owner answers `owner`, so a tab that
- * later gets the lock knows it is taking over and emits a `resync` once its stream is open. Without
- * either API every tab opens its own stream. The returned function releases everything.
+ * other tabs only listen. A tab that finds the lock taken (`ifAvailable` gives a null lock) and later gets it is taking
+ * over, so it emits a `resync` once its stream is open. Without either API every tab opens its own
+ * stream. The returned function releases everything.
  */
 export function openBoardStream(
   boardKey: string,
@@ -194,23 +190,13 @@ export function openBoardStream(
   const channel = createChannel(name);
   const abort = new AbortController();
   let disposed = false;
-  let hasOwner = false;
   let isOwner = false;
   let release: (() => void) | undefined;
   let stopSource: (() => void) | undefined;
 
   channel.onmessage = (event) => {
     if (disposed) return;
-    if (isControl(event.data, 'hello')) {
-      if (isOwner) channel.postMessage({ kind: 'owner' });
-      return;
-    }
-    if (isControl(event.data, 'owner')) {
-      hasOwner = true;
-      return;
-    }
     if (!isFrame(event.data)) return;
-    hasOwner = true;
     onFrame(event.data);
   };
   const emit = (frame: StreamFrame): void => {
@@ -218,18 +204,34 @@ export function openBoardStream(
     channel.postMessage(frame);
   };
 
-  locks
-    .request(name, { signal: abort.signal }, () => {
-      if (disposed) return Promise.resolve();
-      return new Promise<void>((resolve) => {
-        release = resolve;
-        isOwner = true;
-        // Taking over from a closed tab: events may have been missed in between.
-        stopSource = startSource(boardKey, deps, emit, hasOwner);
-      });
-    })
-    .catch(() => undefined); // an AbortError while waiting for the lock
-  channel.postMessage({ kind: 'hello' });
+  // Holding the lock means owning the stream until released.
+  const own = (resync: boolean): Promise<void> => {
+    if (disposed) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      release = resolve;
+      isOwner = true;
+      stopSource = startSource(boardKey, deps, emit, resync);
+    });
+  };
+  // Without a signal this resolves at once: a null lock means another tab owns the stream, so a
+  // later takeover always resyncs (messages between tabs alone race when tabs open together).
+  // Then wait for the lock; getting it after waiting is a takeover. A failure other than an abort
+  // (no lock service, a blocked request) falls back to this tab's own stream.
+  const fallback = (): void => {
+    if (disposed || isOwner || stopSource) return;
+    stopSource = startSource(boardKey, deps, onFrame, false);
+  };
+  const acquire = async (): Promise<void> => {
+    await locks.request(name, { ifAvailable: true }, (lock) =>
+      lock === null ? Promise.resolve() : own(false),
+    );
+    if (disposed || isOwner) return;
+    await locks.request(name, { signal: abort.signal }, () => own(true));
+  };
+  acquire().catch((cause: unknown) => {
+    if (disposed || (cause instanceof Error && cause.name === 'AbortError')) return;
+    fallback();
+  });
 
   return () => {
     disposed = true;

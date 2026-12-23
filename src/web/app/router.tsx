@@ -1,12 +1,7 @@
 import { Navigate, Outlet, Route, Routes, useParams } from 'react-router';
 import type { ReactNode } from 'react';
-import {
-  BacklogPage,
-  BoardPage,
-  BoardSettingsPage,
-  HomePage,
-  RetroPage,
-} from '../pages/BoardPages.js';
+import { BacklogPage, BoardSettingsPage, HomePage, RetroPage } from '../pages/BoardPages.js';
+import { BoardPage } from '../pages/BoardPage.js';
 import { InviteAccept } from '../pages/InviteAccept.js';
 import { Login } from '../pages/Login.js';
 import { NotFound } from '../pages/NotFound.js';
@@ -58,7 +53,7 @@ function Home(): ReactNode {
     );
   }
   const open = boards.data.items.filter((b) => !b.archived);
-  const last = readLastBoard();
+  const last = readLastBoard(state.status === 'signed-in' ? state.user.id : undefined);
   const target = open.find((b) => b.key === last) ?? open[0];
   if (target) return <Navigate to={`/b/${encodeURIComponent(target.key)}`} replace />;
   return (

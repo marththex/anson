@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect } from 'react';
 import type { ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getJson, isNotFound } from '../api/query.js';
 import { queryKeys } from '../features/live/queryKeys.js';
 import { useBoardStream } from '../features/live/useBoardStream.js';
@@ -37,12 +37,21 @@ export function useBoard(): BoardView {
 /** Opens the stream for a loaded board and shows Not found when access is lost. */
 function BoardLive({ children }: { children: ReactNode }): ReactNode {
   const view = useBoard();
-  const { refresh } = useAuth();
+  const { refresh, state } = useAuth();
+  const userId = state.status === 'signed-in' ? state.user.id : undefined;
   const { accessLost } = useBoardStream(view.board.key);
+  const queryClient = useQueryClient();
+  const boardKey = view.board.key;
+
+  // The stream hook keeps the view while Not found shows; drop it once this page is gone.
+  useEffect(() => {
+    if (!accessLost) return undefined;
+    return () => queryClient.removeQueries({ queryKey: queryKeys.view(boardKey) });
+  }, [accessLost, boardKey, queryClient]);
 
   useEffect(() => {
-    writeLastBoard(view.board.key);
-  }, [view.board.key]);
+    if (userId !== undefined) writeLastBoard(userId, view.board.key);
+  }, [userId, view.board.key]);
 
   useEffect(() => {
     // A 401 on reconnect usually means the session ended: re-read it so signed-out shows login.

@@ -17,9 +17,15 @@ export interface AnnouncerApi {
   announce: (message: string) => void;
   /** Shows an urgent message in the `role="alert"` region. */
   alert: (message: string) => void;
+  /** Drops queued and shown lines (a different user signed in). */
+  reset: () => void;
 }
 
-const noop: AnnouncerApi = { announce: () => undefined, alert: () => undefined };
+const noop: AnnouncerApi = {
+  announce: () => undefined,
+  alert: () => undefined,
+  reset: () => undefined,
+};
 const AnnouncerContext = createContext<AnnouncerApi>(noop);
 
 export function useAnnouncer(): AnnouncerApi {
@@ -61,7 +67,14 @@ export function Announcer({ children }: { children?: ReactNode }): ReactNode {
   }, []);
 
   const alert = useCallback((message: string) => setAlertText(message), []);
-  const api = useMemo(() => ({ announce, alert }), [announce, alert]);
+  const reset = useCallback(() => {
+    if (timer.current !== undefined) clearTimeout(timer.current);
+    timer.current = undefined;
+    pending.current = [];
+    setLines([]);
+    setAlertText('');
+  }, []);
+  const api = useMemo(() => ({ announce, alert, reset }), [announce, alert, reset]);
 
   return (
     <AnnouncerContext.Provider value={api}>

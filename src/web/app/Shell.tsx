@@ -1,17 +1,18 @@
-import { useEffect, useRef } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { NavLink, useMatch } from 'react-router';
 import type { ReactNode } from 'react';
 import { useAuth } from './auth.js';
 import { BoardSwitcher } from './BoardSwitcher.js';
-import { clearLastBoard, readLastBoard } from './boards.js';
+import { clearLastBoard, hasOtherUsersBoard, readLastBoard } from './boards.js';
 import { SignOut } from './SignOut.js';
 import { AppRoutes } from './router.js';
 
 function MainNav(): ReactNode {
   const match = useMatch('/b/:key/*');
   // Off a board (settings, start page) the links use the last board when one is known.
-  const key = match?.params.key ?? readLastBoard();
+  const { state } = useAuth();
+  const userId = state.status === 'signed-in' ? state.user.id : undefined;
+  const key = match?.params.key ?? readLastBoard(userId);
   const base = key ? `/b/${encodeURIComponent(key)}` : undefined;
   return (
     <nav aria-label="Main">
@@ -43,33 +44,24 @@ function MainNav(): ReactNode {
 }
 
 /**
- * Empties the query cache and the remembered board when the session ends or another user signs
- * in, so one person never sees the previous person's boards (the cache outlives sign-out).
+ * Forgets a remembered board stored for another user (the entry holds its user id, so it is also ignored until then). The cache itself is emptied by
+ * AuthProvider before the new user state is set. Sign-out clears the remembered board in SignOut;
+ * an expired session on load keeps it.
  */
-function useClearCacheOnUserChange(): void {
-  const queryClient = useQueryClient();
+function useForgetBoardOnUserChange(): void {
   const { state } = useAuth();
   const userId = state.status === 'signed-in' ? state.user.id : undefined;
-  const status = state.status;
-  const previous = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (
-      status === 'signed-out' ||
-      (userId !== undefined && previous.current !== undefined && previous.current !== userId)
-    ) {
-      queryClient.clear();
-      clearLastBoard();
-    }
-    if (status === 'signed-out') previous.current = undefined;
-    else if (userId !== undefined) previous.current = userId;
-  }, [status, userId, queryClient]);
+    if (userId !== undefined && hasOtherUsersBoard(userId)) clearLastBoard();
+  }, [userId]);
 }
 
 /** Page frame: header, a sidebar (`aside`) with the board switcher and main nav for signed-in users, and `main`. */
 export function Shell(): ReactNode {
   const { state } = useAuth();
+  useForgetBoardOnUserChange();
   const signedIn = state.status === 'signed-in';
-  useClearCacheOnUserChange();
+  const userId = state.status === 'signed-in' ? state.user.id : undefined;
   return (
     <>
       <a className="skip-link" href="#main">
@@ -87,7 +79,8 @@ export function Shell(): ReactNode {
           </aside>
         ) : null}
         <main id="main" tabIndex={-1}>
-          <AppRoutes />
+          {/* Keyed by user: a direct swap remounts every page, so nothing of the old user stays. */}
+          <AppRoutes key={userId ?? 'anonymous'} />
         </main>
       </div>
     </>

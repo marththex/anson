@@ -63,13 +63,16 @@ export class FakeLocks implements LockManagerLike {
 
   request(
     name: string,
-    options: { signal: AbortSignal },
-    callback: () => Promise<unknown>,
+    options: { signal?: AbortSignal; ifAvailable?: boolean },
+    callback: (lock: unknown) => Promise<unknown>,
   ): Promise<unknown> {
+    if (options.ifAvailable && this.held.has(name)) {
+      return callback(null).then(() => undefined);
+    }
     return new Promise((resolve, reject) => {
       const run = (): void => {
         this.held.add(name);
-        void callback().then(
+        void callback({ name }).then(
           (value) => {
             this.release(name);
             resolve(value);
@@ -88,7 +91,7 @@ export class FakeLocks implements LockManagerLike {
       const queue = this.waiting.get(name) ?? [];
       queue.push(entry);
       this.waiting.set(name, queue);
-      options.signal.addEventListener('abort', () => {
+      options.signal?.addEventListener('abort', () => {
         const index = queue.indexOf(entry);
         if (index >= 0) {
           queue.splice(index, 1);

@@ -82,7 +82,14 @@ export function useBoardStream(
           current = false; // drop pending announcements and later frames
           if (timer !== undefined) clearTimeout(timer);
           timer = undefined;
-          queryClient.removeQueries({ queryKey: queryKeys.boardAll(key) });
+          pendingKeys = [];
+          pendingFrames = [];
+          // The view stays until the board page is gone (BoardLive), so the page shows Not found
+          // and not a Loading or error screen in between.
+          queryClient.removeQueries({
+            queryKey: queryKeys.boardAll(key),
+            predicate: (query) => query.queryKey[2] !== 'view',
+          });
           setLostKey(key);
           void queryClient.invalidateQueries({ queryKey: queryKeys.boardsAll });
           return;
@@ -103,8 +110,17 @@ export function useBoardStream(
     );
     return () => {
       current = false;
-      if (timer !== undefined) clearTimeout(timer);
       stop();
+      // Frames already received but not yet flushed still mean stale data: mark it, do not drop it.
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+        for (const queryKey of minimalKeys(pendingKeys)) {
+          void queryClient.invalidateQueries({ queryKey });
+        }
+        pendingKeys = [];
+        pendingFrames = [];
+      }
     };
   }, [key, queryClient, deps, flushMs]);
 

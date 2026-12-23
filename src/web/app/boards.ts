@@ -19,17 +19,39 @@ interface BoardList {
 
 const LAST_BOARD = 'anson.lastBoard';
 
-export function readLastBoard(): string | undefined {
+interface StoredBoard {
+  userId: string;
+  key: string;
+}
+
+function readStored(): StoredBoard | undefined {
   try {
-    return window.localStorage.getItem(LAST_BOARD) ?? undefined;
+    const raw = window.localStorage.getItem(LAST_BOARD);
+    if (raw === null) return undefined;
+    const value = JSON.parse(raw) as Partial<StoredBoard> | null;
+    return typeof value?.userId === 'string' && typeof value.key === 'string'
+      ? { userId: value.userId, key: value.key }
+      : undefined;
   } catch {
     return undefined;
   }
 }
 
-export function writeLastBoard(key: string): void {
+/** The last board of this user. An entry stored for another user (or none) reads as nothing. */
+export function readLastBoard(userId: string | undefined): string | undefined {
+  const stored = readStored();
+  return stored !== undefined && stored.userId === userId ? stored.key : undefined;
+}
+
+/** True when an entry exists that belongs to someone else. */
+export function hasOtherUsersBoard(userId: string): boolean {
+  const stored = readStored();
+  return stored !== undefined && stored.userId !== userId;
+}
+
+export function writeLastBoard(userId: string, key: string): void {
   try {
-    window.localStorage.setItem(LAST_BOARD, key);
+    window.localStorage.setItem(LAST_BOARD, JSON.stringify({ userId, key }));
   } catch {
     // Storage can be blocked; the last board is only a convenience.
   }
