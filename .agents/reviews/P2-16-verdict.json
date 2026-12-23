@@ -1,0 +1,1 @@
+{"task": "P2-16", "approved": true, "reviewers": ["a"], "rounds": 2, "high": 0, "medium": 0, "low": 2, "carried_over": ["P2-17: exact demo usernames, extra seed tests, ANSON_DEMO_PASSWORD in --help"], "note": "full verify deferred to the P2-20 commit (src/web mid-edit); server+integration jest, server tsc, eslint run by reviewer"}

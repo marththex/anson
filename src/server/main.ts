@@ -11,6 +11,7 @@ import { resolveMigrationsDir } from './db/migrations-dir.js';
 import { createPool } from './db/pool.js';
 import { runtimeDatabaseUrl } from './db/runtime-url.js';
 import { printSetupCode } from './logging.js';
+import { runSeedDemo } from './seed/cli.js';
 import { redactError } from './security/redact.js';
 import { createBridge } from './sse/bridge.js';
 import { createSseHub } from './sse/hub.js';
@@ -113,7 +114,10 @@ async function serve(): Promise<void> {
 
 async function run(command: Command): Promise<void> {
   if (command === 'migrate') return migrate();
-  if (command === 'seed-demo') fatal('seed-demo is not implemented until P2-16.');
+  if (command === 'seed-demo') {
+    process.exitCode = await runSeedDemo(process.argv.slice(3));
+    return;
+  }
   return serve();
 }
 

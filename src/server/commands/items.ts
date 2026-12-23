@@ -125,6 +125,11 @@ export async function loadItems(
   return new Map(rows.map((r) => [r.id, toRecord(r)]));
 }
 
+/** Orders items by their number (the digits of the key, `DEMO-12`): the order in which commands emit
+ * one event per item, so the same data gives the same event ids. Lock order stays by id. */
+export const compareByNumber = (a: { key: string }, b: { key: string }): number =>
+  Number(a.key.slice(a.key.lastIndexOf('-') + 1)) - Number(b.key.slice(b.key.lastIndexOf('-') + 1));
+
 /** What a version conflict sends back: the item's current editable fields and version. */
 export const itemView = (i: ItemRecord): Record<string, unknown> => ({
   id: i.id,

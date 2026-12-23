@@ -12,6 +12,9 @@ import {
   waitForHttp,
 } from './dev-support.js';
 
+// A dev-only credential, passed to the seed on purpose; the seed never defaults to it.
+const DEV_DEMO_PASSWORD = 'demo-password-1';
+
 async function main(): Promise<number> {
   const webPort = parsePort('ANSON_DEV_WEB_PORT', process.env.ANSON_DEV_WEB_PORT) ?? 5173;
   const apiPort =
@@ -53,10 +56,6 @@ async function main(): Promise<number> {
     } else {
       console.log('Using DATABASE_URL from the environment.');
     }
-    if (process.env.SEED_DEMO === '1') {
-      console.warn('SEED_DEMO=1 is ignored: demo data is not available until P2-16.');
-    }
-
     const webUrl = loopbackUrl(webPort);
     const serverEnv = buildServerEnv(process.env, {
       databaseUrl,
@@ -70,6 +69,28 @@ async function main(): Promise<number> {
       env: serverEnv,
     });
     if ((await migrate.exited) !== 0) throw new Error('Migrations failed.');
+
+    // SEED_DEMO=1: a demo board on a dev database that has no users yet (a later start finds the
+    // users and skips it). Signing in: demo-alex, an Admin, with the fixed dev password.
+    if (process.env.SEED_DEMO === '1') {
+      const seed = group.spawnNode(
+        'seed',
+        [
+          tsx,
+          'src/server/main.ts',
+          'seed-demo',
+          '--anchor',
+          'today',
+          '--owner-admin',
+          '--if-empty',
+          '--password',
+          DEV_DEMO_PASSWORD,
+        ],
+        { env: serverEnv },
+      );
+      if ((await seed.exited) !== 0) throw new Error('Seeding the demo board failed.');
+      console.log(`Demo board: sign in as demo-alex with password ${DEV_DEMO_PASSWORD}.`);
+    }
 
     const server = group.spawnNode('api', [tsx, 'watch', 'src/server/main.ts', 'serve'], {
       env: serverEnv,

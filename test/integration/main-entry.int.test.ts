@@ -96,10 +96,14 @@ describe('main.ts subcommands', () => {
     expect(result.stderr).toContain('serve, migrate or seed-demo');
   });
 
-  it('seed-demo exits 1 until Phase 2', async () => {
+  it('seed-demo prints its help, and refuses a database that is not migrated', async () => {
+    const help = await run(['seed-demo', '--help'], baseEnv({}));
+    expect(help.code).toBe(0);
+    expect(help.stdout).toContain('--board-key');
     const result = await run(['seed-demo'], baseEnv({}));
     expect(result.code).toBe(1);
-    expect(result.stderr).toContain('not implemented');
+    expect(result.stderr).not.toContain('not implemented');
+    expect(result.stderr).toContain('migrate');
   });
 
   it('serve exits 1 with the migrate hint when the database is behind', async () => {

@@ -6,7 +6,7 @@ import type { Result } from '../../shared/result.js';
 import type { Tx } from '../db/tx.js';
 import { validateArchiveTransition } from '../domain/rules.js';
 import { defineCommand } from './define.js';
-import { itemNotFound, itemVersion, loadItems } from './items.js';
+import { compareByNumber, itemNotFound, itemVersion, loadItems } from './items.js';
 import type { ItemRecord } from './items.js';
 import { itemSnap } from './snap.js';
 import type { NewEvent } from './types.js';
@@ -65,7 +65,7 @@ async function loadFamily(tx: Tx, boardId: string, itemId: string): Promise<Resu
   const descendants = ids
     .map((id) => items.get(id))
     .filter((i): i is ItemRecord => i !== undefined)
-    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    .sort(compareByNumber);
   const withParent = item.archived
     ? await archivedTogether(
         tx,
@@ -78,7 +78,7 @@ async function loadFamily(tx: Tx, boardId: string, itemId: string): Promise<Resu
 }
 
 /** The items a request archives or unarchives: the item, then (with `archiveChildren`) the
- * descendants that are in the opposite state, in id order. */
+ * descendants that are in the opposite state, in item order. */
 const affected = (state: ArchiveState, withChildren: boolean, archiving: boolean): ItemRecord[] => [
   state.item,
   ...(withChildren
@@ -94,7 +94,7 @@ const scopeChange = (item: ItemRecord, direction: 'added' | 'removed') =>
     : {};
 
 /** Archives or unarchives `items` (one UPDATE, `version + 1` each) and builds their events: the
- * requested item first, then its descendants in id order. */
+ * requested item first, then its descendants in item order. */
 async function setArchived(
   tx: Tx,
   boardId: string,

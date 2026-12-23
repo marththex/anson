@@ -13,7 +13,7 @@ import {
   validateSprintStart,
 } from '../domain/rules.js';
 import { defineCommand } from './define.js';
-import { fieldError, loadItems, touch } from './items.js';
+import { compareByNumber, fieldError, loadItems, touch } from './items.js';
 import type { ItemRecord } from './items.js';
 import {
   boardSprintSettings,
@@ -44,7 +44,8 @@ async function loadSprintItems(tx: Tx, boardId: string, sprintId: string): Promi
     boardId,
     ids.map((r) => r.id),
   );
-  return ids.flatMap((r) => loaded.get(r.id) ?? []);
+  // Locked in id order above; handed back in item order, so events come out in item order.
+  return ids.flatMap((r) => loaded.get(r.id) ?? []).sort(compareByNumber);
 }
 
 /** Points of the items, 0 for an unestimated one. Points are multiples of 0.5, so the sum is exact. */

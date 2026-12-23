@@ -292,6 +292,7 @@ interface ArchiveState extends ColumnTarget {
 
 interface MovedItem {
   id: string;
+  number: number;
   version: number;
   points: string | null;
   sprint_id: string | null;
@@ -342,14 +343,14 @@ export const columnArchive = defineCommand({
                 done_at = ${doneAtSql('$4', '$5')},
                 updated_at = $4, version = version + 1
           WHERE board_id = $1 AND column_id = $2
-          RETURNING id, version, points::text AS points,
+          RETURNING id, number, version, points::text AS points,
                     (SELECT s.id FROM sprints s
                       WHERE s.board_id = items.board_id AND s.id = items.sprint_id
                         AND s.archived_at IS NULL) AS sprint_id,
                     archived_at IS NOT NULL AS archived`,
         [ctx.board.id, target.id, moveTo.id, ctx.now, change],
       );
-      moved.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      moved.sort((a, b) => a.number - b.number);
     }
 
     const rows = await tx.query<{ version: number }>(

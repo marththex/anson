@@ -701,6 +701,8 @@ Commands, in order (all must pass):
   - Test helper `seedDemo(db, opts)` is reusable by metrics, e2e and eval fixtures.
   - Tests assert exactly one board `DEMO`, 5 completed sprints each with `committed_*` and `completed_*` values, one active sprint, 6 members, no event timestamps in the future of the fake "now", and that events and counters match the items table (no orphan or cross-board rows).
   - Same seed gives byte-identical item and event sets (compare a hash); a different seed differs; a second run changes nothing.
+  - Carry-over from the P2-16 review: demo users are recognised by the exact usernames in DEMO_PEOPLE, not by the demo- prefix, so a real user named demo-manager still triggers the real-user guard and a real demo-alex is never adopted or promoted; a test covers it.
+  - Carry-over from the P2-16 review: seed tests cover a real mid-run failure (no marker, rerun exits 1), the random password printed exactly once, the --anchor today cap at the real now, and promotion of an existing demo-alex; --help recommends ANSON_DEMO_PASSWORD over --password (process list visibility).
 - Verify: `npx jest test/integration/seed`.
 
 ### P2-18 · Markdown rendering with sanitization and XSS corpus

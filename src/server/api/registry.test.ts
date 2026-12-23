@@ -25,7 +25,8 @@ const GENERIC_WRITE_HELPERS: Record<string, readonly string[]> = {
   quoteIdent: [],
   applyParsed: [],
   applyCommand: [],
-  executeCommand: ['src/server/api/commands.ts'],
+  // The demo seed runs every board write as a command with a fake clock (P2-16, decisions.md).
+  executeCommand: ['src/server/api/commands.ts', 'src/server/seed/demo.ts'],
 };
 
 /** Source without comments, so prose such as "UPDATE items" in a doc comment is not a write. */

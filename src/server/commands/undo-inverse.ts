@@ -534,10 +534,13 @@ async function undoSprintCreated(
   if (sprint.value.state !== 'planned') {
     return undoConflict('The sprint was started. Undo its start first.');
   }
-  const ids = await tx.query<{ id: string }>(
-    `SELECT id FROM items WHERE board_id = $1 AND sprint_id = $2 AND archived_at IS NULL ORDER BY id`,
+  const rows = await tx.query<{ id: string; number: number }>(
+    `SELECT id, number FROM items
+      WHERE board_id = $1 AND sprint_id = $2 AND archived_at IS NULL ORDER BY id`,
     [ctx.board.id, sprint.value.id],
   );
+  // Locked in id order, undone in item order.
+  const ids = [...rows].sort((a, b) => a.number - b.number);
   const items = await loadItems(
     tx,
     ctx.board.id,
