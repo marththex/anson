@@ -205,7 +205,31 @@ describe('sprint schemas', () => {
     expect(valid(sprintCreateInput, base)).toBe(true);
     expect(valid(sprintCreateInput, { ...base, startDate: '2026-02-30' })).toBe(false);
     expect(valid(sprintCreateInput, { ...base, endDate: '2026-3-1' })).toBe(false);
-    expect(valid(sprintCreateInput, { startDate: '2026-01-01' })).toBe(false);
+    // The end date is optional (the command fills it), the start date is not.
+    expect(valid(sprintCreateInput, { startDate: '2026-01-01' })).toBe(true);
+    expect(valid(sprintCreateInput, { endDate: '2026-01-14' })).toBe(false);
+  });
+
+  it('keeps sprint dates in the years 2000 to 2999', () => {
+    const create = (startDate: string, endDate?: string) =>
+      valid(sprintCreateInput, endDate === undefined ? { startDate } : { startDate, endDate });
+    expect(create('2000-01-01', '2000-01-14')).toBe(true);
+    expect(create('2999-12-18', '2999-12-31')).toBe(true);
+    expect(create('1999-12-31', '2000-01-14')).toBe(false);
+    expect(create('2999-12-31', '3000-01-01')).toBe(false);
+    expect(create('3000-01-01')).toBe(false);
+    expect(create('0100-01-01')).toBe(false);
+    expect(create('9999-12-25')).toBe(false);
+    const update = (change: Record<string, string>) =>
+      valid(sprintUpdateInput, {
+        sprintId: '8f0c3c1e-5d1a-4a53-9a0e-1c1d9c6b8f10',
+        expectedVersion: 1,
+        ...change,
+      });
+    expect(update({ startDate: '2000-01-01' })).toBe(true);
+    expect(update({ endDate: '2999-12-31' })).toBe(true);
+    expect(update({ startDate: '1999-12-31' })).toBe(false);
+    expect(update({ endDate: '3000-01-01' })).toBe(false);
   });
 
   it('caps the goal at 300 characters', () => {

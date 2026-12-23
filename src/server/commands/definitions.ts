@@ -1,4 +1,5 @@
 import { boardArchive, boardCreate, boardRestore, boardUpdate } from './board.js';
+import { commentAdd, commentArchive, commentEdit } from './comments.js';
 import { columnArchive, columnCreate, columnReorder, columnUpdate } from './columns.js';
 import { itemArchive, itemUnarchive } from './item-archive.js';
 import { itemMove, itemRank, itemSetSprint } from './item-moves.js';
@@ -6,6 +7,7 @@ import { itemAssign, itemCreate, itemToggleCriterion, itemUpdate } from './items
 import { itemLink, itemUnlink } from './links.js';
 import { memberAdd, memberRemove, memberSetRole } from './members.js';
 import { rankRebalance } from './rebalance.js';
+import { sprintCreate, sprintSetCapacity, sprintUpdate } from './sprint-planning.js';
 import type { AnyCommandDef } from './types.js';
 
 /**
@@ -37,4 +39,10 @@ export const COMMAND_DEFINITIONS: readonly AnyCommandDef[] = [
   itemLink,
   itemUnlink,
   rankRebalance,
+  commentAdd,
+  commentEdit,
+  commentArchive,
+  sprintCreate,
+  sprintUpdate,
+  sprintSetCapacity,
 ];

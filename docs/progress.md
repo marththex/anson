@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P2-10 — Comment commands and sprint planning commands
-- Last updated: 2026-12-23 (tasks done: 37/161)
+- Current task: P2-11 — Sprint start and complete commands
+- Last updated: 2026-12-23 (tasks done: 38/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

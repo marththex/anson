@@ -1,0 +1,1 @@
+{"task": "P2-10", "approved": true, "reviewers": ["a", "b"], "rounds": 2, "high": 0, "medium": 0, "low": 7, "carried_over": ["P2-11: insertPlannedSprint helper, daysOff clamping", "P2-12: comment undo inverses, capacity undo without revalidation"]}

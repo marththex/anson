@@ -1,4 +1,5 @@
 /** Pure domain rules (design 3.3, 4.3). No DB, no I/O. Time comes from dates passed in. */
+import { MAX_SPRINT_SPAN_DAYS } from '../../shared/commands/sprints.js';
 import {
   commandError,
   err,
@@ -192,6 +193,8 @@ export function isOverWipLimit(
   return itemCount + incoming > wipLimit;
 }
 
+const DAY_MS = 86_400_000;
+
 // --------------------------------------------------------------- sprints
 
 export type SprintState = 'planned' | 'active' | 'completed';
@@ -211,6 +214,12 @@ export function validateSprintDates(range: DateRange): Result<void> {
   if (range.endDate < range.startDate) {
     return fail('validation_failed', 'The end date is before the start date.', [
       { path: 'endDate', message: 'must be on or after startDate' },
+    ]);
+  }
+  const span = (parseDate(range.endDate) - parseDate(range.startDate)) / DAY_MS + 1;
+  if (span > MAX_SPRINT_SPAN_DAYS) {
+    return fail('validation_failed', `A sprint is at most ${MAX_SPRINT_SPAN_DAYS} days long.`, [
+      { path: 'endDate', message: `must be within ${MAX_SPRINT_SPAN_DAYS} days of startDate` },
     ]);
   }
   return ok(undefined);
@@ -300,6 +309,34 @@ export function countWorkingDays(range: DateRange, workingDays: readonly number[
     if (set.has(dow === 0 ? 7 : dow)) count += 1;
   }
   return count;
+}
+
+/** `date` plus `days` calendar days (negative goes back), as `YYYY-MM-DD`. Sprint dates are plain
+ * dates in the board's zone, so this is calendar arithmetic and never depends on a time zone or
+ * on daylight saving. */
+export function addDays(date: string, days: number): string {
+  return new Date(parseDate(date) + days * DAY_MS).toISOString().slice(0, 10);
+}
+
+/**
+ * The default end of a sprint (REQ-SPR-01#1): the sprint covers `lengthDays` calendar days from
+ * `startDate` (so a 14-day sprint that starts on a Monday spans two full weeks and the next sprint
+ * can start the day after), and it ends on the last working day on or before that. With Monday to
+ * Friday and a Monday start, 14 days end on the Friday of the second week; a start on a Wednesday
+ * ends on the Tuesday 13 days later. If the range holds no working day (only possible when
+ * `workingDays` is empty, which the database refuses) the raw end is kept.
+ */
+export function defaultSprintEnd(
+  startDate: string,
+  lengthDays: number,
+  workingDays: readonly number[],
+): string {
+  const raw = addDays(startDate, lengthDays - 1);
+  const set = new Set(workingDays);
+  for (let end = raw; end >= startDate; end = addDays(end, -1)) {
+    if (set.has(isoWeekday(end))) return end;
+  }
+  return raw;
 }
 
 function round2(n: number): number {

@@ -1,11 +1,13 @@
 import type { ItemTypeName, Result, StatusGroupName } from '../../shared/index.js';
 import {
+  addDays,
   allowedParentTypes,
   availableDays,
   capacityDays,
   countWorkingDays,
   crossesParkingLot,
   dateRangesOverlap,
+  defaultSprintEnd,
   doneAtChange,
   isBlocked,
   isOverWipLimit,
@@ -222,6 +224,12 @@ describe('sprint dates and overlap', () => {
   it('rejects an end before the start and allows a one-day sprint', () => {
     expect(code(validateSprintDates(r('2026-01-10', '2026-01-09')))).toBe('validation_failed');
     expect(validateSprintDates(r('2026-01-10', '2026-01-10')).ok).toBe(true);
+    // At most 90 days, first and last day counted (2026-01-01 + 89 days = 2026-03-31).
+    expect(validateSprintDates(r('2026-01-01', '2026-03-31')).ok).toBe(true);
+    const long = validateSprintDates(r('2026-01-01', '2026-04-01'));
+    expect(code(long)).toBe('validation_failed');
+    expect(long.ok ? [] : long.error.fields?.map((f) => f.path)).toEqual(['endDate']);
+    expect(code(validateSprintDates(r('2000-01-01', '2999-12-31')))).toBe('validation_failed');
   });
   it('treats touching ranges as overlapping and adjacent days as not', () => {
     expect(dateRangesOverlap(r('2026-01-01', '2026-01-14'), r('2026-01-14', '2026-01-20'))).toBe(
@@ -340,5 +348,38 @@ describe('working days and capacity', () => {
         { daysOff: 10, focusFactor: 1 },
       ]),
     ).toEqual({ availableDays: 18, capacityDays: 11.4 });
+  });
+});
+
+describe('default sprint end', () => {
+  const weekdays = [1, 2, 3, 4, 5];
+  it('adds calendar days across month, year and leap boundaries', () => {
+    expect(addDays('2026-12-30', 3)).toBe('2027-01-02');
+    expect(addDays('2028-02-28', 1)).toBe('2028-02-29');
+    expect(addDays('2026-03-01', -1)).toBe('2026-02-28');
+  });
+  it('ends a Monday start on the Friday of the last week', () => {
+    expect(defaultSprintEnd('2026-12-21', 14, weekdays)).toBe('2027-01-01');
+    expect(defaultSprintEnd('2026-12-21', 7, weekdays)).toBe('2026-12-25');
+    expect(defaultSprintEnd('2026-12-21', 28, weekdays)).toBe('2027-01-15');
+  });
+  it('rolls a weekend end back to the previous working day', () => {
+    // Wednesday start: day 14 is the Tuesday, a working day, kept.
+    expect(defaultSprintEnd('2026-12-23', 14, weekdays)).toBe('2027-01-05');
+    // Saturday start, 7 days: raw end Friday.
+    expect(defaultSprintEnd('2026-12-26', 7, weekdays)).toBe('2027-01-01');
+    // Friday start, 14 days: raw end Thursday.
+    expect(defaultSprintEnd('2026-12-25', 14, weekdays)).toBe('2027-01-07');
+    // Saturday start, 14 days: raw end Friday.
+    expect(defaultSprintEnd('2026-12-19', 14, weekdays)).toBe('2027-01-01');
+  });
+  it('honours other working days', () => {
+    // Sunday to Thursday week (ISO 7, 1, 2, 3, 4), Monday start, 7 days: raw end Sunday, a working day.
+    expect(defaultSprintEnd('2026-12-21', 7, [7, 1, 2, 3, 4])).toBe('2026-12-27');
+    // Only Wednesdays work: Monday start, 14 days ends on the Wednesday of the second week.
+    expect(defaultSprintEnd('2026-12-21', 14, [3])).toBe('2026-12-30');
+  });
+  it('keeps the raw end when no day works', () => {
+    expect(defaultSprintEnd('2026-12-21', 7, [])).toBe('2026-12-27');
   });
 });

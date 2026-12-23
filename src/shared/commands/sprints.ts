@@ -1,15 +1,30 @@
 import { z } from 'zod';
 import { DateOnly, Id, Ver, hasAnyKey, multilineText, trimmedText } from './common.js';
 
+/** A sprint date stays in this range of years, so date maths never leaves four-digit years. */
+export const SPRINT_MIN_YEAR = 2000;
+export const SPRINT_MAX_YEAR = 2999;
+/** The longest explicit sprint, counting the first and the last day. Board sprint lengths are 7 to
+ * 28 days; 90 leaves room for a long one-off sprint and keeps working-day counts small. */
+export const MAX_SPRINT_SPAN_DAYS = 90;
+
+/** A real calendar date in 2000 to 2999. */
+export const SprintDate = DateOnly.refine(
+  (v) => Number(v.slice(0, 4)) >= SPRINT_MIN_YEAR && Number(v.slice(0, 4)) <= SPRINT_MAX_YEAR,
+  { message: `year must be ${SPRINT_MIN_YEAR} to ${SPRINT_MAX_YEAR}` },
+);
+
 const SprintName = trimmedText(100);
 const Goal = multilineText(300);
 const Notes = multilineText(20000);
 
+/** `name` defaults to "Sprint N" and `endDate` to the start plus the board's sprint length, ending
+ * on a working day (REQ-SPR-01#1); both are filled by `sprint.create`, which reads the board. */
 export const sprintCreateInput = z.strictObject({
   name: SprintName.optional(),
   goal: Goal.optional(),
-  startDate: DateOnly,
-  endDate: DateOnly,
+  startDate: SprintDate,
+  endDate: SprintDate.optional(),
 });
 export type SprintCreateInput = z.infer<typeof sprintCreateInput>;
 
@@ -19,8 +34,8 @@ export const sprintUpdateInput = z
     expectedVersion: Ver,
     name: SprintName.optional(),
     goal: Goal.optional(),
-    startDate: DateOnly.optional(),
-    endDate: DateOnly.optional(),
+    startDate: SprintDate.optional(),
+    endDate: SprintDate.optional(),
     notes: Notes.optional(),
   })
   .refine(

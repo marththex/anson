@@ -1515,7 +1515,7 @@
       "verify": [
         "npx jest test/integration/sprint-planning"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P2-11",
@@ -1544,7 +1544,8 @@
         "`sprint.start`: only one active sprint (partial unique index, `invalid_state` otherwise), writes `sprint_commitments` rows with points at that moment under the current `start_no`, stores `committed_points` and `committed_item_count`, returns 422 for an empty sprint unless `allowEmpty`; scope changes afterwards are recorded events.",
         "`sprint.complete`: per-item carry-over (`next_sprint` creating one if none planned, `backlog`, or a named planned sprint; default next sprint); Done-group items stay; stores `completed_points` and `completed_item_count`; all moves in one transaction with one event per changed item sharing a `command_id`; a completed sprint cannot be restarted or edited except its summary notes.",
         "Integration tests cover empty start, double start, carry-over variants, and events sharing a command id.",
-        "Carry-over from the P2-04 review: tests prove the sprint state machine in the command layer (planned -> active -> completed only, plus undo of start and complete): an active sprint always has `start_no >= 1` and `started_at`, a completed sprint cannot return to planned except via undo, and every commitment row's `start_no` equals the sprint's current `start_no` when written."
+        "Carry-over from the P2-04 review: tests prove the sprint state machine in the command layer (planned -> active -> completed only, plus undo of start and complete): an active sprint always has `start_no >= 1` and `started_at`, a completed sprint cannot return to planned except via undo, and every commitment row's `start_no` equals the sprint's current `start_no` when written.",
+        "Carry-over from the P2-10 review: the planned-sprint insert used by `sprint.create` is extracted as an exported helper (for example `insertPlannedSprint` in src/server/commands/sprint-planning.ts) and reused by `sprint.complete` to create the next sprint; capacity and commitment maths clamp stored `daysOff` to the sprint's current working days (it can exceed them after a sprint shrinks or `board.update` changes `workingDays`), with tests for both cases; the clamping rule is recorded in docs/decisions.md."
       ],
       "verify": [
         "npx jest test/integration/sprint-lifecycle"
@@ -1579,7 +1580,9 @@
         "Carry-over from the P2-05 review: before undo first uses `applyCommand`, `applyParsed` asserts that a child's `lockUserIds` are all in `ctx.users` (else `internal`, tested), and a `mergeRuns` helper merges children's events, audit rows and notifications into the parent (tested).",
         "Carry-over from the P2-08 review: undo that replays through a command which now refuses (an assignee who left, was deactivated or became a Viewer gives `validation_failed`; a since-archived parent gives `invalid_parent`) returns an undo conflict with a plain reason, never `internal`; tests cover both.",
         "Carry-over from the P2-09 review: undo of `item.moved`/`item.ranked` places the item by position (neighbours), not by the old rank key, because a rebalance may have renumbered keys in between; a test rebalances between a move and its undo.",
-        "Carry-over from the P2-09 review: undo of `item.unlinked` when an end item has since been archived, and other replays the current rules refuse (completed or archived sprint, archived column), return `undo_conflict` with a plain reason; tests cover the unlinked-archived case."
+        "Carry-over from the P2-09 review: undo of `item.unlinked` when an end item has since been archived, and other replays the current rules refuse (completed or archived sprint, archived column), return `undo_conflict` with a plain reason; tests cover the unlinked-archived case.",
+        "Carry-over from the P2-10 review: design 4.3 marks `comment.archived` and `comment.edited` undoable; undo uses internal-only inverses (an unarchive step for comments and an edit replay that is not limited to the author when performed as an undo by someone design 4.4 allows), never exposed as user commands, never in the Anson allow-list, with tests; `sprint.capacitySet` undo of a created row resets it to 0 days off and focus 0.8.",
+        "Carry-over from the P2-10 review: undo of `sprint.capacitySet` restores the stored `before` values without re-running the `daysOff` working-day validation (the sprint or working days may have changed since), with a test."
       ],
       "verify": [
         "npx jest test/integration/undo"
