@@ -85,7 +85,7 @@ export async function loadSprint(
 
 /** The dates of every planned or active sprint (archived and completed ones do not count). The
  * per-board lock the pipeline holds is what makes the overlap check safe. */
-async function openSprintRanges(tx: Tx, boardId: string): Promise<SprintRange[]> {
+export async function openSprintRanges(tx: Tx, boardId: string): Promise<SprintRange[]> {
   const rows = await tx.query<{
     id: string;
     state: SprintState;

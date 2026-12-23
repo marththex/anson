@@ -132,7 +132,11 @@ function alreadyBetween(mover: Mover, prev: Neighbour | null, next: Neighbour | 
 
 /** Where the mover sits now: after its predecessor in `(rank, id)` order, or before its
  * successor when it is first. Archived items count, as everywhere in the board order. */
-async function currentAnchor(tx: Tx, boardId: string, mover: Mover): Promise<RankAnchor | null> {
+export async function currentAnchor(
+  tx: Tx,
+  boardId: string,
+  mover: Mover,
+): Promise<RankAnchor | null> {
   const prev = await tx.query<{ id: string }>(
     `SELECT id FROM items WHERE board_id = $1 AND (rank, id) < ($2::text COLLATE "C", $3::uuid)
       ORDER BY rank DESC, id DESC LIMIT 1`,

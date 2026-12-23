@@ -29,6 +29,8 @@ export function defineCommand<I, O, S = undefined>(def: BoardCommandDef<I, O, S>
     load: (tx, ctx, input) =>
       def.load === undefined ? Promise.resolve(ok(undefined)) : def.load(tx, ctx, input as I),
     lockUserIds: (input) => def.lockUserIds?.(input as I) ?? [],
+    lockUserIdsFrom: (tx, boardId, input) =>
+      def.lockUserIdsFrom?.(tx, boardId, input as I) ?? Promise.resolve([]),
     constraintErrors: def.constraintErrors ?? {},
     versioned: def.versionOf !== null,
     versionOf: (input, state) => def.versionOf?.(input as I, state as S) ?? null,
@@ -51,6 +53,7 @@ export function defineNewBoardCommand<I, O>(def: NewBoardCommandDef<I, O>): AnyC
     actionTypes: (input) => def.actionTypes?.(input as I, undefined) ?? [],
     load: () => Promise.resolve(ok(undefined)),
     lockUserIds: (input) => def.lockUserIds?.(input as I) ?? [],
+    lockUserIdsFrom: () => Promise.resolve([]),
     constraintErrors: def.constraintErrors ?? {},
     versioned: false,
     versionOf: () => null,

@@ -72,6 +72,9 @@ export interface RunContext extends CommandContext {
   /** The users locked for this command (actor, approver and `lockUserIds`), keyed by id. An id
    * with no row is absent: check `kind` and `isActive` before using a target user. */
   users: ReadonlyMap<string, LockedUser>;
+  /** Every user id the pipeline locked for this command, including ids with no row (those are
+   * absent from `users`). `applyParsed` checks a child's `lockUserIds` against it. */
+  lockedUserIds: ReadonlySet<string>;
   /** The approver's standing on this board on the approved path, otherwise null. */
   approver: BoardContext | null;
 }
@@ -142,7 +145,8 @@ export interface ControlNotification {
 export interface CommandRun<O> {
   value: O;
   events: NewEvent[];
-  audit?: NewAudit;
+  /** One audit row, or several when `mergeRuns` joined the audit rows of child commands. */
+  audit?: NewAudit | readonly NewAudit[];
   notifications?: BoardNotification[];
   /** Sent on `anson_control` in the command's transaction (so only on commit). */
   control?: ControlNotification[];
@@ -186,6 +190,10 @@ interface CommandDefBase<I, S> {
    * them in its one ascending `lockUsers` call with the actor and approver, so the lock order
    * holds; read them from `ctx.users`. Never call `lockUsers` yourself. */
   lockUserIds?(input: I): string[];
+  /** Like `lockUserIds`, for a command whose users are named by stored rows (`undo.*` reads them
+   * from events). Called by the pipeline inside the transaction, after the board lock and before
+   * the users are locked; `boardId` is the locked board. Read immutable rows only. */
+  lockUserIdsFrom?(tx: Tx, boardId: string, input: I): Promise<string[]>;
   /** Constraints this command expects to hit, on top of `DEFAULT_CONSTRAINT_ERRORS`. */
   constraintErrors?: ConstraintErrors;
 }
@@ -231,6 +239,7 @@ export interface AnyCommandDef {
   versioned: boolean;
   versionOf(input: unknown, state: unknown): VersionChecks;
   lockUserIds(input: unknown): string[];
+  lockUserIdsFrom(tx: Tx, boardId: string, input: unknown): Promise<string[]>;
   constraintErrors: ConstraintErrors;
   run(
     tx: Tx,

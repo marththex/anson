@@ -2,12 +2,14 @@ import { parseInput } from '../../shared/commands/common.js';
 import { commandError } from '../../shared/errors.js';
 import { err, ok } from '../../shared/result.js';
 import type { Result } from '../../shared/result.js';
+import type { NewAudit } from '../audit/audit.js';
 import type { Tx } from '../db/tx.js';
 import { mapConstraintError } from './constraints.js';
 import { checkApprover, checkPermission } from './permissions.js';
 import type {
   AnyCommandDef,
   CommandRun,
+  NewEvent,
   RunContext,
   VersionCheck,
   VersionChecks,
@@ -73,6 +75,15 @@ export async function applyParsed(
   ctx: RunContext,
 ): Promise<Result<CommandRun<unknown>>> {
   if (def.scope !== 'board') throw new Error(`${def.name}: only board commands can be applied`);
+  // The child reads its users from `ctx.users`, which holds only what the parent's pipeline
+  // locked. A user the parent forgot to name would be read without a lock (and could be
+  // deactivated mid-command), so it is a bug in the parent: throw, which becomes `internal`.
+  const unlocked = def.lockUserIds(input).filter((id) => !ctx.lockedUserIds.has(id));
+  if (unlocked.length > 0) {
+    throw new Error(
+      `${def.name}: ${unlocked.length} user(s) it touches were not locked by the calling command (add them to its lockUserIds)`,
+    );
+  }
   const allowed = checkPermission(def, ctx.actor, ctx.board, ctx.onBehalfOf !== undefined);
   if (!allowed.ok) return allowed;
   if (ctx.onBehalfOf !== undefined) {
@@ -87,4 +98,34 @@ export async function applyParsed(
   const conflict = versionConflict(def.versionOf(input, state.value));
   if (!conflict.ok) return conflict;
   return mapped(def, () => def.run(tx, ctx, input, state.value));
+}
+
+/** The audit rows of a run as a list (a run holds none, one, or several after `mergeRuns`). */
+export function auditRows(run: Pick<CommandRun<unknown>, 'audit'>): NewAudit[] {
+  const audit = run.audit;
+  if (audit === undefined) return [];
+  return 'action' in audit ? [audit] : [...audit];
+}
+
+/**
+ * Joins the runs of child commands into the run of the parent that applied them, in order: events,
+ * audit rows, notifications and control messages are concatenated; `value` is the parent's own.
+ * `mapEvent` rewrites every child event first (`undo.*` stamps `undoOf` with it). Nothing is
+ * inserted here: the pipeline writes the merged run once, in the parent's transaction.
+ */
+export function mergeRuns<V>(
+  value: V,
+  runs: readonly CommandRun<unknown>[],
+  mapEvent: (event: NewEvent) => NewEvent = (e) => e,
+): CommandRun<V> {
+  const audit = runs.flatMap((r) => auditRows(r));
+  const notifications = runs.flatMap((r) => r.notifications ?? []);
+  const control = runs.flatMap((r) => r.control ?? []);
+  return {
+    value,
+    events: runs.flatMap((r) => r.events.map(mapEvent)),
+    ...(audit.length === 0 ? {} : { audit: audit.length === 1 ? audit[0] : audit }),
+    ...(notifications.length === 0 ? {} : { notifications }),
+    ...(control.length === 0 ? {} : { control }),
+  };
 }

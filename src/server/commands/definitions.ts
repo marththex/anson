@@ -10,6 +10,7 @@ import { rankRebalance } from './rebalance.js';
 import { sprintComplete, sprintStart } from './sprint-lifecycle.js';
 import { sprintCreate, sprintSetCapacity, sprintUpdate } from './sprint-planning.js';
 import type { AnyCommandDef } from './types.js';
+import { undoEvent, undoRun } from './undo.js';
 
 /**
  * Every command of the production registry. Each command module exports its definitions built
@@ -48,4 +49,6 @@ export const COMMAND_DEFINITIONS: readonly AnyCommandDef[] = [
   sprintSetCapacity,
   sprintStart,
   sprintComplete,
+  undoEvent,
+  undoRun,
 ];

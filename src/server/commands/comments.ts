@@ -32,7 +32,7 @@ interface CommentSqlRow {
 }
 
 /** Locks (`FOR NO KEY UPDATE`) one comment of this board. An id of another board is simply absent. */
-async function loadComment(
+export async function loadComment(
   tx: Tx,
   boardId: string,
   commentId: string,
@@ -66,7 +66,10 @@ export const commentView = (c: CommentRecord): Record<string, unknown> => ({
 
 const commentNotFound = (): Result<never> => err(commandError('not_found', 'Comment not found.'));
 
-const commentVersion = (input: { expectedVersion: number }, state: { comment: CommentRecord }) => ({
+export const commentVersion = (
+  input: { expectedVersion: number },
+  state: { comment: CommentRecord },
+) => ({
   expected: input.expectedVersion,
   actual: state.comment.version,
   current: commentView(state.comment),
@@ -180,7 +183,7 @@ export const commentEdit = defineCommand({
 
 /** Updates one comment row and returns its new version. `set` may use `$3` (the command time)
  * and `$4` onwards (`params`). */
-async function updateComment(
+export async function updateComment(
   tx: Tx,
   ctx: RunContext,
   comment: CommentRecord,

@@ -27,6 +27,8 @@ each step is one Agent-tool launch with the `model` and `effort` the recipe stat
   use python"; use the Edit tool or `node -e` instead.
 - After a usage-limit stop (HTTP 429), resume the same agent with SendMessage once the limit resets; its edits are
   in the working tree. Check `git status` first.
+- After editing acceptance criteria in `docs/plan.json`, run `node .agents/sync-plan-md.cjs "$(pwd)"` so
+  `docs/plan.md` carries the same text (it drifted by 25 carry-overs before P2-12).
 - Fold small review findings into later tasks' acceptance criteria in `docs/plan.json` ("Carry-over from the
   P2-0x review: ...") instead of extra fix rounds, unless the fix is cheap and the code is still uncommitted.
 

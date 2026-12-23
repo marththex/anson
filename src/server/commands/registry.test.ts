@@ -3,6 +3,7 @@ import { ok } from '../../shared/result.js';
 import { defineCommand, defineNewBoardCommand } from './define.js';
 import { COMMAND_DEFINITIONS } from './definitions.js';
 import { commandRegistry, createRegistry } from './registry.js';
+import { INTERNAL_UNDO_COMMANDS } from './undo-commands.js';
 
 /** The Anson allow-list of design 4.3 (`ansonAllowed: true`), as a golden copy. "All `item.*`"
  * is spelled out from the command table. Everything else is false, including `styleGuide.propose`. */
@@ -64,6 +65,35 @@ describe('command registry', () => {
     for (const closed of ['styleGuide.propose', 'retro.addItem', 'board.update', 'undo.event']) {
       expect(GOLDEN_ANSON_ALLOWED).not.toContain(closed);
     }
+  });
+
+  it('registers undo.event and undo.run for members only, and no internal inverse at all', () => {
+    for (const name of ['undo.event', 'undo.run']) {
+      expect(commandRegistry.get(name)).toMatchObject({
+        minRole: 'member',
+        ansonAllowed: false,
+        systemMode: 'never',
+      });
+      expect(GOLDEN_ANSON_ALLOWED).not.toContain(name);
+    }
+    // The internal inverses (comment unarchive, edit replay, sprint archive, capacity restore,
+    // start and completion reverts) are not commands: no route, user or Anson tool can name them.
+    expect(INTERNAL_UNDO_COMMANDS.map((d) => d.name).sort()).toEqual([
+      'undo.capacityRestore',
+      'undo.commentArchive',
+      'undo.commentEdit',
+      'undo.commentRestore',
+      'undo.completeRevert',
+      'undo.sprintArchive',
+      'undo.sprintRestore',
+      'undo.startRevert',
+    ]);
+    for (const def of INTERNAL_UNDO_COMMANDS) {
+      expect(commandRegistry.get(def.name)).toBeUndefined();
+      expect(GOLDEN_ANSON_ALLOWED).not.toContain(def.name);
+      expect(def).toMatchObject({ ansonAllowed: false, proposable: false, systemMode: 'never' });
+    }
+    expect(commandRegistry.get('comment.unarchive')).toBeUndefined();
   });
 
   it('defaults ansonAllowed and proposable to false and actionTypes to none', () => {

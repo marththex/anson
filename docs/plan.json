@@ -1575,9 +1575,9 @@
       "acceptance": [
         "`undo.event` builds the inverse from `payload.before` for field edits (only fields whose current value still equals `payload.after[field]`, others skipped and listed in `skippedFields`), created entities (archive), archive (unarchive), move (move back with column and rank), sprint set, links, comments, capacity; nothing restorable returns `undo_conflict`; undo of an undo restores the first change; events flagged not undoable are refused.",
         "`sprint.started` undo only while the sprint is still active, nothing later changed its items' sprint and no item moved to done; it reverts to `planned`, nulls `committed_*`, keeps the commitment rows under their `start_no`; a restart uses `start_no + 1`; `sprint.completed` undo has the similar guard.",
-        "The inverse runs through the normal pipeline with `undo_of` set and the original trigger type; `undo.run` is implemented as a reusable function (used in Phase 3 for Anson runs) that applies all or nothing and lists conflicts.",
+        "The inverse runs through the normal pipeline with `undo_of` set and the acting user's trigger (`manual`, design 4.4: the same trigger as the user's click; amended by the P2-12 review); `undo.run` is implemented as a reusable function (used in Phase 3 for Anson runs) that applies all or nothing and lists conflicts.",
         "Integration tests for each family plus start, undo, restart producing a new commitment set.",
-        "Carry-over from the P2-05 review: before undo first uses `applyCommand`, `applyParsed` asserts that a child's `lockUserIds` are all in `ctx.users` (else `internal`, tested), and a `mergeRuns` helper merges children's events, audit rows and notifications into the parent (tested).",
+        "Carry-over from the P2-05 review: before undo first uses `applyCommand`, `applyParsed` asserts that a child's `lockUserIds` were all locked by the parent (`ctx.lockedUserIds`, amended by the P2-12 review) (else `internal`, tested), and a `mergeRuns` helper merges children's events, audit rows and notifications into the parent (tested).",
         "Carry-over from the P2-08 review: undo that replays through a command which now refuses (an assignee who left, was deactivated or became a Viewer gives `validation_failed`; a since-archived parent gives `invalid_parent`) returns an undo conflict with a plain reason, never `internal`; tests cover both.",
         "Carry-over from the P2-09 review: undo of `item.moved`/`item.ranked` places the item by position (neighbours), not by the old rank key, because a rebalance may have renumbered keys in between; a test rebalances between a move and its undo.",
         "Carry-over from the P2-09 review: undo of `item.unlinked` when an end item has since been archived, and other replays the current rules refuse (completed or archived sprint, archived column), return `undo_conflict` with a plain reason; tests cover the unlinked-archived case.",
@@ -1587,7 +1587,7 @@
       "verify": [
         "npx jest test/integration/undo"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P2-13",
@@ -1653,7 +1653,8 @@
         "`POST /api/boards/:key/commands/:name` with `{input}` returns `200 applied`, `202 proposed` (Phase 3) or the error body; `GET /api/boards` (mine; Admin `?all=1`), `POST /api/boards` runs `board.create`, `GET /api/boards/:key`, `GET /api/boards/:key/members`.",
         "Every route has a `mutates` registry entry; a guard test spies on `executeCommand` and asserts every `mutates:true` route goes through it, and a second guard asserts only `src/server/commands/**` and `src/server/db/**` contain SQL that writes board data tables (REQ-CMD-01#3).",
         "Isolation test: for every command and every read route, a signed-in non-member receives 404 and a member of another board never sees ids from this board (REQ-BRD-04#4).",
-        "Carry-over from the P2-07 review: the route-registry `mutates` guard allow-lists the invite accept/join paths (`src/server/auth/invites.ts` `joinBoard`), which write `board_members` outside `executeCommand` by design; the guard test names them explicitly."
+        "Carry-over from the P2-07 review: the route-registry `mutates` guard allow-lists the invite accept/join paths (`src/server/auth/invites.ts` `joinBoard`), which write `board_members` outside `executeCommand` by design; the guard test names them explicitly.",
+        "Carry-over from the P2-12 review: the generic command endpoint checks the registry first and answers 404 `not_found` for an unknown or internal-only command name (the `undo.*` internal inverses are never reachable); `undo_conflict` maps to 409 with its `fields`."
       ],
       "verify": [
         "npx jest test/integration/api-commands test/integration/isolation"
@@ -1980,7 +1981,8 @@
         "Drawer opens at `/b/:key/items/:itemKey` over the current page; edit-on-blur fields (title, description with Markdown preview, points, priority, assignee, labels, parent, blocked reason), native-checkbox criteria with add, edit, reorder, remove, links in both directions with inverse labels, comments, and history paged 50 per page with text diffs for description and comment edits.",
         "A `version_conflict` shows both values, keeps the person's text in the field, and offers \"Use theirs / Use mine\".",
         "Focus returns to the opener on close; Escape closes; Viewer sees read-only fields; tests cover blur save, conflict choice, criteria keyboard use and history paging.",
-        "Carry-over from the P2-09 review: archiving an item with active descendants (any type, not only Epics) shows the 409 as a choice to archive with its children (`archiveChildren: true`); unarchive offers to restore children archived with it; component tests cover both."
+        "Carry-over from the P2-09 review: archiving an item with active descendants (any type, not only Epics) shows the 409 as a choice to archive with its children (`archiveChildren: true`); unarchive offers to restore children archived with it; component tests cover both.",
+        "Carry-over from the P2-12 review: the history tab offers Undo only for events whose `undoable` is true and that have no live undo; it never offers undo for `sprint.startReverted`/`sprint.completionReverted`; undo is requested per original event (a multi-event command is undone through its primary event), and `undo_conflict` reasons are shown as plain text."
       ],
       "verify": [
         "npm test -- src/web/features/item"
@@ -2725,7 +2727,7 @@
         "test/integration/undo-run.int.test.ts"
       ],
       "acceptance": [
-        "`undo.run` reverses every undoable event of one Anson run newest first in one transaction, all or nothing, listing conflicts; Anson-made changes are undone without the autonomy check (a person is acting) and keep the original trigger type with `undo_of` set; undo of an undo restores the first change; non-undoable events (retro, reports, decisions) are skipped and reported.",
+        "`undo.run` reverses every undoable event of one Anson run newest first in one transaction, all or nothing, listing conflicts; Anson-made changes are undone without the autonomy check (a person is acting) and carry the acting person's trigger with `undo_of` set (design 4.4; amended by the P2-12 review); undo of an undo restores the first change; non-undoable events (retro, reports, decisions) are skipped and reported.",
         "`GET /api/boards/:key/activity` returns \"What Anson did\": runs with their events (reason, trigger, time, undoable flag, undone flag) newest first, paged, grouped by run; `GET .../proposals?status=pending` and notices placeholders return the \"Needs you\" data.",
         "Integration tests: undo one change, undo a run with a conflict (nothing applied), undo after the item was edited by a person (field skipped and reported)."
       ],

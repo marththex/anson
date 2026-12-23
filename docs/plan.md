@@ -228,6 +228,8 @@ Splits the 8 build phases of `docs/BRIEF.md` into tasks for one coding session e
   - Creates `users` (including the fixed Anson row id `00000000-0000-4000-8000-00000000a501`, kind `anson`, null password hash), `sessions` (token hash, csrf token, hour-truncated timestamps by app), `invites` (`board_id` plain nullable uuid), `password_resets`, `instance_settings`, `audit_log` (append-only, `forbid_update_delete()` trigger), `schema_migrations`, with the unique indexes (`lower(username)`, `lower(email)` where not null), CHECK-enumerations, and grants: `anson_app` gets SELECT, INSERT, UPDATE on mutable tables, SELECT, INSERT only on `audit_log`, SELECT on `schema_migrations`; no DELETE or TRUNCATE anywhere.
   - The file contains no `DELETE FROM` or `TRUNCATE` (the scan from P1-10 passes) and stores no IP address or user agent column anywhere (REQ-ACC-08#2 asserted by a schema test).
   - Integration test connected as `anson_app`: insert and update succeed on allowed tables, `DELETE` and `TRUNCATE` fail with permission denied on every table, `audit_log` update fails, and the Anson row exists after a second migrate run without duplicating.
+  - Migration 0001 does not create schema_migrations (the runner owns it, see P1-12).
+  - Default privileges give anson_app SELECT and INSERT only; 0001 explicitly GRANTs UPDATE on each mutable table and never on append-only tables (audit_log and the design list). A test asserts UPDATE fails on append-only tables and succeeds on mutable ones.
 - Verify: `npx jest test/integration/migration-0001`.
 
 ### P1-14 · Integration harness: template DB, createTestDb as anson_app, grants and no-delete tests
@@ -241,6 +243,7 @@ Splits the 8 build phases of `docs/BRIEF.md` into tasks for one coding session e
   - `createTestDb()` clones `anson_template` into a fresh `t_<random>` database in about 200 ms and returns an `anson_app` pool, an owner pool, and `drop()`; teardown stops embedded Postgres and removes its directory, leaving no process or temp data (asserted by a leftovers check script).
   - `grants.int.test.ts` iterates `information_schema` for every table and asserts `anson_app` has no DELETE or TRUNCATE privilege and that append-only tables lack UPDATE; this test is reused as tables are added in later phases (it reads the schema, so no edits are needed).
   - `npm test` runs unit, web and integration projects and the 80% coverage threshold counts all three.
+  - All integration test files share one anson_app password source (no per-file ALTER ROLE races); the 28P01 retry in test/integration/migration-0001.int.test.ts is removed and the integration project passes 3 runs in a row.
 - Verify: `npm test -- test/integration`; `npm run test:cov`.
 
 ### P1-15 · Fastify app skeleton: errors, request ids, health, static SPA, serve and migrate entry
@@ -293,6 +296,7 @@ Splits the 8 build phases of `docs/BRIEF.md` into tasks for one coding session e
   - Sessions store only the SHA-256 of a 32-byte random token plus csrf token; every session timestamp is truncated to the hour and `idle_expires_at` advances at most once an hour; 14 days idle, 30 days absolute; revoked, expired and deactivated-user sessions return 401.
   - `POST /api/auth/login` accepts username or email; sets the cookie with HttpOnly, SameSite=Lax, Path=/, Secure per `cookieSecure`; limits 10 per 15 min per IP+username and 30 per hour per username with 429 and `Retry-After`; a lockout writes an `audit_log` row (user id when known, count only otherwise); `POST /api/auth/logout` revokes the row; `GET /api/auth/session` returns user, boards (empty in Phase 1) and `csrfToken`.
   - No IP or user agent is stored; integration test inspects `sessions` columns; deactivated users cannot log in and open sessions stop on the next request.
+  - An integration test walks the real route table: every unsafe-method route is either CSRF-checked or one of the four pre-session endpoints carrying PRE_SESSION_CONFIG, and the session hook wires csrfTokenFor (P1-16 review A, L-item).
 - Verify: `npx jest test/integration/auth`.
 
 ### P1-19 · First-run setup code, setup admin endpoint, wizard progress
@@ -331,6 +335,7 @@ Splits the 8 build phases of `docs/BRIEF.md` into tasks for one coding session e
   - `GET /api/admin/users`, `PATCH /api/admin/users/:id` (role, display name, active); users are deactivated, never deleted; the last active Admin cannot be demoted or deactivated (409 `last_admin`); every change writes an audit row with ids only; non-admins get 403.
   - `POST /api/auth/password` needs the current password, revokes the user's other sessions; `GET /api/auth/sessions` lists own sessions, `POST /api/auth/sessions/:id/revoke` revokes only own sessions (another user's id returns 404); display name change.
   - All routes need the CSRF token (tested) and the session hook.
+  - Deactivating a user (or demoting an admin) in the same transaction consumes every unused invite link that user created and every open reset link for that user; an integration test shows an admin-role invite created by a since-deactivated admin no longer works (P1-20 review A, L1).
 - Verify: `npx jest test/integration/users`.
 
 ### P1-22 · Web foundation: shell, router, API client, auth context, styles, announcer
@@ -407,6 +412,7 @@ Splits the 8 build phases of `docs/BRIEF.md` into tasks for one coding session e
   - The spec gets the setup code (`ANSON_SETUP_CODE`, else `ANSON_SETUP_CODE_FILE`, else `docker compose logs anson` match `Anson setup code: ([A-Z0-9]{4}-[A-Z0-9]{4})`), opens `/setup`, completes step 1, sees "Setup complete", lands on `/settings/account` showing the display name, logs out, logs in again and lands on the same page.
   - axe (`@axe-core/playwright`) runs on `/setup`, `/login` and the landing page in light and dark with zero serious or critical violations; `shot(page, name)` saves `.agents/screenshots/setup-wizard-<name>.png`.
   - A wrong-code attempt shows an error and creates no user; the spec passes on a clean run twice in a row.
+  - Playwright starts the app through startE2eServer() (scripts/e2e-server.ts) in globalSetup and stops it gracefully in globalTeardown; it does not use the webServer option, because webServer force-kills the process tree and leaves e2e and pg-test dirs. After npm run e2e, npm run check:test-leftovers is clean on Windows and Linux (orchestrator decision after the P1-26 review).
 - Verify: `npm run e2e`; `npx playwright test e2e/setup-wizard.spec.ts --project=chromium`.
 
 ### Phase 1 gate
@@ -491,6 +497,7 @@ Commands, in order (all must pass):
   - Creates `boards` (key check `^[A-Z][A-Z0-9]{1,5}$`, unique, `unique(id)` for composite FKs), `board_state` (no version column), `board_members` (PK board+user, CHECK Anson never `owner`), `columns` (`unique(board_id,id)`, rank, wip, status group enumeration, archived) and adds the foreign key from `invites.board_id` to `boards`; grants follow design 3.5 (no DELETE).
   - The board-scoped test reads `information_schema` and asserts every table outside the instance list has a non-null `board_id` and composite FKs to parents; it is written to extend automatically with later migrations.
   - Integration test as `anson_app`: Anson cannot become owner (CHECK), cross-board column references are rejected.
+  - The migration extends guard_anson_user to also freeze the Anson row username and is_active (P1-13 review L5: renaming frees the reserved name).
 - Verify: `npx jest test/integration/migration-0002 test/integration/grants`.
 
 ### P2-04 · Migration 0003: items, links, comments, sprints, commitments, capacity, events
@@ -503,6 +510,7 @@ Commands, in order (all must pass):
   - Creates `items` (key, number, rank `text collate "C"`, criteria jsonb, labels, `done_at`, `blocked_reason`, `last_anson_event_id`, generated `search` tsvector over title and description with a GIN index, composite FKs), `item_links`, `comments`, `sprints` (partial unique index: one active sprint per board; unique number per board; `start_no`), `sprint_commitments` (append-only, keyed by `start_no`), `sprint_capacity`, and `events` (identity id, all columns of design 3.2, `undo_of`, `command_id`, `payload` jsonb) with indexes (board,id), (item,id).
   - `events`, `sprint_commitments` get the `forbid_update_delete()` trigger and INSERT/SELECT-only grants; every other table gets SELECT, INSERT, UPDATE only.
   - Integration test: second active sprint rejected by the partial unique index, duplicate item number rejected, events UPDATE/DELETE rejected even for the owner role, grants test still passes.
+  - Carry-over from the P2-03 review: `is_iso_weekday_set` (0002) is replaced so multi-dimensional arrays are rejected (`array_ndims(days) = 1`); invites get the CHECK `(board_id is null) = (board_role is null)`; `audit_log.board_id` gets a foreign key to `boards` (nullable). Each has an integration test.
 - Verify: `npx jest test/integration/migration-0003 test/integration/grants`.
 
 ### P2-05 · Command pipeline: registry, context loader, permissions, version check, events, notify
@@ -516,6 +524,8 @@ Commands, in order (all must pass):
   - `CommandDef` includes `ansonAllowed` (default false), `proposable`, `actionTypes` (stub returning `[]` until Phase 3) and `minRole`; a golden-list test asserts the Anson allow-list equals the list in design 4.3 (initially empty for Phase 2 commands that are allowed, filled as defined).
   - Fault-injection test: when the event insert throws, the state change rolls back (REQ-CMD-05#1); two edits from the same version give one success and one `version_conflict` and no silent overwrite; a successful change bumps version by exactly 1; counters in `board_state` never bump `boards.version`.
   - Known DB errors map to Result codes through `mapPgError`; unexpected exceptions return `internal` with only a request id; a viewer calling a member command gets `forbidden`; every non-member attempt returns `not_found`.
+  - AUTONOMY_MODES lives in src/shared/autonomy.ts next to AUTONOMY_ACTION_TYPES, and src/server/audit/schemas.ts imports it instead of hard-coding the enum (P2-02 review L1).
+  - Carry-over from the P2-04 review: the pipeline writes events with actor rules the schema does not enforce: `actor_type='anson'` always uses the Anson user's id and carries trigger, run and reason as the design requires; `actor_type='user'` never uses the Anson id; `system` events have no `actor_id`; `reason`, when present, is non-empty. Unit or integration tests cover each rule.
 - Verify: `npx jest test/integration/pipeline`.
 
 ### P2-06 · Board and column commands (create, update, archive, restore, columns)
@@ -529,6 +539,8 @@ Commands, in order (all must pass):
   - `board.update` (Owner, `expectedVersion`, applies to future sprints only), `board.archive` (Owner) and `board.restore` (Admin) write `audit_log` rows with ids only; an archived board rejects every write with `invalid_state`.
   - `column.create/update/reorder/archive`: status group fixed at creation, a column with items cannot be archived without `moveItemsTo` naming another active column, a board always keeps one To Do and one Done column, renaming changes no stored status group.
   - Integration tests cover each rule, role checks, and audit rows.
+  - Carry-over from the P2-05 review: commands that take user-supplied ids of other board rows pre-check them in `load` (returning `not_found` or `invalid_parent`) or list the composite FK in `constraintErrors`, so a cross-board id never answers `internal`; every command test asserts the version bump of exactly 1 and a stale `expectedVersion` giving `version_conflict`.
+  - Carry-over from the P2-05 review (A-L8): the pipeline scrubs every error Result a command returns (for example from `tx.tryQuery`/`mapPgError`), so no constraint name or `error.constraint` reaches the client; a test returns such a Result from a test command and asserts the scrubbed shape.
 - Verify: `npx jest test/integration/board-commands`.
 
 ### P2-07 · Member commands, board invites, last-owner rule
@@ -541,6 +553,7 @@ Commands, in order (all must pass):
   - `member.add/setRole/remove` (Owner): removal sets `removed_at` and history keeps naming the person; the board always keeps at least one Owner (409 `last_owner`); Anson can never be Owner or changed; audit rows with ids only.
   - `POST /api/boards/:key/invites` (Owner) creates an invite with a board role; accepting adds the `board_members` row in the same transaction as the user creation; a signed-in user opening an invite is handled by the accept path; the creating Owner or an Admin can revoke.
   - Invite and accept paths from Phase 1 now fill `invites.board_id` and `board_role`; tests prove an expired or revoked board invite returns 410 and adds no membership.
+  - Every member command takes the per-board lock (`FOR NO KEY UPDATE` on `boards`) before reading owners; an integration test runs two concurrent demotions of the last two Owners and proves exactly one succeeds and the other returns 409 `last_owner`; a test covers removing and re-adding a member (upsert clears `removed_at`) under the runtime role's grants.
 - Verify: `npx jest test/integration/members`.
 
 ### P2-08 · Item commands: create, update, toggle criterion, assign
@@ -554,6 +567,8 @@ Commands, in order (all must pass):
   - `item.update` edits title, description, criteria (add, edit, reorder, tick, remove with stable ids), points, priority, labels (max 10), parent, `blockedReason` and returns `version_conflict` on a stale `expectedVersion`; `item.toggleCriterion` records the criterion id in the event; `item.assign` requires an active non-Anson board member.
   - Every item event stores `payload.before`, `payload.after` and `payload.snap {group, points, sprintId, archived, columnId}` and sets `items.last_anson_event_id` when the actor is Anson (Phase 3 fills it).
   - Integration tests: events written in the same transaction, conflict path, label and criteria limits, assignee rules.
+  - blockedReason is trimmed before validation and storage, so a whitespace-only reason is rejected and the stored value, isBlocked and any SQL check agree (P2-02 review L3).
+  - Carry-over from the P2-06 review: every free-text input (descriptions, goals, notes, `blockedReason`, comment bodies) rejects NUL and other disallowed control characters with `validation_failed`, never `internal`; a shared helper in src/shared/commands/common.ts covers multi-line text (tab, LF, CR allowed) and is tested.
 - Verify: `npx jest test/integration/item-commands`.
 
 ### P2-09 · Item commands: move, rank, sprint, archive, links, rank rebalance
@@ -567,6 +582,11 @@ Commands, in order (all must pass):
   - `item.archive/unarchive` (archiving an Epic with active children returns 409 unless `archiveChildren`, which archives them in the same transaction) and `item.link/unlink` (blocks-cycle, duplicate and self-link return 422; unlink sets `removed_at`).
   - `rank.rebalance` (system actor only, never callable by users) renumbers a board in one transaction with one count-only event when any key exceeds 64 chars.
   - Integration test repeats the 1,000-move check against the database: exactly one row changes rank per move.
+  - Moving or ranking next to neighbours whose rank keys are equal (or too close for rankBetween) triggers a rebalance of that list in the same transaction instead of a 500; rankBetween throws on tied keys (P2-01 review, L3).
+  - itemRankInput.position requires exactly one of afterItemId or beforeItemId (or an explicit top/bottom anchor if the design has one); {} is rejected. Add the undo.event, undo.run and rank.rebalance schemas the design lists if this task or P2-12 needs them (P2-02 review L2, L4).
+  - Carry-over from the P2-04 review: `item.setSprint` rejects an archived sprint, and item reads treat a sprint with `archived_at` set as no sprint.
+  - Carry-over from the P2-06 review: `item.move` uses the same `done_at` rule (`doneAtChange`) and the same `item.moved` payload `snap` shape as `column.archive` (src/server/commands/columns.ts), shared from one helper, with a test that both produce identical payloads for the same transition.
+  - Carry-over from the P2-08 review: rank rebalance also triggers when a new or moved item's key would exceed 64 characters (as `column.create`/`column.reorder` do in P2-06), so `item.create` appends and repeated inserts at one anchor stay short; `item.create` uses the same helper; a test creates 400 items at one anchor and asserts every key is at most 64 characters.
 - Verify: `npx jest test/integration/item-moves`.
 
 ### P2-10 · Comment commands and sprint planning commands
@@ -591,6 +611,8 @@ Commands, in order (all must pass):
   - `sprint.start`: only one active sprint (partial unique index, `invalid_state` otherwise), writes `sprint_commitments` rows with points at that moment under the current `start_no`, stores `committed_points` and `committed_item_count`, returns 422 for an empty sprint unless `allowEmpty`; scope changes afterwards are recorded events.
   - `sprint.complete`: per-item carry-over (`next_sprint` creating one if none planned, `backlog`, or a named planned sprint; default next sprint); Done-group items stay; stores `completed_points` and `completed_item_count`; all moves in one transaction with one event per changed item sharing a `command_id`; a completed sprint cannot be restarted or edited except its summary notes.
   - Integration tests cover empty start, double start, carry-over variants, and events sharing a command id.
+  - Carry-over from the P2-04 review: tests prove the sprint state machine in the command layer (planned -> active -> completed only, plus undo of start and complete): an active sprint always has `start_no >= 1` and `started_at`, a completed sprint cannot return to planned except via undo, and every commitment row's `start_no` equals the sprint's current `start_no` when written.
+  - Carry-over from the P2-10 review: the planned-sprint insert used by `sprint.create` is extracted as an exported helper (for example `insertPlannedSprint` in src/server/commands/sprint-planning.ts) and reused by `sprint.complete` to create the next sprint; capacity and commitment maths clamp stored `daysOff` to the sprint's current working days (it can exceed them after a sprint shrinks or `board.update` changes `workingDays`), with tests for both cases; the clamping rule is recorded in docs/decisions.md.
 - Verify: `npx jest test/integration/sprint-lifecycle`.
 
 ### P2-12 · Undo as a new command (events, sprint start and complete guards)
@@ -602,8 +624,14 @@ Commands, in order (all must pass):
 - Acceptance:
   - `undo.event` builds the inverse from `payload.before` for field edits (only fields whose current value still equals `payload.after[field]`, others skipped and listed in `skippedFields`), created entities (archive), archive (unarchive), move (move back with column and rank), sprint set, links, comments, capacity; nothing restorable returns `undo_conflict`; undo of an undo restores the first change; events flagged not undoable are refused.
   - `sprint.started` undo only while the sprint is still active, nothing later changed its items' sprint and no item moved to done; it reverts to `planned`, nulls `committed_*`, keeps the commitment rows under their `start_no`; a restart uses `start_no + 1`; `sprint.completed` undo has the similar guard.
-  - The inverse runs through the normal pipeline with `undo_of` set and the original trigger type; `undo.run` is implemented as a reusable function (used in Phase 3 for Anson runs) that applies all or nothing and lists conflicts.
+  - The inverse runs through the normal pipeline with `undo_of` set and the acting user's trigger (`manual`, design 4.4: the same trigger as the user's click; amended by the P2-12 review); `undo.run` is implemented as a reusable function (used in Phase 3 for Anson runs) that applies all or nothing and lists conflicts.
   - Integration tests for each family plus start, undo, restart producing a new commitment set.
+  - Carry-over from the P2-05 review: before undo first uses `applyCommand`, `applyParsed` asserts that a child's `lockUserIds` were all locked by the parent (`ctx.lockedUserIds`, amended by the P2-12 review) (else `internal`, tested), and a `mergeRuns` helper merges children's events, audit rows and notifications into the parent (tested).
+  - Carry-over from the P2-08 review: undo that replays through a command which now refuses (an assignee who left, was deactivated or became a Viewer gives `validation_failed`; a since-archived parent gives `invalid_parent`) returns an undo conflict with a plain reason, never `internal`; tests cover both.
+  - Carry-over from the P2-09 review: undo of `item.moved`/`item.ranked` places the item by position (neighbours), not by the old rank key, because a rebalance may have renumbered keys in between; a test rebalances between a move and its undo.
+  - Carry-over from the P2-09 review: undo of `item.unlinked` when an end item has since been archived, and other replays the current rules refuse (completed or archived sprint, archived column), return `undo_conflict` with a plain reason; tests cover the unlinked-archived case.
+  - Carry-over from the P2-10 review: design 4.3 marks `comment.archived` and `comment.edited` undoable; undo uses internal-only inverses (an unarchive step for comments and an edit replay that is not limited to the author when performed as an undo by someone design 4.4 allows), never exposed as user commands, never in the Anson allow-list, with tests; `sprint.capacitySet` undo of a created row resets it to 0 days off and focus 0.8.
+  - Carry-over from the P2-10 review: undo of `sprint.capacitySet` restores the stored `before` values without re-running the `daysOff` working-day validation (the sprint or working days may have changed since), with a test.
 - Verify: `npx jest test/integration/undo`.
 
 ### P2-13 · SSE bridge, board hub, stream endpoint
@@ -616,6 +644,7 @@ Commands, in order (all must pass):
   - One dedicated `LISTEN anson_board` connection as `anson_app` reconnects with backoff and emits `resync` to every stream on reconnect; the hub keeps `Map<boardId, Set<Stream>>` and writes `id/event/data` frames with no free text in the data.
   - `GET /api/boards/:key/stream` checks session and membership (non-member 404); `Last-Event-ID: n` replays up to 500 events from `events` and sends `event: resync` beyond that; a `: ping` comment every 25 s.
   - Notifications fire only on commit (a rolled-back command produces no frame); integration test opens two streams for two boards and proves isolation.
+  - Carry-over from the P2-07 review: the hub LISTENs on `anson_control` (payloads `{userId, boardId}` from `member.remove` and `{userId}` from deactivation, see docs/decisions.md P2-07) and closes the affected user's streams for that board, or all their streams, at once; integration tests prove a removed member's and a deactivated user's open streams close without waiting for the 60 s timer.
 - Verify: `npx jest test/integration/sse`.
 
 ### P2-14 · REST: generic command endpoint, board and member routes, route registry guard
@@ -628,6 +657,8 @@ Commands, in order (all must pass):
   - `POST /api/boards/:key/commands/:name` with `{input}` returns `200 applied`, `202 proposed` (Phase 3) or the error body; `GET /api/boards` (mine; Admin `?all=1`), `POST /api/boards` runs `board.create`, `GET /api/boards/:key`, `GET /api/boards/:key/members`.
   - Every route has a `mutates` registry entry; a guard test spies on `executeCommand` and asserts every `mutates:true` route goes through it, and a second guard asserts only `src/server/commands/**` and `src/server/db/**` contain SQL that writes board data tables (REQ-CMD-01#3).
   - Isolation test: for every command and every read route, a signed-in non-member receives 404 and a member of another board never sees ids from this board (REQ-BRD-04#4).
+  - Carry-over from the P2-07 review: the route-registry `mutates` guard allow-lists the invite accept/join paths (`src/server/auth/invites.ts` `joinBoard`), which write `board_members` outside `executeCommand` by design; the guard test names them explicitly.
+  - Carry-over from the P2-12 review: the generic command endpoint checks the registry first and answers 404 `not_found` for an unknown or internal-only command name (the `undo.*` internal inverses are never reachable); `undo_conflict` maps to 409 with its `fields`.
 - Verify: `npx jest test/integration/api-commands test/integration/isolation`.
 
 ### P2-15 · REST reads: items, search, history, sprints, events feed
@@ -641,6 +672,7 @@ Commands, in order (all must pass):
   - `GET .../items/:itemKey` (criteria, links in both directions with inverse labels, recent comments, `blocked` flag), `GET .../items/:itemKey/history` (50 per page, newest first, description and comment edits carry before and after text), `GET .../sprints` and `/sprints/:id` (items, commitments, capacity with per-person and team capacity days), `GET .../events` (`after, limit, actor, itemKey, type`).
   - Cursor pagination returns `{items, nextCursor}`; a key from another board returns 404.
   - Integration tests cover filters, search by partial word, archived visibility, pagination and the blocked rule.
+  - Carry-over from the P2-04 review: if the events feed filters by actor or sprint, a new forward migration adds the supporting index (for example `(board_id, actor_id, id)`), and readers exclude archived sprints.
 - Verify: `npx jest test/integration/reads`.
 
 ### P2-16 · Deterministic seed data generator and `npm run seed:demo`
@@ -691,6 +723,7 @@ Commands, in order (all must pass):
   - `useBoardStream(key)` opens one `EventSource` per board per browser (Web Lock owner relays through `BroadcastChannel`), maps event types to React Query invalidations, sends human-readable strings to the Announcer (ignores the user's own actions, no retro text), reconnects with `Last-Event-ID`, and refetches on `resync`.
   - Loading, empty and error states exist for the shell; manual editing works with no model connected (no Anson controls are rendered in Phase 2).
   - Tests cover invalidation mapping, stale responses ignored, announcer coalescing and Not found parity.
+  - Carry-over from the P2-09 review: the live-updates hook refetches item ranks for the board when it receives `board.ranksRebalanced` (a rebalance changes rank keys without bumping item versions); a component test covers it.
 - Verify: `npm test -- src/web/app src/web/features/live`.
 
 ### P2-20 · Board page: columns, cards, Move to menu, WIP, drag extra
@@ -739,6 +772,8 @@ Commands, in order (all must pass):
   - Drawer opens at `/b/:key/items/:itemKey` over the current page; edit-on-blur fields (title, description with Markdown preview, points, priority, assignee, labels, parent, blocked reason), native-checkbox criteria with add, edit, reorder, remove, links in both directions with inverse labels, comments, and history paged 50 per page with text diffs for description and comment edits.
   - A `version_conflict` shows both values, keeps the person's text in the field, and offers "Use theirs / Use mine".
   - Focus returns to the opener on close; Escape closes; Viewer sees read-only fields; tests cover blur save, conflict choice, criteria keyboard use and history paging.
+  - Carry-over from the P2-09 review: archiving an item with active descendants (any type, not only Epics) shows the 409 as a choice to archive with its children (`archiveChildren: true`); unarchive offers to restore children archived with it; component tests cover both.
+  - Carry-over from the P2-12 review: the history tab offers Undo only for events whose `undoable` is true and that have no live undo; it never offers undo for `sprint.startReverted`/`sprint.completionReverted`; undo is requested per original event (a multi-event command is undone through its primary event), and `undo_conflict` reasons are shown as plain text.
 - Verify: `npm test -- src/web/features/item`.
 
 ### P2-24 · Create-board form and wizard steps 3 and 4
@@ -764,6 +799,7 @@ Commands, in order (all must pass):
   - Board tab: name, key (read-only), time zone, working days, sprint length, start day, columns editor (add, rename, reorder, WIP limit, archive with move-to), and archive-board action with confirm; edits use `expectedVersion` and show conflicts.
   - Members tab: list with roles, role select, remove, board invite link creation (shown once), last-owner error text; tabs hidden or read-only for roles that cannot use them; Account, Users, Models, Voice tabs appear for the right roles.
   - Tests cover role gating, last-owner message, column archive with move-to.
+  - Carry-over from the P2-07 review: the invite page (`InviteAccept.tsx`) reads `invite.board` from the preview; a signed-in user opening a board invite sees the board name and role and joins through `POST /api/invites/:token/join` (never creating a second account); 409 and 410 are shown as plain messages; Owners can create and revoke board invites in the Members tab. Component tests cover each path.
 - Verify: `npm test -- src/web/features/settings`.
 
 ### P2-26 · Playwright specs: Board, Backlog, item drawer, live updates, accessibility
@@ -1062,7 +1098,7 @@ Commands, in order (all must pass):
 - Design: design.md §4.4, design.md §5.2.
 - Files: `src/server/commands/undo-run.ts`, `src/server/api/activity.ts`, `src/server/domain/activity.ts`, `test/integration/undo-run.int.test.ts`.
 - Acceptance:
-  - `undo.run` reverses every undoable event of one Anson run newest first in one transaction, all or nothing, listing conflicts; Anson-made changes are undone without the autonomy check (a person is acting) and keep the original trigger type with `undo_of` set; undo of an undo restores the first change; non-undoable events (retro, reports, decisions) are skipped and reported.
+  - `undo.run` reverses every undoable event of one Anson run newest first in one transaction, all or nothing, listing conflicts; Anson-made changes are undone without the autonomy check (a person is acting) and carry the acting person's trigger with `undo_of` set (design 4.4; amended by the P2-12 review); undo of an undo restores the first change; non-undoable events (retro, reports, decisions) are skipped and reported.
   - `GET /api/boards/:key/activity` returns "What Anson did": runs with their events (reason, trigger, time, undoable flag, undone flag) newest first, paged, grouped by run; `GET .../proposals?status=pending` and notices placeholders return the "Needs you" data.
   - Integration tests: undo one change, undo a run with a conflict (nothing applied), undo after the item was edited by a person (field skipped and reported).
 - Verify: `npx jest test/integration/undo-run`.
@@ -1438,6 +1474,7 @@ Commands, in order (all must pass):
   - `burndown({sprintId?=active, unit?=points|items})` returns remaining per day, the ideal line (working days only), scope changes as steps, unestimated count, and no actual value after today; `burnup` returns done and scope per day with scope increases as steps; both return `{series, summary, warnings, chart?, status}`.
   - Hand-calculated tests: a hand-built 10-day sprint (remaining per day, ideal, scope change, unestimated count) and a completed sprint with carry-over whose last day still shows the carried items as remaining (REQ-MET-02#3); columns renamed mid-history change nothing.
   - Functions are pure `(timelines, sprints, board, params, now) => MetricResult`; no database access.
+  - Carry-over from the P2-11 review: apply the design 10.1 pre-done rule (items Done when the sprint started are outside its scope, commitment and completed totals; a reopened pre-done item counts as scope added); a metrics test with a pre-done item proves `remaining(d_0) = committed_points`, burnup `done(d_0) = 0` and velocity accuracy never credits pre-done work.
 - Verify: `npm test -- src/server/metrics/burndown src/server/metrics/burnup`.
 
 ### P4-03 · Velocity, capacity vs commitment, sprint scope suggestion
@@ -1450,6 +1487,7 @@ Commands, in order (all must pass):
   - `velocity({sprints?=5 (1..12), unit?})` returns committed, completed, commitment accuracy, mean and median of completed for the last N completed sprints; `capacity_vs_commitment({sprints?=6})` returns capacity days, capacity points when history allows, committed, completed and load ratio.
   - `suggest_sprint_scope({sprintId?, targetPoints?})` is code, not a chart: candidate item keys in rank order that fit capacity; deterministic.
   - Hand-calculated expected values for each function, including a sprint with zero capacity and fewer sprints than requested (a warning, not an error).
+  - Carry-over from the P2-11 review: apply the design 10.1 pre-done rule (items Done when the sprint started are outside its scope, commitment and completed totals; a reopened pre-done item counts as scope added); a metrics test with a pre-done item proves `remaining(d_0) = committed_points`, burnup `done(d_0) = 0` and velocity accuracy never credits pre-done work.
 - Verify: `npm test -- src/server/metrics/velocity src/server/metrics/capacity`.
 
 ### P4-04 · Cycle time, throughput, cumulative flow

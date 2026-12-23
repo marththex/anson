@@ -7,11 +7,12 @@ import type { FieldError } from '../../shared/errors.js';
 import { err, ok } from '../../shared/result.js';
 import type { Result } from '../../shared/result.js';
 import { writeAudit } from '../audit/audit.js';
+import type { NewAudit } from '../audit/audit.js';
 import { lockUsers } from '../auth/users.js';
 import type { LockedUser } from '../auth/users.js';
 import { withTx } from '../db/tx.js';
 import type { Tx } from '../db/tx.js';
-import { applyParsed, mapped } from './apply.js';
+import { applyParsed, auditRows, mapped } from './apply.js';
 import { scrubError } from './constraints.js';
 import { loadBoardContext, lockBoardByKey, poolQueryable } from './context.js';
 import type { Principal } from './context.js';
@@ -105,7 +106,7 @@ async function writeAuditRow(
   tx: Tx,
   ctx: CommandContext,
   now: Date,
-  audit: NonNullable<CommandRun<unknown>['audit']>,
+  audit: NewAudit,
 ): Promise<void> {
   await writeAudit(
     tx,
@@ -164,10 +165,12 @@ async function transaction(
   // names the other users it touches (`lockUserIds`), so they join this one statement.
   const actorId = actorUserId(ctx);
   const approverId = ctx.onBehalfOf?.approvedBy;
-  const users = await lockUsers(
-    tx,
-    [actorId ?? undefined, approverId, ...def.lockUserIds(input)],
-    'share',
+  const namedByRows =
+    lockedBoardId === null ? [] : await def.lockUserIdsFrom(tx, lockedBoardId, input);
+  const lockIds = [actorId ?? undefined, approverId, ...def.lockUserIds(input), ...namedByRows];
+  const users = await lockUsers(tx, lockIds, 'share');
+  const lockedUserIds: ReadonlySet<string> = new Set(
+    lockIds.filter((id): id is string => id !== undefined),
   );
   const principal = principalFor(def, ctx, users);
   if (!principal.ok) return principal;
@@ -211,7 +214,16 @@ async function transaction(
       }
       approver = approverBoard.value;
     }
-    const rc: RunContext = { ...ctx, board, commandId, now, actorUserId: actorId, users, approver };
+    const rc: RunContext = {
+      ...ctx,
+      board,
+      commandId,
+      now,
+      actorUserId: actorId,
+      users,
+      lockedUserIds,
+      approver,
+    };
     const ran = await applyParsed(tx, def, input, rc);
     if (!ran.ok) return ran;
     run = ran.value;
@@ -228,7 +240,7 @@ async function transaction(
     events: run.events,
   });
   if (ctx.actor.type === 'anson') await markAnsonEvents(tx, inserted);
-  if (run.audit !== undefined) await writeAuditRow(tx, ctx, now, run.audit);
+  for (const audit of auditRows(run)) await writeAuditRow(tx, ctx, now, audit);
   await notifyBoard(tx, inserted, run.notifications ?? [], board?.id ?? lockedBoardId);
   await notifyControl(tx, run.control ?? []);
 
