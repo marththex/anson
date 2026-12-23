@@ -1360,7 +1360,7 @@
       "verify": [
         "npx jest test/integration/board-commands"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P2-07",
@@ -1432,7 +1432,8 @@
         "`item.update` edits title, description, criteria (add, edit, reorder, tick, remove with stable ids), points, priority, labels (max 10), parent, `blockedReason` and returns `version_conflict` on a stale `expectedVersion`; `item.toggleCriterion` records the criterion id in the event; `item.assign` requires an active non-Anson board member.",
         "Every item event stores `payload.before`, `payload.after` and `payload.snap {group, points, sprintId, archived, columnId}` and sets `items.last_anson_event_id` when the actor is Anson (Phase 3 fills it).",
         "Integration tests: events written in the same transaction, conflict path, label and criteria limits, assignee rules.",
-        "blockedReason is trimmed before validation and storage, so a whitespace-only reason is rejected and the stored value, isBlocked and any SQL check agree (P2-02 review L3)."
+        "blockedReason is trimmed before validation and storage, so a whitespace-only reason is rejected and the stored value, isBlocked and any SQL check agree (P2-02 review L3).",
+        "Carry-over from the P2-06 review: every free-text input (descriptions, goals, notes, `blockedReason`, comment bodies) rejects NUL and other disallowed control characters with `validation_failed`, never `internal`; a shared helper in src/shared/commands/common.ts covers multi-line text (tab, LF, CR allowed) and is tested."
       ],
       "verify": [
         "npx jest test/integration/item-commands"
@@ -1474,7 +1475,8 @@
         "Integration test repeats the 1,000-move check against the database: exactly one row changes rank per move.",
         "Moving or ranking next to neighbours whose rank keys are equal (or too close for rankBetween) triggers a rebalance of that list in the same transaction instead of a 500; rankBetween throws on tied keys (P2-01 review, L3).",
         "itemRankInput.position requires exactly one of afterItemId or beforeItemId (or an explicit top/bottom anchor if the design has one); {} is rejected. Add the undo.event, undo.run and rank.rebalance schemas the design lists if this task or P2-12 needs them (P2-02 review L2, L4).",
-        "Carry-over from the P2-04 review: `item.setSprint` rejects an archived sprint, and item reads treat a sprint with `archived_at` set as no sprint."
+        "Carry-over from the P2-04 review: `item.setSprint` rejects an archived sprint, and item reads treat a sprint with `archived_at` set as no sprint.",
+        "Carry-over from the P2-06 review: `item.move` uses the same `done_at` rule (`doneAtChange`) and the same `item.moved` payload `snap` shape as `column.archive` (src/server/commands/columns.ts), shared from one helper, with a test that both produce identical payloads for the same transition."
       ],
       "verify": [
         "npx jest test/integration/item-moves"

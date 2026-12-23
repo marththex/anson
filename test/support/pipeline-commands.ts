@@ -456,6 +456,40 @@ export const composite = defineCommand({
   },
 });
 
+export const DB_ERROR_MODES = ['unique', 'foreign_key', 'check'] as const;
+export type DbErrorMode = (typeof DB_ERROR_MODES)[number];
+
+/** Returns the error Result of `tx.tryQuery` (which carries the constraint name, in `constraint`
+ * and in the message) without mapping it: the pipeline must scrub it (P2-05 review A-L8). */
+export const dbError = defineCommand({
+  name: 'test.dbError',
+  input: z.strictObject({ mode: z.enum(DB_ERROR_MODES) }),
+  minRole: 'member',
+  versionOf: null,
+  async run(tx, ctx, input) {
+    const attempt = {
+      unique: () =>
+        tx.tryQuery(
+          `INSERT INTO boards (key, name, timezone, working_days, sprint_length_days,
+             sprint_start_dow, autonomy_mode, created_by)
+           SELECT key, 'dup', timezone, working_days, sprint_length_days, sprint_start_dow,
+                  autonomy_mode, created_by FROM boards WHERE id = $1`,
+          [ctx.board.id],
+        ),
+      foreign_key: () =>
+        tx.tryQuery(
+          `INSERT INTO board_members (board_id, user_id, role, added_by)
+           VALUES ($1, gen_random_uuid(), 'member', $2)`,
+          [ctx.board.id, ctx.actorUserId],
+        ),
+      check: () => tx.tryQuery('UPDATE boards SET stale_days = 0 WHERE id = $1', [ctx.board.id]),
+    }[input.mode];
+    const res = await attempt();
+    if (!res.ok) return res;
+    return ok({ value: null, events: [] });
+  },
+});
+
 export const TEST_COMMANDS = [
   rename,
   bumpCounter,
@@ -474,6 +508,7 @@ export const TEST_COMMANDS = [
   lockUsersCommand,
   proposable,
   composite,
+  dbError,
 ];
 
 export function testRegistry(): CommandRegistry {

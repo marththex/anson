@@ -5,6 +5,37 @@ import { err, ok, type Result } from '../result.js';
 export const Id = z.uuid();
 export const Ver = z.int().min(1);
 
+/** Any control character (C0, DEL, C1): never allowed in a single-line name or title. */
+const CONTROL = /\p{Cc}/u;
+/** Control characters that stay out of multi-line text: all but tab, line feed and carriage return. */
+const CONTROL_EXCEPT_WHITESPACE = /(?![\t\n\r])\p{Cc}/u;
+/** A visible character: not a space, control or format character (zero-width space, joiner, BOM). */
+const VISIBLE = /[^\p{Z}\p{Cc}\p{Cf}\s]/u;
+
+/** A name or title: trimmed, then 1 to `max` characters with at least one visible character and no
+ * control characters (NUL would otherwise reach PostgreSQL and answer `internal`). A blank,
+ * whitespace-only or zero-width-only value is rejected and the stored value never has stray edge
+ * whitespace. */
+export const trimmedText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .refine((v) => !CONTROL.test(v), { message: 'must not contain control characters' })
+    .refine((v) => VISIBLE.test(v), { message: 'must not be blank' });
+
+/** A body of text kept as written (comments: indentation can matter, tabs and line breaks are
+ * fine) but never blank, with no other control characters. */
+export const nonBlankText = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .refine((v) => !CONTROL_EXCEPT_WHITESPACE.test(v), {
+      message: 'must not contain control characters',
+    })
+    .refine((v) => VISIBLE.test(v), { message: 'must not be blank' });
+
 export const POINTS_SCALE = [0, 0.5, 1, 2, 3, 5, 8, 13, 21, 40] as const;
 export const Points = z
   .union([
@@ -23,7 +54,7 @@ export const Points = z
 
 export const Criterion = z.strictObject({
   id: Id.optional(),
-  text: z.string().min(1).max(300),
+  text: trimmedText(300),
   done: z.boolean().default(false),
 });
 

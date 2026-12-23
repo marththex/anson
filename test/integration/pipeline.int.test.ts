@@ -292,6 +292,7 @@ describe('step 2: board context and permission', () => {
       'test.touchImplicit': { itemId: ID.item },
       'test.lockUsers': { userIds: [] },
       'test.composite': { name: 'x', expectedVersion: 1, child: 'ok' },
+      'test.dbError': { mode: 'unique' },
     };
     for (const def of TEST_COMMANDS.filter((d) => d.scope === 'board')) {
       const input = inputs[def.name] ?? {};
@@ -667,6 +668,23 @@ describe('atomic state and events (fault injection)', () => {
     } finally {
       await listener.stop();
     }
+  });
+
+  it.each([
+    ['unique', 'key_taken'],
+    ['foreign_key', 'invalid_parent'],
+    ['check', 'validation_failed'],
+  ] as const)('scrubs an error Result a command returns from tryQuery (%s)', async (mode, code) => {
+    const before = await snapshot();
+    const res = await exec('test.dbError', { mode }, user(ID.member));
+    expect(res.ok).toBe(false);
+    if (res.ok) return;
+    // Exactly the client-safe shape: no constraint field, no constraint name in the message.
+    expect(Object.keys(res.error).sort()).toEqual(['code', 'message']);
+    expect(res.error.code).toBe(code);
+    expect(res.error.message).not.toMatch(/_key|_fkey|_check|_pkey|boards_|board_members_|\(/);
+    expect(JSON.stringify(res)).not.toMatch(/boards_key_unique|board_members_user_id_fkey/);
+    expect(await snapshot()).toEqual(before);
   });
 
   it('returns internal for an unknown command name', async () => {

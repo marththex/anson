@@ -12,6 +12,7 @@ import type { LockedUser } from '../auth/users.js';
 import { withTx } from '../db/tx.js';
 import type { Tx } from '../db/tx.js';
 import { applyParsed, mapped } from './apply.js';
+import { scrubError } from './constraints.js';
 import { loadBoardContext, lockBoardByKey, poolQueryable } from './context.js';
 import type { Principal } from './context.js';
 import { eventActorFields, insertEvents, markAnsonEvents, notifyBoard } from './events.js';
@@ -259,7 +260,11 @@ export async function executeCommand(
     const hidden = await precheckMembership(def, ctx);
     if (hidden !== null) return hidden;
     const commandId = randomUUID();
-    return await withTx(ctx.pool, (tx) => transaction(tx, def, input.value, ctx, commandId));
+    const result = await withTx(ctx.pool, (tx) =>
+      transaction(tx, def, input.value, ctx, commandId),
+    );
+    // Whatever a command returned, an error leaves with only the fields a client may see.
+    return result.ok ? result : err(scrubError(result.error));
   } catch (e) {
     try {
       ctx.logError?.(e);

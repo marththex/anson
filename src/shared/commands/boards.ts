@@ -1,22 +1,69 @@
 import { z } from 'zod';
 import { AUTONOMY_MODES } from '../autonomy.js';
-import { BoardRole, Id, StatusGroup, Ver, hasAnyKey } from './common.js';
+import { BoardRole, Id, StatusGroup, Ver, hasAnyKey, trimmedText } from './common.js';
 
 export const BOARD_KEY_PATTERN = /^[A-Z][A-Z0-9]{1,5}$/;
 export const SPRINT_LENGTHS = [7, 14, 21, 28] as const;
 
-const BoardName = z.string().min(1).max(100);
+const BoardName = trimmedText(100);
 const BoardKey = z.string().regex(BOARD_KEY_PATTERN);
-const ColumnName = z.string().min(1).max(60);
+const ColumnName = trimmedText(60);
 const WipLimit = z.int().min(1).max(999);
 
+/** The canonical zone names of this runtime, plus UTC (which `supportedValuesOf` leaves out). */
+const CANONICAL_ZONES: ReadonlySet<string> = new Set([
+  'UTC',
+  ...(typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []),
+]);
+const CANONICAL_ZONES_LOWER: ReadonlySet<string> = new Set(
+  [...CANONICAL_ZONES].map((z) => z.toLowerCase()),
+);
+
+/**
+ * Names `Intl` accepts but that are wrong for a board's time zone, kept here so the form fails
+ * fast. The database decides in the end (`board.create`, `board.update` check
+ * `pg_timezone_names`): `CET`, `EET`, `MET` and `WET` are also PostgreSQL abbreviations, which
+ * `AT TIME ZONE` reads as a fixed offset with no daylight saving, one hour off from `Intl` in
+ * summer; `EST`, `MST` and `HST` are abbreviations too; `US/Pacific-New` was dropped from the
+ * tz database in 2020 and PostgreSQL does not know it (P2-06 review B-M1).
+ */
+export const DENIED_TIMEZONES: ReadonlySet<string> = new Set([
+  'CET',
+  'EET',
+  'MET',
+  'WET',
+  'EST',
+  'MST',
+  'HST',
+  'US/Pacific-New',
+]);
+
+/**
+ * True for an IANA zone name written the IANA way (`Europe/London`, `America/New_York`, `UTC`, link
+ * names such as `US/Eastern`). Rejected on purpose: UTC offsets (`+01:00`, `-0530`), which
+ * `Intl` reads as east of Greenwich but PostgreSQL's `AT TIME ZONE` reads as POSIX, west of it;
+ * names in the wrong case (`europe/berlin`), which are not canonical; and `DENIED_TIMEZONES`.
+ * The `Etc/GMT+5` family is real IANA and kept: its sign is inverted by design (it means UTC-5)
+ * in both `Intl` and PostgreSQL, so the two agree (P2-06 review A-L2, B-L2).
+ */
 export function isValidTimezone(tz: string): boolean {
+  if (DENIED_TIMEZONES.has(tz)) return false;
+  // Letters first: no offsets, no spaces, no empty segments.
+  if (!/^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*$/.test(tz)) return false;
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: tz });
-    return true;
   } catch {
     return false;
   }
+  if (CANONICAL_ZONES.has(tz)) return true;
+  // A case variant of a canonical name is not written the IANA way.
+  if (CANONICAL_ZONES_LOWER.has(tz.toLowerCase())) return false;
+  // A link name (`US/Eastern`, `Etc/UTC`, `EST5EDT`): every segment starts upper case, and a name
+  // with a slash is not all capitals.
+  const segments = tz.split('/');
+  return (
+    segments.every((s) => /^[A-Z]/.test(s)) && (segments.length === 1 || tz !== tz.toUpperCase())
+  );
 }
 const Timezone = z.string().min(1).max(64).refine(isValidTimezone, {
   message: 'must be a valid IANA time zone',
@@ -58,6 +105,28 @@ export const boardCreateInput = z.strictObject({
   autonomyMode: z.enum(AUTONOMY_MODES),
 });
 export type BoardCreateInput = z.infer<typeof boardCreateInput>;
+
+/** The columns a new board starts with (REQ-BRD-01#3): To Do, In Progress (WIP 5), Review (WIP 3),
+ * Done. `board.create` takes the columns from its input; the setup wizard and the API fill in
+ * these. */
+export const DEFAULT_BOARD_COLUMNS: readonly BoardColumnInput[] = [
+  { name: 'To Do', statusGroup: 'todo' },
+  { name: 'In Progress', statusGroup: 'in_progress', wipLimit: 5 },
+  { name: 'Review', statusGroup: 'review', wipLimit: 3 },
+  { name: 'Done', statusGroup: 'done' },
+];
+
+/** The other `board.create` defaults (REQ-BRD-01#3): Monday to Friday, 14-day sprints starting on
+ * Monday, Autopilot. Name, key and time zone have no default. */
+export const DEFAULT_BOARD_SETTINGS: Pick<
+  BoardCreateInput,
+  'workingDays' | 'sprintLengthDays' | 'sprintStartDow' | 'autonomyMode'
+> = {
+  workingDays: [1, 2, 3, 4, 5],
+  sprintLengthDays: 14,
+  sprintStartDow: 1,
+  autonomyMode: 'autopilot',
+};
 
 export const boardUpdateInput = z
   .strictObject({

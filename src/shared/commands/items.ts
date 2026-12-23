@@ -10,10 +10,12 @@ import {
   Position,
   Priority,
   Ver,
+  nonBlankText,
+  trimmedText,
   hasAnyKey,
 } from './common.js';
 
-const Title = z.string().min(1).max(200);
+const Title = trimmedText(200);
 const Description = z.string().max(20000);
 
 export const itemCreateInput = z.strictObject({
@@ -79,13 +81,13 @@ export type ItemLinkInput = z.infer<typeof itemLinkInput>;
 export const itemUnlinkInput = z.strictObject({ linkId: Id });
 export type ItemUnlinkInput = z.infer<typeof itemUnlinkInput>;
 
-export const commentAddInput = z.strictObject({ itemId: Id, body: z.string().min(1).max(5000) });
+export const commentAddInput = z.strictObject({ itemId: Id, body: nonBlankText(5000) });
 export type CommentAddInput = z.infer<typeof commentAddInput>;
 
 export const commentEditInput = z.strictObject({
   commentId: Id,
   expectedVersion: Ver,
-  body: z.string().min(1).max(5000),
+  body: nonBlankText(5000),
 });
 export type CommentEditInput = z.infer<typeof commentEditInput>;
 

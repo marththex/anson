@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P2-06 — Board and column commands (create, update, archive, restore, columns)
-- Last updated: 2026-12-18 (tasks done: 33/161)
+- Current task: P2-07 — Member commands, board invites, last-owner rule
+- Last updated: 2026-12-23 (tasks done: 34/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

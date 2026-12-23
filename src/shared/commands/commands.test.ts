@@ -1,5 +1,7 @@
 import {
   Criterion,
+  DEFAULT_BOARD_COLUMNS,
+  DEFAULT_BOARD_SETTINGS,
   Label,
   Points,
   Position,
@@ -9,6 +11,7 @@ import {
   columnArchiveInput,
   columnCreateInput,
   columnUpdateInput,
+  isValidTimezone,
   commentAddInput,
   commentEditInput,
   itemAssignInput,
@@ -316,5 +319,193 @@ describe('board schemas', () => {
     expect(valid(columnArchiveInput, { ...ref, moveItemsTo: id(2) })).toBe(true);
     expect(valid(memberAddInput, { userId: id(1), role: 'viewer' })).toBe(true);
     expect(valid(memberAddInput, { userId: id(1), role: 'admin' })).toBe(false);
+  });
+});
+
+describe('board defaults (REQ-BRD-01#3)', () => {
+  it('make a valid board.create input: four columns with WIP none, 5, 3, none, Mon to Fri, Autopilot', () => {
+    const input = {
+      name: 'Team',
+      key: 'TEAM',
+      timezone: 'UTC',
+      ...DEFAULT_BOARD_SETTINGS,
+      columns: [...DEFAULT_BOARD_COLUMNS],
+    };
+    expect(boardCreateInput.safeParse(input).success).toBe(true);
+    expect(DEFAULT_BOARD_COLUMNS.map((c) => [c.name, c.statusGroup, c.wipLimit])).toEqual([
+      ['To Do', 'todo', undefined],
+      ['In Progress', 'in_progress', 5],
+      ['Review', 'review', 3],
+      ['Done', 'done', undefined],
+    ]);
+    expect(DEFAULT_BOARD_SETTINGS).toEqual({
+      workingDays: [1, 2, 3, 4, 5],
+      sprintLengthDays: 14,
+      sprintStartDow: 1,
+      autonomyMode: 'autopilot',
+    });
+  });
+});
+
+describe('time zones (P2-06 review A-L2)', () => {
+  const create = (timezone: string) =>
+    boardCreateInput.safeParse({
+      name: 'Team',
+      key: 'TEAM',
+      timezone,
+      ...DEFAULT_BOARD_SETTINGS,
+      columns: [...DEFAULT_BOARD_COLUMNS],
+    });
+
+  it.each(['UTC', 'Europe/London', 'America/New_York', 'Asia/Kolkata', 'US/Eastern', 'Etc/GMT+1'])(
+    'accepts the IANA name %s',
+    (tz) => {
+      expect(isValidTimezone(tz)).toBe(true);
+      expect(create(tz).success).toBe(true);
+    },
+  );
+
+  it.each([
+    '+01:00',
+    '-0530',
+    '+0100',
+    '01:00',
+    'UTC+1',
+    'europe/london',
+    'EUROPE/LONDON',
+    'Europe/london',
+    'utc',
+    'Mars/Olympus',
+    'CET',
+    'EET',
+    'MET',
+    'WET',
+    'EST',
+    'MST',
+    'HST',
+    'US/Pacific-New',
+    'Europe/',
+    '/Europe/London',
+    'Europe//London',
+    'Europe/ London',
+    '',
+    ' UTC',
+  ])('rejects %j', (tz) => {
+    expect(isValidTimezone(tz)).toBe(false);
+    expect(create(tz).success).toBe(false);
+  });
+
+  it('is applied by board.update too', () => {
+    expect(boardUpdateInput.safeParse({ expectedVersion: 1, timezone: '+01:00' }).success).toBe(
+      false,
+    );
+    expect(
+      boardUpdateInput.safeParse({ expectedVersion: 1, timezone: 'Europe/London' }).success,
+    ).toBe(true);
+  });
+});
+
+describe('control and invisible characters (P2-06 review B-L1, B-L4)', () => {
+  const bad = ['a\u0000b', 'a\u0007b', 'tab\there', 'new\nline', 'del\u007f', 'c1\u0085x'];
+  const invisible = ['\u200b', '\u2060', '\ufeff', ' \u200b\u200d ', '\u00a0\u200b'];
+
+  it.each(bad)('rejects %j in a name or title', (value) => {
+    expect(boardUpdateInput.safeParse({ expectedVersion: 1, name: value }).success).toBe(false);
+    expect(
+      columnUpdateInput.safeParse({ columnId: id(1), expectedVersion: 1, name: value }).success,
+    ).toBe(false);
+    expect(itemCreateInput.safeParse({ type: 'story', title: value }).success).toBe(false);
+    expect(Criterion.safeParse({ text: value }).success).toBe(false);
+  });
+
+  it.each(invisible)('rejects the invisible-only name %j', (value) => {
+    expect(boardUpdateInput.safeParse({ expectedVersion: 1, name: value }).success).toBe(false);
+    expect(
+      columnCreateInput.safeParse({ name: value, statusGroup: 'todo', position: 0 }).success,
+    ).toBe(false);
+    expect(itemCreateInput.safeParse({ type: 'story', title: value }).success).toBe(false);
+    expect(commentAddInput.safeParse({ itemId: id(1), body: value }).success).toBe(false);
+  });
+
+  it('keeps names with accents, emoji sequences and a joiner next to visible text', () => {
+    for (const name of ['Café', '👨‍👩‍👧', 'a\u200bb', '日本語']) {
+      expect(boardUpdateInput.safeParse({ expectedVersion: 1, name }).success).toBe(true);
+    }
+  });
+
+  it('lets a comment body keep tabs and line breaks but not other control characters', () => {
+    const body = 'line one\n\tindented\r\nline three';
+    expect(commentAddInput.parse({ itemId: id(1), body }).body).toBe(body);
+    for (const value of ['a\u0000b', 'a\u0007b', 'x\u007f']) {
+      expect(commentAddInput.safeParse({ itemId: id(1), body: value }).success).toBe(false);
+      expect(
+        commentEditInput.safeParse({ commentId: id(1), expectedVersion: 1, body: value }).success,
+      ).toBe(false);
+    }
+  });
+});
+
+describe('names and titles are trimmed and never blank (P2-06 review A-L5)', () => {
+  const blanks = ['', ' ', '   ', '\t\n'];
+  const itemBase = { type: 'story' };
+
+  it('trims board, column, sprint and item names and criterion text', () => {
+    expect(boardUpdateInput.parse({ expectedVersion: 1, name: '  Team  ' }).name).toBe('Team');
+    expect(
+      columnCreateInput.parse({ name: ' To Do ', statusGroup: 'todo', position: 0 }).name,
+    ).toBe('To Do');
+    expect(columnUpdateInput.parse({ columnId: id(1), expectedVersion: 1, name: ' X ' }).name).toBe(
+      'X',
+    );
+    expect(
+      sprintCreateInput.parse({ name: ' S1 ', startDate: '2026-01-05', endDate: '2026-01-18' })
+        .name,
+    ).toBe('S1');
+    expect(itemCreateInput.parse({ ...itemBase, title: '  Title  ' }).title).toBe('Title');
+    expect(Criterion.parse({ text: '  do it ' }).text).toBe('do it');
+  });
+
+  it.each(blanks)('rejects the blank value %j everywhere a name or title is required', (blank) => {
+    expect(boardUpdateInput.safeParse({ expectedVersion: 1, name: blank }).success).toBe(false);
+    expect(
+      columnCreateInput.safeParse({ name: blank, statusGroup: 'todo', position: 0 }).success,
+    ).toBe(false);
+    expect(
+      columnUpdateInput.safeParse({ columnId: id(1), expectedVersion: 1, name: blank }).success,
+    ).toBe(false);
+    expect(
+      sprintCreateInput.safeParse({ name: blank, startDate: '2026-01-05', endDate: '2026-01-18' })
+        .success,
+    ).toBe(false);
+    expect(itemCreateInput.safeParse({ ...itemBase, title: blank }).success).toBe(false);
+    expect(Criterion.safeParse({ text: blank }).success).toBe(false);
+    expect(commentAddInput.safeParse({ itemId: id(1), body: blank }).success).toBe(false);
+    expect(
+      commentEditInput.safeParse({ commentId: id(1), expectedVersion: 1, body: blank }).success,
+    ).toBe(false);
+    expect(
+      boardCreateInput.safeParse({
+        name: blank,
+        key: 'TEAM',
+        timezone: 'UTC',
+        ...DEFAULT_BOARD_SETTINGS,
+        columns: [...DEFAULT_BOARD_COLUMNS],
+      }).success,
+    ).toBe(false);
+  });
+
+  it('keeps a comment body as written, indentation included', () => {
+    expect(commentAddInput.parse({ itemId: id(1), body: '  code\n    indented  ' }).body).toBe(
+      '  code\n    indented  ',
+    );
+  });
+
+  it('applies the length limit after trimming', () => {
+    expect(
+      boardUpdateInput.safeParse({ expectedVersion: 1, name: ' ' + 'x'.repeat(100) + ' ' }).success,
+    ).toBe(true);
+    expect(boardUpdateInput.safeParse({ expectedVersion: 1, name: 'x'.repeat(101) }).success).toBe(
+      false,
+    );
   });
 });

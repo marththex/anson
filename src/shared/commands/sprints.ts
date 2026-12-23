@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { DateOnly, Id, Ver, hasAnyKey } from './common.js';
+import { DateOnly, Id, Ver, hasAnyKey, trimmedText } from './common.js';
 
-const SprintName = z.string().min(1).max(100);
+const SprintName = trimmedText(100);
 const Goal = z.string().max(300);
 const Notes = z.string().max(20000);
 
