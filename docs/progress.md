@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P2-08 — Item commands: create, update, toggle criterion, assign
-- Last updated: 2026-12-23 (tasks done: 35/161)
+- Current task: P2-09 — Item commands: move, rank, sprint, archive, links, rank rebalance
+- Last updated: 2026-12-23 (tasks done: 36/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

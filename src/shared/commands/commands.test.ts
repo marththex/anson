@@ -23,12 +23,14 @@ import {
   itemToggleCriterionInput,
   itemUpdateInput,
   memberAddInput,
+  multilineText,
   parseInput,
   sprintCompleteInput,
   sprintCreateInput,
   sprintSetCapacityInput,
   sprintStartInput,
   sprintUpdateInput,
+  trimmedMultilineText,
 } from './index.js';
 
 const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -60,8 +62,9 @@ describe('common shapes', () => {
     expect(Label.safeParse('has space').success).toBe(false);
   });
 
-  it('defaults criterion done to false and bounds text', () => {
-    expect(Criterion.parse({ text: 'a' })).toEqual({ text: 'a', done: false });
+  it('leaves criterion done unset when omitted (the command decides) and bounds text', () => {
+    expect(Criterion.parse({ text: 'a' })).toEqual({ text: 'a' });
+    expect(Criterion.parse({ text: 'a', done: true })).toEqual({ text: 'a', done: true });
     expect(Criterion.safeParse({ text: '' }).success).toBe(false);
     expect(Criterion.safeParse({ text: 'x'.repeat(300) }).success).toBe(true);
     expect(Criterion.safeParse({ text: 'x'.repeat(301) }).success).toBe(false);
@@ -507,5 +510,112 @@ describe('names and titles are trimmed and never blank (P2-06 review A-L5)', () 
     expect(boardUpdateInput.safeParse({ expectedVersion: 1, name: 'x'.repeat(101) }).success).toBe(
       false,
     );
+  });
+});
+
+describe('free multi-line text (P2-06 review carry-over)', () => {
+  const ref = { itemId: id(1), expectedVersion: 1 };
+  const sprintRef = { sprintId: id(2), expectedVersion: 1 };
+  const bad = ['a\u0000b', 'a\u0007b', 'a\u001bb', 'x\u007f', 'c1\u0085x', 'a\u000bb', 'a\u000cb'];
+
+  it('keeps tabs, line feeds and carriage returns in descriptions, goals and notes', () => {
+    const text = 'line one\n\tindented\r\nline three';
+    expect(
+      itemCreateInput.parse({ type: 'story', title: 'T', description: text }).description,
+    ).toBe(text);
+    expect(
+      itemUpdateInput.parse({ ...ref, changes: { description: text } }).changes.description,
+    ).toBe(text);
+    expect(
+      sprintCreateInput.parse({ startDate: '2026-01-05', endDate: '2026-01-18', goal: text }).goal,
+    ).toBe(text);
+    expect(sprintUpdateInput.parse({ ...sprintRef, notes: text }).notes).toBe(text);
+    expect(sprintUpdateInput.parse({ ...sprintRef, notes: '' }).notes).toBe('');
+  });
+
+  it.each(bad)('rejects %j in a description, goal, note and blocked reason', (value) => {
+    expect(fieldPaths(itemCreateInput, { type: 'story', title: 'T', description: value })).toEqual([
+      'description',
+    ]);
+    expect(fieldPaths(itemUpdateInput, { ...ref, changes: { description: value } })).toEqual([
+      'changes.description',
+    ]);
+    expect(fieldPaths(itemUpdateInput, { ...ref, changes: { blockedReason: value } })).toEqual([
+      'changes.blockedReason',
+    ]);
+    expect(
+      fieldPaths(sprintCreateInput, {
+        startDate: '2026-01-05',
+        endDate: '2026-01-18',
+        goal: value,
+      }),
+    ).toEqual(['goal']);
+    expect(fieldPaths(sprintUpdateInput, { ...sprintRef, notes: value })).toEqual(['notes']);
+    expect(fieldPaths(sprintUpdateInput, { ...sprintRef, goal: value })).toEqual(['goal']);
+  });
+
+  it('applies the length limits and trims blockedReason before it checks them', () => {
+    expect(
+      valid(itemCreateInput, { type: 'story', title: 'T', description: 'x'.repeat(20000) }),
+    ).toBe(true);
+    expect(
+      valid(itemCreateInput, { type: 'story', title: 'T', description: 'x'.repeat(20001) }),
+    ).toBe(false);
+    const reason = (blockedReason: string) =>
+      itemUpdateInput.safeParse({ ...ref, changes: { blockedReason } });
+    const padded = reason(`  ${'x'.repeat(500)}\n `);
+    expect(padded.success && padded.data.changes.blockedReason).toBe('x'.repeat(500));
+    expect(reason('x'.repeat(501)).success).toBe(false);
+    const trimmed = reason('\t why \n');
+    expect(trimmed.success && trimmed.data.changes.blockedReason).toBe('why');
+  });
+
+  it.each(['', ' ', '\t\n ', '\u00a0', '\u200b', '\ufeff', ' \u200b '])(
+    'rejects the blank blockedReason %j and still accepts null to clear',
+    (value) => {
+      expect(valid(itemUpdateInput, { ...ref, changes: { blockedReason: value } })).toBe(false);
+      expect(valid(itemUpdateInput, { ...ref, changes: { blockedReason: null } })).toBe(true);
+    },
+  );
+
+  it('exports helpers with the same rules for other free text', () => {
+    expect(multilineText(5).safeParse('a\tb\n').success).toBe(true);
+    expect(multilineText(5).safeParse('').success).toBe(true);
+    expect(multilineText(5).safeParse('abcdef').success).toBe(false);
+    expect(multilineText(5).safeParse('a\u0000').success).toBe(false);
+    expect(trimmedMultilineText(5).safeParse('  ').success).toBe(false);
+    expect(trimmedMultilineText(5).parse(' ab\ncd ')).toBe('ab\ncd');
+  });
+});
+
+describe('lone surrogates are refused as invalid text (P2-08 review A, M3)', () => {
+  const ref = { itemId: id(1), expectedVersion: 1 };
+  const bad = ['a\ud800b', '\udc00', 'x\ud83d', '\ud83d\u0041'];
+
+  it.each(bad)('rejects %j in every free-text field', (value) => {
+    expect(valid(itemCreateInput, { type: 'story', title: value })).toBe(false);
+    expect(valid(itemCreateInput, { type: 'story', title: 'T', description: value })).toBe(false);
+    expect(valid(itemCreateInput, { type: 'story', title: 'T', criteria: [{ text: value }] })).toBe(
+      false,
+    );
+    expect(valid(itemUpdateInput, { ...ref, changes: { blockedReason: value } })).toBe(false);
+    expect(valid(boardUpdateInput, { expectedVersion: 1, name: value })).toBe(false);
+    expect(valid(commentAddInput, { itemId: id(1), body: value })).toBe(false);
+    expect(
+      valid(sprintCreateInput, { startDate: '2026-01-05', endDate: '2026-01-18', goal: value }),
+    ).toBe(false);
+    expect(valid(sprintUpdateInput, { sprintId: id(2), expectedVersion: 1, notes: value })).toBe(
+      false,
+    );
+    expect(multilineText(10).safeParse(value).success).toBe(false);
+    expect(trimmedMultilineText(10).safeParse(value).success).toBe(false);
+  });
+
+  it('keeps whole surrogate pairs', () => {
+    for (const value of ['🚀', 'a😀b', '👨‍👩‍👧']) {
+      expect(valid(itemCreateInput, { type: 'story', title: value, description: value })).toBe(
+        true,
+      );
+    }
   });
 });

@@ -1438,7 +1438,7 @@
       "verify": [
         "npx jest test/integration/item-commands"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P2-09",
@@ -1476,7 +1476,8 @@
         "Moving or ranking next to neighbours whose rank keys are equal (or too close for rankBetween) triggers a rebalance of that list in the same transaction instead of a 500; rankBetween throws on tied keys (P2-01 review, L3).",
         "itemRankInput.position requires exactly one of afterItemId or beforeItemId (or an explicit top/bottom anchor if the design has one); {} is rejected. Add the undo.event, undo.run and rank.rebalance schemas the design lists if this task or P2-12 needs them (P2-02 review L2, L4).",
         "Carry-over from the P2-04 review: `item.setSprint` rejects an archived sprint, and item reads treat a sprint with `archived_at` set as no sprint.",
-        "Carry-over from the P2-06 review: `item.move` uses the same `done_at` rule (`doneAtChange`) and the same `item.moved` payload `snap` shape as `column.archive` (src/server/commands/columns.ts), shared from one helper, with a test that both produce identical payloads for the same transition."
+        "Carry-over from the P2-06 review: `item.move` uses the same `done_at` rule (`doneAtChange`) and the same `item.moved` payload `snap` shape as `column.archive` (src/server/commands/columns.ts), shared from one helper, with a test that both produce identical payloads for the same transition.",
+        "Carry-over from the P2-08 review: rank rebalance also triggers when a new or moved item's key would exceed 64 characters (as `column.create`/`column.reorder` do in P2-06), so `item.create` appends and repeated inserts at one anchor stay short; `item.create` uses the same helper; a test creates 400 items at one anchor and asserts every key is at most 64 characters."
       ],
       "verify": [
         "npx jest test/integration/item-moves"
@@ -1575,7 +1576,8 @@
         "`sprint.started` undo only while the sprint is still active, nothing later changed its items' sprint and no item moved to done; it reverts to `planned`, nulls `committed_*`, keeps the commitment rows under their `start_no`; a restart uses `start_no + 1`; `sprint.completed` undo has the similar guard.",
         "The inverse runs through the normal pipeline with `undo_of` set and the original trigger type; `undo.run` is implemented as a reusable function (used in Phase 3 for Anson runs) that applies all or nothing and lists conflicts.",
         "Integration tests for each family plus start, undo, restart producing a new commitment set.",
-        "Carry-over from the P2-05 review: before undo first uses `applyCommand`, `applyParsed` asserts that a child's `lockUserIds` are all in `ctx.users` (else `internal`, tested), and a `mergeRuns` helper merges children's events, audit rows and notifications into the parent (tested)."
+        "Carry-over from the P2-05 review: before undo first uses `applyCommand`, `applyParsed` asserts that a child's `lockUserIds` are all in `ctx.users` (else `internal`, tested), and a `mergeRuns` helper merges children's events, audit rows and notifications into the parent (tested).",
+        "Carry-over from the P2-08 review: undo that replays through a command which now refuses (an assignee who left, was deactivated or became a Viewer gives `validation_failed`; a since-archived parent gives `invalid_parent`) returns an undo conflict with a plain reason, never `internal`; tests cover both."
       ],
       "verify": [
         "npx jest test/integration/undo"

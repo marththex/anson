@@ -9,6 +9,10 @@ export const Ver = z.int().min(1);
 const CONTROL = /\p{Cc}/u;
 /** Control characters that stay out of multi-line text: all but tab, line feed and carriage return. */
 const CONTROL_EXCEPT_WHITESPACE = /(?![\t\n\r])\p{Cc}/u;
+/** A lone surrogate (not half of a pair): invalid text that PostgreSQL would refuse. `isWellFormed` is
+ * ES2024 and the build targets ES2023, so the regex does the same job. */
+const LONE_SURROGATE = /\p{Cs}/u;
+const WELL_FORMED = { message: 'must be valid text' };
 /** A visible character: not a space, control or format character (zero-width space, joiner, BOM). */
 const VISIBLE = /[^\p{Z}\p{Cc}\p{Cf}\s]/u;
 
@@ -23,17 +27,41 @@ export const trimmedText = (max: number) =>
     .min(1)
     .max(max)
     .refine((v) => !CONTROL.test(v), { message: 'must not contain control characters' })
+    .refine((v) => !LONE_SURROGATE.test(v), WELL_FORMED)
     .refine((v) => VISIBLE.test(v), { message: 'must not be blank' });
 
-/** A body of text kept as written (comments: indentation can matter, tabs and line breaks are
- * fine) but never blank, with no other control characters. */
-export const nonBlankText = (max: number) =>
+/** Free multi-line text kept as written (descriptions, sprint goals and notes): up to `max`
+ * characters, may be empty, tab, line feed and carriage return allowed, every other control
+ * character (NUL included) refused with `validation_failed` instead of reaching PostgreSQL. */
+export const multilineText = (max: number) =>
   z
     .string()
     .max(max)
     .refine((v) => !CONTROL_EXCEPT_WHITESPACE.test(v), {
       message: 'must not contain control characters',
     })
+    .refine((v) => !LONE_SURROGATE.test(v), WELL_FORMED);
+
+/** A body of text kept as written (comments: indentation can matter, tabs and line breaks are
+ * fine) but never blank, with no other control characters. */
+export const nonBlankText = (max: number) =>
+  multilineText(max).refine((v) => VISIBLE.test(v), {
+    message: 'must not be blank',
+  });
+
+/** Multi-line text that is trimmed and may not be blank (`blockedReason`): after trimming 1 to
+ * `max` characters with at least one visible character, so the stored value has no edge
+ * whitespace and a whitespace-only value is refused, never silently turned into "not blocked". */
+export const trimmedMultilineText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .refine((v) => !CONTROL_EXCEPT_WHITESPACE.test(v), {
+      message: 'must not contain control characters',
+    })
+    .refine((v) => !LONE_SURROGATE.test(v), WELL_FORMED)
     .refine((v) => VISIBLE.test(v), { message: 'must not be blank' });
 
 export const POINTS_SCALE = [0, 0.5, 1, 2, 3, 5, 8, 13, 21, 40] as const;
@@ -55,7 +83,8 @@ export const Points = z
 export const Criterion = z.strictObject({
   id: Id.optional(),
   text: trimmedText(300),
-  done: z.boolean().default(false),
+  /** Omitted: a criterion that already exists keeps its state (item.update), a new one is not done. */
+  done: z.boolean().optional(),
 });
 
 export const Label = z.string().regex(/^[A-Za-z0-9_.:-]{1,30}$/);

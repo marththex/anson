@@ -10,13 +10,15 @@ import {
   Position,
   Priority,
   Ver,
+  multilineText,
   nonBlankText,
+  trimmedMultilineText,
   trimmedText,
   hasAnyKey,
 } from './common.js';
 
 const Title = trimmedText(200);
-const Description = z.string().max(20000);
+const Description = multilineText(20000);
 
 export const itemCreateInput = z.strictObject({
   type: ItemType,
@@ -43,7 +45,7 @@ export const itemChanges = z
     priority: Priority.optional(),
     labels: Labels.optional(),
     parentId: Id.nullable().optional(),
-    blockedReason: z.string().max(500).nullable().optional(),
+    blockedReason: trimmedMultilineText(500).nullable().optional(),
   })
   .refine(hasAnyKey, { message: 'at least one change is required' });
 export type ItemChanges = z.infer<typeof itemChanges>;

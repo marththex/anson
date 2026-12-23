@@ -1,9 +1,9 @@
 import { z } from 'zod';
-import { DateOnly, Id, Ver, hasAnyKey, trimmedText } from './common.js';
+import { DateOnly, Id, Ver, hasAnyKey, multilineText, trimmedText } from './common.js';
 
 const SprintName = trimmedText(100);
-const Goal = z.string().max(300);
-const Notes = z.string().max(20000);
+const Goal = multilineText(300);
+const Notes = multilineText(20000);
 
 export const sprintCreateInput = z.strictObject({
   name: SprintName.optional(),

@@ -12,6 +12,7 @@ import type { Result } from '../../shared/result.js';
 import type { Tx } from '../db/tx.js';
 import { doneAtChange, validateColumnArchive } from '../domain/rules.js';
 import { defineCommand } from './define.js';
+import { itemSnap } from './snap.js';
 import type { NewEvent, RunContext } from './types.js';
 
 /** Most active columns a board may have: the same bound as `board.create`. */
@@ -378,13 +379,13 @@ export const columnArchive = defineCommand({
         payload: {
           before: { columnId: target.id },
           after: { columnId: moveTo?.id ?? null },
-          snap: {
+          snap: itemSnap({
             group: moveTo?.statusGroup ?? null,
-            points: item.points === null ? null : Number(item.points),
+            points: item.points,
             sprintId: item.sprint_id,
             archived: item.archived,
             columnId: moveTo?.id ?? null,
-          },
+          }),
           extra: { viaColumnArchive: true },
         },
       });
