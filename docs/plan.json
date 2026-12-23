@@ -1397,7 +1397,7 @@
       "verify": [
         "npx jest test/integration/members"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P2-08",
@@ -1607,7 +1607,8 @@
       "acceptance": [
         "One dedicated `LISTEN anson_board` connection as `anson_app` reconnects with backoff and emits `resync` to every stream on reconnect; the hub keeps `Map<boardId, Set<Stream>>` and writes `id/event/data` frames with no free text in the data.",
         "`GET /api/boards/:key/stream` checks session and membership (non-member 404); `Last-Event-ID: n` replays up to 500 events from `events` and sends `event: resync` beyond that; a `: ping` comment every 25 s.",
-        "Notifications fire only on commit (a rolled-back command produces no frame); integration test opens two streams for two boards and proves isolation."
+        "Notifications fire only on commit (a rolled-back command produces no frame); integration test opens two streams for two boards and proves isolation.",
+        "Carry-over from the P2-07 review: the hub LISTENs on `anson_control` (payloads `{userId, boardId}` from `member.remove` and `{userId}` from deactivation, see docs/decisions.md P2-07) and closes the affected user's streams for that board, or all their streams, at once; integration tests prove a removed member's and a deactivated user's open streams close without waiting for the 60 s timer."
       ],
       "verify": [
         "npx jest test/integration/sse"
@@ -1644,7 +1645,8 @@
       "acceptance": [
         "`POST /api/boards/:key/commands/:name` with `{input}` returns `200 applied`, `202 proposed` (Phase 3) or the error body; `GET /api/boards` (mine; Admin `?all=1`), `POST /api/boards` runs `board.create`, `GET /api/boards/:key`, `GET /api/boards/:key/members`.",
         "Every route has a `mutates` registry entry; a guard test spies on `executeCommand` and asserts every `mutates:true` route goes through it, and a second guard asserts only `src/server/commands/**` and `src/server/db/**` contain SQL that writes board data tables (REQ-CMD-01#3).",
-        "Isolation test: for every command and every read route, a signed-in non-member receives 404 and a member of another board never sees ids from this board (REQ-BRD-04#4)."
+        "Isolation test: for every command and every read route, a signed-in non-member receives 404 and a member of another board never sees ids from this board (REQ-BRD-04#4).",
+        "Carry-over from the P2-07 review: the route-registry `mutates` guard allow-lists the invite accept/join paths (`src/server/auth/invites.ts` `joinBoard`), which write `board_members` outside `executeCommand` by design; the guard test names them explicitly."
       ],
       "verify": [
         "npx jest test/integration/api-commands test/integration/isolation"
@@ -2041,7 +2043,8 @@
       "acceptance": [
         "Board tab: name, key (read-only), time zone, working days, sprint length, start day, columns editor (add, rename, reorder, WIP limit, archive with move-to), and archive-board action with confirm; edits use `expectedVersion` and show conflicts.",
         "Members tab: list with roles, role select, remove, board invite link creation (shown once), last-owner error text; tabs hidden or read-only for roles that cannot use them; Account, Users, Models, Voice tabs appear for the right roles.",
-        "Tests cover role gating, last-owner message, column archive with move-to."
+        "Tests cover role gating, last-owner message, column archive with move-to.",
+        "Carry-over from the P2-07 review: the invite page (`InviteAccept.tsx`) reads `invite.board` from the preview; a signed-in user opening a board invite sees the board name and role and joins through `POST /api/invites/:token/join` (never creating a second account); 409 and 410 are shown as plain messages; Owners can create and revoke board invites in the Members tab. Component tests cover each path."
       ],
       "verify": [
         "npm test -- src/web/features/settings"

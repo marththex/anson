@@ -173,7 +173,8 @@ const definitions = {
     }),
   ),
   'invite.accepted': def('invite', z.strictObject({ inviteId: id, userId: id })),
-  'invite.revoked': def('invite', z.strictObject({ inviteId: id })),
+  // boardId is present when the revoked invite was a board invite.
+  'invite.revoked': def('invite', z.strictObject({ inviteId: id, boardId: id.optional() })),
   // userId is set only when the typed username exists; otherwise only a count is kept, so
   // attacker-typed text never reaches the table.
   login_locked: def('user', z.strictObject({ userId: id.optional(), failureCount: count }), 'none'),

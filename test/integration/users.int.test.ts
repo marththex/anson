@@ -11,6 +11,7 @@ import { fakeClock } from '../../src/shared/clock';
 import type { FakeClock } from '../../src/shared/clock';
 import { ok } from '../../src/shared/result';
 import { createTestDb } from '../support/db';
+import { listen } from '../support/listen';
 import type { TestDb } from '../support/db';
 
 const MIGRATIONS = path.join(process.cwd(), 'migrations');
@@ -460,6 +461,42 @@ describe('deactivating and demoting', () => {
       headers: { origin: ORIGIN },
     });
     expect(again.statusCode).toBe(200);
+  });
+
+  it('sends one anson_control message with only the user id when a user is deactivated, on commit only', async () => {
+    const admin = await adminNamed('boss');
+    const userId = await addUser('worker');
+    const listener = await listen(db, 'anson_control');
+    try {
+      // Changes that do not deactivate, and a refused deactivation, send nothing.
+      expect((await patchUser(admin, userId, { displayName: 'Renamed' })).statusCode).toBe(200);
+      expect((await patchUser(admin, userId, { role: 'admin' })).statusCode).toBe(200);
+      expect(await listener.settle()).toEqual([]);
+      expect((await patchUser(admin, userId, { isActive: false })).statusCode).toBe(200);
+      expect(await listener.waitFor(1)).toEqual([{ userId }]);
+      expect(await listener.settle()).toEqual([{ userId }]);
+    } finally {
+      await listener.stop();
+    }
+  });
+
+  it('sends no anson_control message when the deactivation is refused (last admin) or the user is already inactive', async () => {
+    const admin = await adminNamed('boss');
+    const userId = await addUser('worker');
+    expect((await patchUser(admin, userId, { isActive: false })).statusCode).toBe(200);
+    const listener = await listen(db, 'anson_control');
+    try {
+      expect((await patchUser(admin, userId, { isActive: false })).statusCode).toBe(200);
+      const refused = await patchUser(admin, admin.userId, { isActive: false });
+      expect(refused.statusCode).toBe(409);
+      expect(await listener.settle()).toEqual([]);
+      // Reactivating is not a deactivation.
+      const reactivated = await patchUser(admin, userId, { isActive: true });
+      expect(reactivated.statusCode).toBe(200);
+      expect(await listener.settle()).toEqual([]);
+    } finally {
+      await listener.stop();
+    }
   });
 
   it('clears the cookie when an admin deactivates themselves', async () => {

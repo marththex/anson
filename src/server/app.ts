@@ -10,6 +10,7 @@ import { registerAuthRoutes } from './api/auth.js';
 import { registerHealthRoute } from './api/health.js';
 import { registerAccountRoutes } from './api/account.js';
 import { registerAdminUserRoutes } from './api/admin-users.js';
+import { registerBoardInviteRoutes } from './api/board-invites.js';
 import { registerInviteRoutes } from './api/invites.js';
 import { registerResetRoutes } from './api/resets.js';
 import { registerSetupRoutes } from './api/setup.js';
@@ -70,7 +71,7 @@ function requestIdFor(request: { headers: IncomingHttpHeaders }): string {
 
 const LINK_TOKEN_ROUTES: readonly { method: string; path: RegExp }[] = [
   { method: 'GET', path: /^\/api\/invites\/[^/]*$/ },
-  { method: 'POST', path: /^\/api\/invites\/[^/]*\/accept$/ },
+  { method: 'POST', path: /^\/api\/invites\/[^/]*\/(?:accept|join)$/ },
   { method: 'POST', path: /^\/api\/auth\/reset\/[^/]*$/ },
 ];
 
@@ -163,6 +164,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     registerSetupRoutes(app, deps.auth, deps.setupCode ?? createSetupCode(null));
     const links = { policy, publicUrl: deps.publicUrl ?? DEFAULT_PUBLIC_URL };
     registerInviteRoutes(app, deps.auth, links);
+    registerBoardInviteRoutes(app, deps.auth, links);
     registerResetRoutes(app, deps.auth, links);
     registerAdminUserRoutes(app, deps.auth);
     registerAccountRoutes(app, deps.auth);

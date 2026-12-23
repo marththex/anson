@@ -549,7 +549,9 @@ The inverse runs through the normal pipeline (permission, version check on curre
 | `GET/PUT /api/admin/voice` | admin | transcription settings |
 | `GET /api/boards` · `POST /api/boards` | session | list mine (admin: all with `?all=1`); create runs `board.create` |
 | `GET /api/boards/:key` | member | board, columns, my role, sprint summary, Anson state |
-| `POST /api/boards/:key/invites` | owner | board invite |
+| `POST /api/boards/:key/invites` | owner | board invite (`{role, expiresInDays?}` → 201 `{invite, link}`) |
+| `POST /api/boards/:key/invites/:id/revoke` | creating owner or admin | revoke a board invite (amended by P2-07) |
+| `POST /api/invites/:token/join` | session + CSRF | a signed-in user joins the invite's board; 409 for instance invites or existing members (amended by P2-07) |
 | `GET /api/boards/:key/members` | member | with roles and capacity |
 | `GET /api/boards/:key/items` | member | list/search with filters (`q, type, assignee, label, priority, sprint, column, epic, blocked, archived, limit, cursor`) |
 | `GET /api/boards/:key/items/:itemKey` | member | one item with criteria, links, recent comments |

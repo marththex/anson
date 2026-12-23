@@ -1,8 +1,13 @@
+import { randomUUID } from 'node:crypto';
 import type { Clock } from '../../shared/clock.js';
 import { commandError } from '../../shared/errors.js';
 import { err, ok } from '../../shared/result.js';
 import type { Result } from '../../shared/result.js';
 import { writeAudit } from '../audit/audit.js';
+import { lockBoard } from '../commands/context.js';
+import { eventActorFields, insertEvents, notifyBoard } from '../commands/events.js';
+import { memberAddedEvent, upsertMember } from '../commands/members.js';
+import type { BoardRoleName } from '../commands/types.js';
 import type { Pool } from '../db/pool.js';
 import { withTx } from '../db/tx.js';
 import type { Tx } from '../db/tx.js';
@@ -28,8 +33,9 @@ export interface CreatedInvite {
 }
 
 /**
- * Inserts an instance invite (board_id and board_role stay null until P2-07) and its audit row in
- * the caller's transaction. Only the SHA-256 of the token is stored.
+ * Inserts an instance invite (board_id and board_role stay null; board invites are in
+ * board-invites.ts) and its audit row in the caller's transaction. Only the SHA-256 of the token
+ * is stored.
  */
 export async function createInvite(
   tx: Tx,
@@ -64,10 +70,28 @@ export async function createInvite(
   return ok({ id, token, role: input.role, createdAt: now, expiresAt });
 }
 
+/**
+ * The part of "open" that is not about the token's own state: an instance invite is always fine
+ * (its creator's deactivation or demotion already revokes it); a board invite needs a live board
+ * and a creator who is still an active Admin or an Owner member of that board. So an Owner who
+ * was demoted or removed, or a board that was archived, makes the link dead (410) without a
+ * separate cleanup job. `i` is the invites alias. The caller holds the board lock and a share
+ * lock on the creator when it claims, so the answer cannot change before commit.
+ */
+const BOARD_INVITE_USABLE = `(i.board_id IS NULL OR EXISTS (
+  SELECT 1 FROM boards b JOIN users c ON c.id = i.created_by
+   WHERE b.id = i.board_id AND b.archived_at IS NULL AND c.is_active AND c.kind = 'human'
+     AND (c.role = 'admin' OR EXISTS (
+       SELECT 1 FROM board_members m
+        WHERE m.board_id = b.id AND m.user_id = c.id AND m.role = 'owner'
+          AND m.removed_at IS NULL))))`;
+
 export interface OpenInvite {
   id: string;
   role: InstanceRole;
   expiresAt: Date;
+  /** The board and role a board invite grants; null for an instance invite. */
+  board: { key: string; name: string; role: BoardRoleName } | null;
 }
 
 /** The invite for a token when it is unused, unrevoked and unexpired; otherwise undefined. */
@@ -78,16 +102,28 @@ export async function findOpenInvite(
 ): Promise<OpenInvite | undefined> {
   const hash = linkTokenHash(token);
   if (hash === undefined) return undefined;
-  const { rows } = await pool.query<{ id: string; instance_role: InstanceRole; expires_at: Date }>(
-    `SELECT id::text AS id, instance_role, expires_at
-       FROM invites
-      WHERE token_hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $2`,
+  const { rows } = await pool.query<{
+    id: string;
+    instance_role: InstanceRole;
+    expires_at: Date;
+    board_key: string | null;
+    board_name: string | null;
+    board_role: BoardRoleName | null;
+  }>(
+    `SELECT i.id::text AS id, i.instance_role, i.expires_at, i.board_role,
+            bd.key AS board_key, bd.name AS board_name
+       FROM invites i LEFT JOIN boards bd ON bd.id = i.board_id
+      WHERE i.token_hash = $1 AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > $2
+        AND ${BOARD_INVITE_USABLE}`,
     [hash, clock.now()],
   );
   const row = rows[0];
-  return row === undefined
-    ? undefined
-    : { id: row.id, role: row.instance_role, expiresAt: row.expires_at };
+  if (row === undefined) return undefined;
+  const board =
+    row.board_key !== null && row.board_name !== null && row.board_role !== null
+      ? { key: row.board_key, name: row.board_name, role: row.board_role }
+      : null;
+  return { id: row.id, role: row.instance_role, expiresAt: row.expires_at, board };
 }
 
 export interface NewAccount {
@@ -103,12 +139,118 @@ export interface AcceptedInvite {
   session: NewSession;
 }
 
+interface InviteScope {
+  boardId: string | null;
+  createdBy: string;
+  locked: Awaited<ReturnType<typeof lockUsers>>;
+}
+
 /**
- * Accepts an invite: one transaction that marks it used, creates the human user, writes the audit
- * rows and starts the session. The claim is a single `UPDATE ... WHERE used_at IS NULL`, so two
- * parallel accepts of one token cannot both succeed (the second waits for the first's row lock,
- * then matches nothing and gets `gone`). A taken username rolls the claim back, so the invite
- * stays usable.
+ * The locks of an accept, in the order of AGENTS.md: the per-board lock first (a board invite
+ * adds a `board_members` row, which is a board write), then the `users` rows in one ascending
+ * statement (the caller's own row, and for a board invite the creator's, so the creator's rights
+ * stay fixed until commit), then everything dependent. The board id comes from a plain read of
+ * the invite taken before any lock: `board_id` and `created_by` never change after creation, so
+ * the read is safe, and the claim that follows is the authoritative check.
+ */
+async function lockInviteScope(
+  tx: Tx,
+  hash: Buffer,
+  userIds: readonly (string | undefined)[],
+): Promise<Result<InviteScope>> {
+  const found = await tx.query<{ board_id: string | null; created_by: string }>(
+    'SELECT board_id::text AS board_id, created_by::text AS created_by FROM invites WHERE token_hash = $1',
+    [hash],
+  );
+  const invite = found[0];
+  if (invite === undefined) return err(commandError('gone', LINK_GONE_MESSAGE));
+  if (invite.board_id !== null) await lockBoard(tx, invite.board_id);
+  const locked = await lockUsers(
+    tx,
+    [...userIds, invite.board_id === null ? undefined : invite.created_by],
+    'share',
+  );
+  return ok({ boardId: invite.board_id, createdBy: invite.created_by, locked });
+}
+
+interface ClaimedInvite {
+  id: string;
+  instance_role: InstanceRole;
+  board_id: string | null;
+  board_role: BoardRoleName | null;
+  created_by: string;
+}
+
+/** Claims the invite with a single `UPDATE ... WHERE used_at IS NULL`, so two parallel uses of
+ * one token cannot both win (the second waits for the first's row lock, then matches nothing). */
+async function claimInvite(tx: Tx, hash: Buffer, now: Date): Promise<ClaimedInvite | undefined> {
+  const claimed = await tx.query<ClaimedInvite>(
+    `UPDATE invites AS i SET used_at = $2
+      WHERE i.token_hash = $1 AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > $2
+        AND ${BOARD_INVITE_USABLE}
+      RETURNING i.id::text AS id, i.instance_role, i.board_id::text AS board_id, i.board_role,
+                i.created_by::text AS created_by`,
+    [hash, now],
+  );
+  return claimed[0];
+}
+
+/**
+ * Adds the invitee to the invite's board inside the accept transaction, with the same row
+ * logic, event and audit row as `member.add` (the pipeline's own permission check cannot run
+ * here: the invitee is not yet a member, and the invite is the authority). The board lock is
+ * already held, so the event ids of the board stay commit-ordered. The event's actor is the
+ * invitee; `added_by` is the invite's creator.
+ */
+async function joinBoard(
+  tx: Tx,
+  p: {
+    boardId: string;
+    role: BoardRoleName;
+    userId: string;
+    inviteCreator: string;
+    clock: Clock;
+  },
+): Promise<Result<void>> {
+  const now = p.clock.now();
+  const outcome = await upsertMember(tx, {
+    boardId: p.boardId,
+    userId: p.userId,
+    role: p.role,
+    addedBy: p.inviteCreator,
+    now,
+  });
+  if (outcome === 'exists') {
+    return err(commandError('invalid_state', 'You are already a member of this board.'));
+  }
+  const inserted = await insertEvents(tx, {
+    boardId: p.boardId,
+    commandId: randomUUID(),
+    now,
+    actor: eventActorFields({ type: 'user', userId: p.userId, instanceRole: 'user' }),
+    events: [
+      memberAddedEvent(p.userId, p.role, {
+        viaInvite: true,
+        ...(outcome === 'readded' ? { readded: true } : {}),
+      }),
+    ],
+  });
+  await notifyBoard(tx, inserted, [], p.boardId);
+  await writeAudit(
+    tx,
+    'member.added',
+    { actorId: p.userId, clock: p.clock },
+    { boardId: p.boardId, userId: p.userId, role: p.role },
+  );
+  return ok(undefined);
+}
+
+/**
+ * Accepts an invite: one transaction that marks it used, creates the human user, adds the board
+ * membership when the invite names a board, writes the audit rows and starts the session. The
+ * claim is a single `UPDATE ... WHERE used_at IS NULL`, so two parallel accepts of one token
+ * cannot both succeed. A taken username rolls the claim back, so the invite stays usable. For a
+ * board invite the per-board lock comes first (see `lockInviteScope`).
  */
 export async function acceptInvite(
   pool: Pool,
@@ -120,17 +262,15 @@ export async function acceptInvite(
   const hash = linkTokenHash(token);
   if (hash === undefined) return err(commandError('gone', LINK_GONE_MESSAGE));
   return withTx(pool, async (tx) => {
-    // Lock rule: the owner of the session that will be replaced is locked before any dependent row.
-    await lockUsers(tx, [previous?.userId], 'share');
+    // Lock rule: the board (board invites), then the session owner and the creator, then rows.
+    const scope = await lockInviteScope(tx, hash, [previous?.userId]);
+    if (!scope.ok) return scope;
     const now = clock.now();
-    const claimed = await tx.query<{ id: string; instance_role: InstanceRole }>(
-      `UPDATE invites SET used_at = $2
-        WHERE token_hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $2
-        RETURNING id::text AS id, instance_role`,
-      [hash, now],
-    );
-    const invite = claimed[0];
+    const invite = await claimInvite(tx, hash, now);
     if (invite === undefined) return err(commandError('gone', LINK_GONE_MESSAGE));
+    if (invite.board_id !== scope.value.boardId) {
+      throw new Error('acceptInvite: the invite changed its board');
+    }
 
     const inserted = await tx.tryQuery<{ id: string }>(
       `INSERT INTO users (kind, username, email, display_name, password_hash, role,
@@ -172,6 +312,16 @@ export async function acceptInvite(
       { actorId: userId, clock },
       { inviteId: invite.id, userId },
     );
+    if (invite.board_id !== null && invite.board_role !== null) {
+      const joined = await joinBoard(tx, {
+        boardId: invite.board_id,
+        role: invite.board_role,
+        userId,
+        inviteCreator: invite.created_by,
+        clock,
+      });
+      if (!joined.ok) return joined;
+    }
     if (previous !== undefined) await revokeSessionIn(tx, previous.id, clock);
     const session = await createSession(tx, userId, clock);
     return ok({
@@ -187,7 +337,81 @@ export async function acceptInvite(
   });
 }
 
-/** Revokes an open invite (admin). 404 when it does not exist, 409 when it is no longer open. */
+export interface JoinedBoard {
+  key: string;
+  name: string;
+  role: BoardRoleName;
+}
+
+/**
+ * A signed-in user uses a board invite with the account they already have: no user is created
+ * and the session stays. The invite is claimed and the membership added (or brought back when
+ * the user was removed earlier) in one transaction; an instance invite (it would create an
+ * account) or a user who is already a live member gets 409 `invalid_state` and the invite stays
+ * open. Same lock order as `acceptInvite`.
+ */
+export async function joinBoardWithInvite(
+  pool: Pool,
+  token: string,
+  userId: string,
+  clock: Clock,
+): Promise<Result<JoinedBoard>> {
+  const hash = linkTokenHash(token);
+  if (hash === undefined) return err(commandError('gone', LINK_GONE_MESSAGE));
+  return withTx(pool, async (tx) => {
+    const scope = await lockInviteScope(tx, hash, [userId]);
+    if (!scope.ok) return scope;
+    const me = scope.value.locked.get(userId);
+    if (me === undefined || me.kind !== 'human' || !me.isActive) {
+      return err(commandError('unauthenticated', 'Sign in to continue.'));
+    }
+    const now = clock.now();
+    if (scope.value.boardId === null) {
+      // A dead instance invite is the one 410 like on every token route; only a live one says why
+      // this route cannot use it.
+      const open = await tx.query(
+        `SELECT 1 FROM invites
+          WHERE token_hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $2`,
+        [hash, now],
+      );
+      return err(
+        open.length === 0
+          ? commandError('gone', LINK_GONE_MESSAGE)
+          : commandError('invalid_state', 'This invite creates a new account.'),
+      );
+    }
+    const invite = await claimInvite(tx, hash, now);
+    if (invite === undefined) return err(commandError('gone', LINK_GONE_MESSAGE));
+    if (invite.board_id === null || invite.board_role === null) {
+      throw new Error('joinBoardWithInvite: the invite lost its board');
+    }
+    await tx.query('UPDATE invites SET used_by = $2 WHERE id = $1', [invite.id, userId]);
+    await writeAudit(
+      tx,
+      'invite.accepted',
+      { actorId: userId, clock },
+      { inviteId: invite.id, userId },
+    );
+    const joined = await joinBoard(tx, {
+      boardId: invite.board_id,
+      role: invite.board_role,
+      userId,
+      inviteCreator: invite.created_by,
+      clock,
+    });
+    if (!joined.ok) return joined;
+    const board = await tx.query<{ key: string; name: string }>(
+      'SELECT key, name FROM boards WHERE id = $1',
+      [invite.board_id],
+    );
+    const row = board[0];
+    if (row === undefined) throw new Error('joinBoardWithInvite: board row missing');
+    return ok({ key: row.key, name: row.name, role: invite.board_role });
+  });
+}
+
+/** Revokes an open invite (admin). 404 when it does not exist, 409 when it is no longer open.
+ * Works for board invites too: an Admin acts as Owner on every board. */
 export async function revokeInvite(
   pool: Pool,
   inviteId: string,
@@ -201,13 +425,14 @@ export async function revokeInvite(
       return err(commandError('forbidden', 'Only an admin can revoke an invite.'));
     }
     const now = clock.now();
-    const revoked = await tx.query(
+    const revoked = await tx.query<{ board_id: string | null }>(
       `UPDATE invites SET revoked_at = $2
         WHERE id = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $2
-        RETURNING id`,
+        RETURNING board_id::text AS board_id`,
       [inviteId, now],
     );
-    if (revoked.length === 0) {
+    const row = revoked[0];
+    if (row === undefined) {
       const exists = await tx.query('SELECT 1 FROM invites WHERE id = $1', [inviteId]);
       return err(
         exists.length === 0
@@ -215,7 +440,12 @@ export async function revokeInvite(
           : commandError('invalid_state', 'That invite is no longer open.'),
       );
     }
-    await writeAudit(tx, 'invite.revoked', { actorId, clock }, { inviteId });
+    await writeAudit(
+      tx,
+      'invite.revoked',
+      { actorId, clock },
+      row.board_id === null ? { inviteId } : { inviteId, boardId: row.board_id },
+    );
     return ok(undefined);
   });
 }

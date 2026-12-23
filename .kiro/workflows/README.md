@@ -23,6 +23,12 @@ each step is one Agent-tool launch with the `model` and `effort` the recipe stat
   write between the check and `git add` (P2-01's commit picked up P2-02's export line).
 - The orchestrator must always have a running agent or a next launch queued. When an agent finishes, check
   `ListAgents` and the review files, then launch the next step at once.
+- Do not run `python`/`python3` on this host (P2-06, P2-07): heredoc invocations hung on stdin. Prompts say "do not
+  use python"; use the Edit tool or `node -e` instead.
+- After a usage-limit stop (HTTP 429), resume the same agent with SendMessage once the limit resets; its edits are
+  in the working tree. Check `git status` first.
+- Fold small review findings into later tasks' acceptance criteria in `docs/plan.json` ("Carry-over from the
+  P2-0x review: ...") instead of extra fix rounds, unless the fix is cheap and the code is still uncommitted.
 
 ## Loop (all recipes)
 

@@ -3,6 +3,7 @@ import { commandError } from '../../shared/errors.js';
 import { err, ok } from '../../shared/result.js';
 import type { Result } from '../../shared/result.js';
 import { writeAudit } from '../audit/audit.js';
+import { notifyControl } from '../commands/events.js';
 import type { Pool } from '../db/pool.js';
 import { withTx } from '../db/tx.js';
 import type { Tx } from '../db/tx.js';
@@ -216,6 +217,8 @@ export async function updateUser(
         });
       }
       if (deactivated) {
+        // Closes every live stream of the user at once (design 4.5); fires on commit only.
+        await notifyControl(tx, [{ userId: targetId }]);
         sessionsRevoked = await revokeUserSessions(tx, targetId, clock);
         if (sessionsRevoked > 0) {
           await writeAudit(tx, 'user.sessions_revoked', audit, {

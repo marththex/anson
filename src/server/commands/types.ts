@@ -132,11 +132,20 @@ export interface NewEvent {
 /** A live notification with no event row (`retro.addItem`). The pipeline adds `boardId`. */
 export type BoardNotification = Record<string, string | number | boolean | null>;
 
+/** A control message on the `anson_control` channel (design 4.5): the user whose live streams
+ * must close at once, and the board when only that board's streams are meant. Ids only. */
+export interface ControlNotification {
+  userId: string;
+  boardId?: string;
+}
+
 export interface CommandRun<O> {
   value: O;
   events: NewEvent[];
   audit?: NewAudit;
   notifications?: BoardNotification[];
+  /** Sent on `anson_control` in the command's transaction (so only on commit). */
+  control?: ControlNotification[];
 }
 
 /** One version comparison: `current` is sent to the client on a conflict. */

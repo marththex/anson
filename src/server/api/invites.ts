@@ -9,6 +9,7 @@ import {
   findOpenInvite,
   INVITE_DEFAULT_DAYS,
   INVITE_MAX_DAYS,
+  joinBoardWithInvite,
   revokeInvite,
 } from '../auth/invites.js';
 import { LINK_GONE_MESSAGE } from '../auth/link-token.js';
@@ -22,7 +23,8 @@ import { isUuid, linkOrigin, paramOf, requireAdmin } from './links.js';
 import type { LinkOptions } from './links.js';
 import { adminFields } from './setup.js';
 
-// Strict on purpose: `boardId` and `boardRole` are refused until board invites exist (P2-07).
+// Strict on purpose: `boardId` and `boardRole` are refused here; board invites are created by an
+// Owner at POST /api/boards/:key/invites (api/board-invites.ts).
 const createBody = z.strictObject({
   role: z.enum(['admin', 'user']).optional(),
   expiresInDays: z.int().min(1).max(INVITE_MAX_DAYS).optional(),
@@ -94,7 +96,39 @@ export function registerInviteRoutes(
       noStore(reply);
       const invite = await findOpenInvite(pool, paramOf(request, 'token'), clock);
       if (invite === undefined) return sendCommandError(request, reply, gone);
-      return { invite: { role: invite.role, expiresAt: invite.expiresAt.toISOString() } };
+      return {
+        invite: {
+          role: invite.role,
+          expiresAt: invite.expiresAt.toISOString(),
+          board: invite.board,
+        },
+      };
+    },
+  );
+
+  // A signed-in user uses a board invite with the account they already have (session and CSRF
+  // token as for any protected route). The accept route below is for creating a new account.
+  app.post(
+    '/api/invites/:token/join',
+    { config: routeLimit('tokenUse') },
+    async (request, reply) => {
+      noStore(reply);
+      const session = request.session;
+      if (session === null) {
+        return sendCommandError(
+          request,
+          reply,
+          commandError('unauthenticated', 'Sign in to continue.'),
+        );
+      }
+      const joined = await joinBoardWithInvite(
+        pool,
+        paramOf(request, 'token'),
+        session.user.id,
+        clock,
+      );
+      if (!joined.ok) return sendCommandError(request, reply, joined.error);
+      return { board: { key: joined.value.key, name: joined.value.name }, role: joined.value.role };
     },
   );
 

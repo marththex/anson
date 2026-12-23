@@ -15,7 +15,13 @@ import { applyParsed, mapped } from './apply.js';
 import { scrubError } from './constraints.js';
 import { loadBoardContext, lockBoardByKey, poolQueryable } from './context.js';
 import type { Principal } from './context.js';
-import { eventActorFields, insertEvents, markAnsonEvents, notifyBoard } from './events.js';
+import {
+  eventActorFields,
+  insertEvents,
+  markAnsonEvents,
+  notifyBoard,
+  notifyControl,
+} from './events.js';
 import { commandRegistry } from './registry.js';
 import type { CommandRegistry } from './registry.js';
 import type {
@@ -224,6 +230,7 @@ async function transaction(
   if (ctx.actor.type === 'anson') await markAnsonEvents(tx, inserted);
   if (run.audit !== undefined) await writeAuditRow(tx, ctx, now, run.audit);
   await notifyBoard(tx, inserted, run.notifications ?? [], board?.id ?? lockedBoardId);
+  await notifyControl(tx, run.control ?? []);
 
   const outcome: CommandOutcome<unknown> = {
     status: 'applied',

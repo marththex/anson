@@ -268,13 +268,13 @@ describe('creating an invite', () => {
     expect(row?.instance_role).toBe('user');
     expect(row?.created_by).toBe(who.userId);
     expect(row?.expires_at.toISOString()).toBe(new Date(Date.parse(T0) + 7 * DAY).toISOString());
-    // Board-scoped invites are Phase 2 work (P2-07): until then both stay null.
+    // An instance invite names no board; board invites come from POST /api/boards/:key/invites.
     expect(row?.board_id).toBeNull();
     expect(row?.board_role).toBeNull();
     expect(JSON.stringify(row)).not.toContain(token);
   });
 
-  it('accepts a role and an expiry, and refuses board fields and bad values until P2-07', async () => {
+  it('accepts a role and an expiry, and refuses board fields and bad values (board invites have their own route)', async () => {
     const who = await admin();
     const custom = await createInviteLink(who, { role: 'admin', expiresInDays: 2 });
     expect(custom.res.statusCode).toBe(201);
@@ -369,7 +369,12 @@ describe('opening and accepting an invite', () => {
     expect(res.statusCode).toBe(200);
     expect(res.headers['cache-control']).toBe('no-store');
     expect(res.json()).toEqual({
-      invite: { role: 'admin', expiresAt: new Date(Date.parse(T0) + 7 * DAY).toISOString() },
+      invite: {
+        role: 'admin',
+        expiresAt: new Date(Date.parse(T0) + 7 * DAY).toISOString(),
+        // An instance invite names no board (board invites are covered by members.int.test.ts).
+        board: null,
+      },
     });
     expect(res.body).not.toContain(token);
   });

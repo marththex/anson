@@ -1,5 +1,6 @@
 import { boardArchive, boardCreate, boardRestore, boardUpdate } from './board.js';
 import { columnArchive, columnCreate, columnReorder, columnUpdate } from './columns.js';
+import { memberAdd, memberRemove, memberSetRole } from './members.js';
 import type { AnyCommandDef } from './types.js';
 
 /**
@@ -16,4 +17,7 @@ export const COMMAND_DEFINITIONS: readonly AnyCommandDef[] = [
   columnUpdate,
   columnReorder,
   columnArchive,
+  memberAdd,
+  memberSetRole,
+  memberRemove,
 ];

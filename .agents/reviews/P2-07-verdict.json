@@ -1,0 +1,1 @@
+{"task": "P2-07", "approved": true, "reviewers": ["a", "b"], "rounds": 2, "high": 0, "medium": 0, "low": 2, "carried_over": ["P2-13: consume anson_control", "P2-14: mutates guard allow-list for invite join", "P2-25: invite page uses invite.board and /join"]}

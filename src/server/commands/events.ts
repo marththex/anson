@@ -1,6 +1,12 @@
 import { ANSON_USER_ID } from '../../shared/anson.js';
 import type { Tx } from '../db/tx.js';
-import type { Actor, BoardNotification, NewEvent, OnBehalfOf } from './types.js';
+import type {
+  Actor,
+  BoardNotification,
+  ControlNotification,
+  NewEvent,
+  OnBehalfOf,
+} from './types.js';
 
 /** The `events` columns that come from who acted, not from the command. */
 export interface EventActorFields {
@@ -192,6 +198,19 @@ export async function markAnsonEvents(tx: Tx, inserted: readonly InsertedEvent[]
 }
 
 export const BOARD_CHANNEL = 'anson_board';
+/** Closes a user's live streams at once (design 4.5): payload `{userId, boardId?}`, ids only. */
+export const CONTROL_CHANNEL = 'anson_control';
+
+/** Queues control messages. Like `notifyBoard`, `pg_notify` inside a transaction is delivered only
+ * on commit and dropped on rollback. */
+export async function notifyControl(
+  tx: Tx,
+  messages: readonly ControlNotification[],
+): Promise<void> {
+  for (const message of messages) {
+    await tx.query('SELECT pg_notify($1, $2)', [CONTROL_CHANNEL, JSON.stringify(message)]);
+  }
+}
 
 /** Queues the live notifications. `pg_notify` inside a transaction is delivered only on commit
  * (design 4.2 step 4), and a rollback drops it. */
