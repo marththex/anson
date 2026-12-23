@@ -9,6 +9,7 @@ import {
   addUser,
   boardDigest,
   call,
+  comparable,
   errorOf,
   makeApi,
   newBoardInput,
@@ -327,6 +328,12 @@ describe('every board read route, as a signed-in user who is not a member', () =
       expect.arrayContaining([
         'GET /api/boards/:key',
         'GET /api/boards/:key/members',
+        'GET /api/boards/:key/items',
+        'GET /api/boards/:key/items/:itemKey',
+        'GET /api/boards/:key/items/:itemKey/history',
+        'GET /api/boards/:key/sprints',
+        'GET /api/boards/:key/sprints/:id',
+        'GET /api/boards/:key/events',
         'GET /api/boards/:key/stream',
         'POST /api/boards/:key/commands/:name',
         'POST /api/boards/:key/invites',
@@ -335,24 +342,39 @@ describe('every board read route, as a signed-in user who is not a member', () =
     );
     const before = { all: await boardDigest(db), a: await rowsOfBoard(A.id) };
     for (const route of routes) {
-      const url = route.url
-        .replace(':key', A.key)
-        .replace(':name', 'item.create')
-        .replace(/:(id|token)/g, randomUUID())
-        .replace(/:[A-Za-z]+/g, A.items[0]?.key ?? 'x');
-      for (const who of [S.mb, S.nobody]) {
+      // Real ids for the route parameters (an item key and a sprint id of board A), so the walk
+      // asks for things that exist; the same text is sent to the unknown board.
+      const anyId = randomUUID();
+      const fill = (boardKey: string): string =>
+        route.url
+          .replace(':key', boardKey)
+          .replace(':name', 'item.create')
+          .replace(':itemKey', A.items[0]?.key ?? 'x')
+          .replace(':id', route.url.includes('/sprints/') ? A.sprintId : anyId)
+          .replace(':token', anyId);
+      const send = (who: Session, boardKey: string): Promise<Res> => {
         const body =
           route.method === 'GET'
             ? undefined
             : route.url.endsWith('/invites')
               ? { role: 'member' }
               : { input: {} };
-        const res = route.method === 'GET' ? await get(who, url) : await post(who, url, body);
+        return route.method === 'GET' ? get(who, fill(boardKey)) : post(who, fill(boardKey), body);
+      };
+      for (const who of [S.mb, S.nobody]) {
+        const res = await send(who, A.key);
         expect([routeKey(route.method, route.url), res.statusCode]).toEqual([
           routeKey(route.method, route.url),
           404,
         ]);
         expect(leaks(res.body)).toEqual([]);
+        // Identical to a board that does not exist: status, body minus the request id, headers
+        // minus x-request-id, date and content-length.
+        const missing = await send(who, 'NOSUCH');
+        expect([routeKey(route.method, route.url), comparable(res)]).toEqual([
+          routeKey(route.method, route.url),
+          comparable(missing),
+        ]);
       }
       // A route added later must be listed (read or write) so this walk means something.
       expect(ROUTE_REGISTRY[routeKey(route.method, route.url)]).toBeDefined();
@@ -380,6 +402,42 @@ describe('a member of board B', () => {
     record(await get(S.mb, `/api/boards/${B.key}`));
     record(await get(S.mb, `/api/boards/${B.key}/members`));
     record(await get(S.mb, '/api/boards?all=1')); // 403 for a non-admin
+    // The read routes of board B, with filters, search and A's ids and keys offered as input.
+    const aItem = A.items[0]?.key ?? '';
+    for (const url of [
+      `/api/boards/${B.key}/items`,
+      `/api/boards/${B.key}/items?archived=true&limit=200`,
+      `/api/boards/${B.key}/items?q=alpha`,
+      `/api/boards/${B.key}/items?q=${aItem}`,
+      `/api/boards/${B.key}/items?epic=${aItem}`,
+      `/api/boards/${B.key}/items?sprint=${A.sprintId}`,
+      `/api/boards/${B.key}/items?column=${A.columnIds[0]}`,
+      `/api/boards/${B.key}/items?assignee=${U.ma}`,
+      `/api/boards/${B.key}/sprints`,
+      `/api/boards/${B.key}/events`,
+      `/api/boards/${B.key}/events?itemKey=${aItem}`,
+      `/api/boards/${B.key}/events?actor=${U.ma}`,
+      `/api/boards/${B.key}/items/${aItem}`,
+      `/api/boards/${B.key}/items/${aItem}/history`,
+      `/api/boards/${B.key}/sprints/${A.sprintId}`,
+    ]) {
+      const res = await get(S.mb, url);
+      expect([url, res.statusCode < 500]).toEqual([url, true]);
+      record(res);
+    }
+    // Board B's own list holds B's item only, and its feed no event of A.
+    const bItems = await get(S.mb, `/api/boards/${B.key}/items`);
+    expect(bItems.json<{ items: { key: string }[] }>().items.map((i) => i.key)).toEqual(['ISOB-1']);
+    const bFeed = await get(S.mb, `/api/boards/${B.key}/events?limit=200`);
+    expect(
+      bFeed.json<{ items: { actor: { id: string } }[] }>().items.some((e) => e.actor.id === U.ma),
+    ).toBe(false);
+    // Another board's event cursor and another board's id as a cursor are refused.
+    const aCursor = (await get(S.ma, `/api/boards/${A.key}/events?limit=1`)).json<{
+      nextCursor: string;
+    }>().nextCursor;
+    expect((await get(S.mb, `/api/boards/${B.key}/events?cursor=${aCursor}`)).statusCode).toBe(422);
+    expect((await get(S.mb, `/api/boards/${B.key}/items?cursor=${aCursor}`)).statusCode).toBe(422);
     record(await get(S.mb, '/api/auth/session'));
     expect((await get(S.mb, '/api/boards')).json<{ items: unknown[] }>().items).toHaveLength(1);
     for (const body of bodies) expect(leaks(body)).toEqual([]);

@@ -1,15 +1,14 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { ANSON_USER_ID } from '../../shared/anson.js';
 import { commandError } from '../../shared/errors.js';
 import type { AuthService } from '../auth/hook.js';
-import { listBoards, loadBoardContext, poolQueryable } from '../commands/context.js';
+import { listBoards, poolQueryable } from '../commands/context.js';
 import type { Queryable } from '../commands/context.js';
-import type { BoardContext } from '../commands/types.js';
 import { respondToCommand } from './commands.js';
 import { fieldProblems, noStore } from './auth.js';
 import { sendCommandError } from './errors.js';
-import { paramOf } from './links.js';
+import { boardFor } from './read-support.js';
 
 const listQuery = z.object({ all: z.enum(['0', '1']).optional() });
 const envelope = z.strictObject({ input: z.unknown() });
@@ -22,7 +21,6 @@ interface BoardRow {
   working_days: number[];
   sprint_length_days: number;
   sprint_start_dow: number;
-  autonomy_mode: string;
   stale_days: number;
   created_at: Date;
   version: number;
@@ -65,30 +63,6 @@ interface CapacityRow {
   user_id: string;
   days_off: number;
   focus_factor: number;
-}
-
-/** The signed-in user and, for a board route, the board they may see (404 otherwise). */
-async function boardFor(
-  request: FastifyRequest,
-  reply: FastifyReply,
-  db: Queryable,
-): Promise<BoardContext | undefined> {
-  noStore(reply);
-  const session = request.session;
-  if (session === null) {
-    void sendCommandError(request, reply, commandError('unauthenticated', 'Sign in to continue.'));
-    return undefined;
-  }
-  const board = await loadBoardContext(db, paramOf(request, 'key'), {
-    kind: 'user',
-    userId: session.user.id,
-    isAdmin: session.user.role === 'admin',
-  });
-  if (!board.ok) {
-    void sendCommandError(request, reply, board.error);
-    return undefined;
-  }
-  return board.value;
 }
 
 /** The sprint a board is working on: the active one, else the next planned one. */
@@ -190,7 +164,7 @@ export function registerBoardRoutes(app: FastifyInstance, auth: AuthService): vo
     const [rows, columns, sprint] = await Promise.all([
       db.query<BoardRow>(
         `SELECT id::text AS id, key, name, timezone, working_days, sprint_length_days,
-                sprint_start_dow, autonomy_mode, stale_days, created_at, version
+                sprint_start_dow, stale_days, created_at, version
            FROM boards WHERE id = $1`,
         [board.id],
       ),
@@ -214,7 +188,6 @@ export function registerBoardRoutes(app: FastifyInstance, auth: AuthService): vo
         workingDays: row.working_days,
         sprintLengthDays: row.sprint_length_days,
         sprintStartDow: row.sprint_start_dow,
-        autonomyMode: row.autonomy_mode,
         staleDays: row.stale_days,
         archived: board.archived,
         createdAt: row.created_at.toISOString(),

@@ -13,6 +13,20 @@ const WRITE_DIRS = ['src/server/commands/', 'src/server/db/'];
 /** Command-layer helpers that write board rows; outside the command layer only a named writer
  * may import them. */
 const WRITE_HELPERS = ['insertEvents', 'upsertMember'];
+/** The generic write machinery: the SQL builders that make an INSERT or UPDATE from a table name and
+ * a record (src/server/db/sql.ts) and the command layer's entry points. Whoever calls them writes
+ * board data, whatever table name they pass, so the SQL scan above cannot see it. Only the files
+ * listed per helper may use it outside `src/server/commands/**` and `src/server/db/**` (an
+ * empty list means nobody). A later caller (the Anson tool layer, the job runner) must be added
+ * here on purpose. */
+const GENERIC_WRITE_HELPERS: Record<string, readonly string[]> = {
+  insertStatement: [],
+  updateStatement: [],
+  quoteIdent: [],
+  applyParsed: [],
+  applyCommand: [],
+  executeCommand: ['src/server/api/commands.ts'],
+};
 
 /** Source without comments, so prose such as "UPDATE items" in a doc comment is not a write. */
 function stripComments(source: string): string {
@@ -143,6 +157,32 @@ describe('who writes board data (REQ-CMD-01#3)', () => {
         return WRITE_HELPERS.some((h) => new RegExp(String.raw`\b${h}\b`).test(code));
       });
     expect(importers.sort()).toEqual([...allowed].sort());
+  });
+
+  it('lets only the listed files use the generic write helpers and command entry points', () => {
+    const outside = productionFiles().filter((f) => !WRITE_DIRS.some((d) => f.startsWith(d)));
+    for (const [helper, allowed] of Object.entries(GENERIC_WRITE_HELPERS)) {
+      const users = outside
+        .filter((f) => new RegExp(String.raw`\b${helper}\b`).test(stripComments(read(f))))
+        .sort();
+      expect([helper, users]).toEqual([helper, [...allowed].sort()]);
+    }
+  });
+
+  it('names generic helpers that exist, so a rename cannot switch the guard off', () => {
+    const inside = productionFiles()
+      .filter((f) => WRITE_DIRS.some((d) => f.startsWith(d)))
+      .map((f) => stripComments(read(f)))
+      .join('\n');
+    for (const helper of Object.keys(GENERIC_WRITE_HELPERS)) {
+      expect([helper, new RegExp(String.raw`function ${helper}\b`).test(inside)]).toEqual([
+        helper,
+        true,
+      ]);
+    }
+    for (const files of Object.values(GENERIC_WRITE_HELPERS)) {
+      for (const file of files) expect(() => read(file)).not.toThrow();
+    }
   });
 
   it('names writers that exist', () => {

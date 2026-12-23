@@ -12,6 +12,7 @@ import {
   addUser,
   boardDigest,
   call,
+  comparable,
   errorOf,
   makeApi,
   newBoardInput,
@@ -240,6 +241,9 @@ describe('GET /api/boards/:key and /members', () => {
       workingDays: [1, 2, 3, 4, 5],
       version: 1,
     });
+    // The autonomy mode belongs to the Owner-only autonomy route (design 5.2), not the board view.
+    expect(body.board).not.toHaveProperty('autonomyMode');
+    expect(res.body).not.toMatch(/autonomy/i);
     expect(body.columns.map((c) => [c.name, c.statusGroup, c.wipLimit])).toEqual([
       ['To Do', 'todo', null],
       ['In Progress', 'in_progress', 5],
@@ -261,16 +265,18 @@ describe('GET /api/boards/:key and /members', () => {
     const missing = await get(stranger, '/api/boards/NOSUCH');
     expect(hidden.statusCode).toBe(404);
     expect(missing.statusCode).toBe(404);
-    const strip = (r: Res): unknown => {
-      const { message, code, fields } = errorOf(r);
-      return { message, code, fields };
-    };
-    expect(strip(hidden)).toEqual(strip(missing));
+    // The status, the whole body (minus the request id) and the headers (minus x-request-id, date
+    // and content-length) are identical.
+    expect(comparable(hidden)).toEqual(comparable(missing));
     // Odd keys are plain 404s, never a 500.
     for (const key of ['%00', 'a%20b', 'lower', 'X', 'TOOLONGKEY1']) {
       expect((await get(owner, `/api/boards/${key}`)).statusCode).toBe(404);
     }
-    expect((await get(stranger, `/api/boards/${t.key}/members`)).statusCode).toBe(404);
+    const members = await get(stranger, `/api/boards/${t.key}/members`);
+    expect(members.statusCode).toBe(404);
+    expect(comparable(members)).toEqual(
+      comparable(await get(stranger, '/api/boards/NOSUCH/members')),
+    );
   });
 
   it('lists members with roles, Anson last, and the capacity of the current sprint', async () => {
@@ -383,6 +389,8 @@ describe('POST /api/boards/:key/commands/:name', () => {
     expect(unknownKey.statusCode).toBe(422);
     const noInput = await post(member, `/api/boards/${t.key}/commands/item.create`, {});
     expect(noInput.statusCode).toBe(422);
+    // A missing input is refused by the envelope itself, at path `input`.
+    expect(errorOf(noInput).fields?.map((f) => f.path)).toEqual(['input']);
     const extra = await post(member, `/api/boards/${t.key}/commands/item.create`, {
       input: {},
       x: 1,
@@ -511,7 +519,7 @@ describe('POST /api/boards/:key/commands/:name', () => {
       expect(errorOf(res).code).toBe('not_found');
       const missing = await post(stranger, '/api/boards/NOSUCH/commands/item.create', body);
       expect(missing.statusCode).toBe(404);
-      expect(errorOf(missing).message).toBe(errorOf(res).message);
+      expect(comparable(missing)).toEqual(comparable(res));
     }
     expect(executeSpy).not.toHaveBeenCalled();
   });

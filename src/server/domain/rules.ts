@@ -47,9 +47,13 @@ export function validateParent(
 
 export interface IncomingBlocker {
   statusGroup: StatusGroupName;
+  /** An archived item has left Board, Backlog and scope (REQ-ITM-08), so it holds nothing up. */
+  archived?: boolean;
 }
 
-/** REQ-ITM-09: blocked by a non-empty reason or an open incoming `blocks` link from a non-done item. */
+/** REQ-ITM-09: blocked by a non-empty reason or an open incoming `blocks` link from an item that is
+ * neither done nor archived (P2-15: an archived blocker does not block; `BLOCKED_SQL` in
+ * `queries.ts` is the same rule in SQL). */
 export function isBlocked(
   blockedReason: string | null | undefined,
   incomingBlockers: readonly IncomingBlocker[],
@@ -57,7 +61,7 @@ export function isBlocked(
   if (blockedReason !== null && blockedReason !== undefined && blockedReason.trim() !== '') {
     return true;
   }
-  return incomingBlockers.some((b) => b.statusGroup !== 'done');
+  return incomingBlockers.some((b) => b.archived !== true && b.statusGroup !== 'done');
 }
 
 export interface LinkEdge {

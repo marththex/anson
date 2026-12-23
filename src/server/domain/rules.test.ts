@@ -80,6 +80,14 @@ describe('isBlocked', () => {
     expect(isBlocked(null, [{ statusGroup: 'in_progress' }])).toBe(true);
     expect(isBlocked(null, [{ statusGroup: 'parking_lot' }])).toBe(true);
   });
+  it('is not blocked by an archived blocker, whatever its column', () => {
+    expect(isBlocked(null, [{ statusGroup: 'todo', archived: true }])).toBe(false);
+    expect(isBlocked(null, [{ statusGroup: 'todo', archived: false }])).toBe(true);
+    expect(
+      isBlocked(null, [{ statusGroup: 'todo', archived: true }, { statusGroup: 'review' }]),
+    ).toBe(true);
+    expect(isBlocked('reason', [{ statusGroup: 'done', archived: true }])).toBe(true);
+  });
   it('is not blocked when every blocker is done', () => {
     expect(isBlocked(null, [{ statusGroup: 'done' }, { statusGroup: 'done' }])).toBe(false);
     expect(isBlocked(null, [{ statusGroup: 'done' }, { statusGroup: 'todo' }])).toBe(true);

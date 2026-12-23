@@ -752,6 +752,7 @@ Commands, in order (all must pass):
   - Sections for planned sprints then Backlog, each an ordered `<ol>` with points totals; rows have a Rank menu (Move up, Move down, To top, To bottom via `item.rank`), an "Add to sprint" select (`item.setSprint`), inline "Add item" at the end, and an Archive action with "Show archived" filter.
   - Filter bar covers text, type, assignee, label, priority, sprint, epic, blocked, archived and keeps filters in the URL query string; key prefix search works (`ans-1`).
   - Tests: rank menu keyboard use, add to sprint, filters round-trip through the URL, empty and error states.
+  - Carry-over from the P2-15 review: the items cursor filter hash (filterHash in src/server/domain/cursor.ts) sorts and de-duplicates comma-list values and lower-cases q before hashing, so reordered filters keep a cursor valid; the Backlog client drops its cursor whenever a filter or q changes.
 - Verify: `npm test -- src/web/features/backlog`.
 
 ### P2-22 · Sprint planning UI: capacity, goal, start and complete dialogs
@@ -1303,6 +1304,7 @@ Commands, in order (all must pass):
   - Sidebar Anson status: mode label, Paused state with Pause or Resume button (any Member), daily-budget meter with text ("42% of today's budget"); top bar has the sprint status line placeholder (filled in P4-31) and the ⌘K box button.
   - No model connected: chat, Ask Anson, suggested prompts and the mic show a disabled state linking to Settings, Models; paused, provider failure, timeout and budget stop render clear notices (never an endless spinner).
   - Responses applied only if still current (cancel on unmount and thread change); tests with a mocked stream cover retract, error notices and disabled state.
+  - Carry-over from the P2-15 review: if the ⌘K box searches items, full-text matches after the key buckets are ordered by relevance (ts_rank) rather than item number, keeping keyset paging stable.
 - Verify: `npm test -- src/web/features/chat src/web/pages/HomePage`.
 
 ### P3-34 · Right panel: Needs you, What Anson did, undo, batch approval

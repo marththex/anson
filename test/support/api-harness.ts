@@ -122,3 +122,33 @@ export async function addUser(
     [id, username, `Display ${username}`, role],
   );
 }
+
+/** The parts of a response that must be identical for "a board you cannot see" and "a board that
+ * does not exist": the status, the whole body except the request id, and every header except the
+ * ones that differ per request (`x-request-id`, `date`, `content-length`). */
+export interface Comparable {
+  status: number;
+  body: unknown;
+  headers: Record<string, unknown>;
+}
+
+export function comparable(res: Res): Comparable {
+  let body: unknown = res.body;
+  try {
+    const json = res.json<{ error?: Record<string, unknown> }>();
+    if (json.error !== undefined) {
+      const rest = { ...json.error };
+      delete rest.requestId;
+      body = { ...json, error: rest };
+    } else {
+      body = json;
+    }
+  } catch {
+    // not JSON: compare the text
+  }
+  const headers: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(res.headers)) {
+    if (!['x-request-id', 'date', 'content-length'].includes(name)) headers[name] = value;
+  }
+  return { status: res.statusCode, body, headers };
+}
