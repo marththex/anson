@@ -1550,7 +1550,7 @@
       "verify": [
         "npx jest test/integration/sprint-lifecycle"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P2-12",
@@ -3693,7 +3693,8 @@
       "acceptance": [
         "`burndown({sprintId?=active, unit?=points|items})` returns remaining per day, the ideal line (working days only), scope changes as steps, unestimated count, and no actual value after today; `burnup` returns done and scope per day with scope increases as steps; both return `{series, summary, warnings, chart?, status}`.",
         "Hand-calculated tests: a hand-built 10-day sprint (remaining per day, ideal, scope change, unestimated count) and a completed sprint with carry-over whose last day still shows the carried items as remaining (REQ-MET-02#3); columns renamed mid-history change nothing.",
-        "Functions are pure `(timelines, sprints, board, params, now) => MetricResult`; no database access."
+        "Functions are pure `(timelines, sprints, board, params, now) => MetricResult`; no database access.",
+        "Carry-over from the P2-11 review: apply the design 10.1 pre-done rule (items Done when the sprint started are outside its scope, commitment and completed totals; a reopened pre-done item counts as scope added); a metrics test with a pre-done item proves `remaining(d_0) = committed_points`, burnup `done(d_0) = 0` and velocity accuracy never credits pre-done work."
       ],
       "verify": [
         "npm test -- src/server/metrics/burndown src/server/metrics/burnup"
@@ -3728,7 +3729,8 @@
       "acceptance": [
         "`velocity({sprints?=5 (1..12), unit?})` returns committed, completed, commitment accuracy, mean and median of completed for the last N completed sprints; `capacity_vs_commitment({sprints?=6})` returns capacity days, capacity points when history allows, committed, completed and load ratio.",
         "`suggest_sprint_scope({sprintId?, targetPoints?})` is code, not a chart: candidate item keys in rank order that fit capacity; deterministic.",
-        "Hand-calculated expected values for each function, including a sprint with zero capacity and fewer sprints than requested (a warning, not an error)."
+        "Hand-calculated expected values for each function, including a sprint with zero capacity and fewer sprints than requested (a warning, not an error).",
+        "Carry-over from the P2-11 review: apply the design 10.1 pre-done rule (items Done when the sprint started are outside its scope, commitment and completed totals; a reopened pre-done item counts as scope added); a metrics test with a pre-done item proves `remaining(d_0) = committed_points`, burnup `done(d_0) = 0` and velocity accuracy never credits pre-done work."
       ],
       "verify": [
         "npm test -- src/server/metrics/velocity src/server/metrics/capacity"

@@ -265,6 +265,29 @@ export function validateSprintStart(check: StartSprintCheck): Result<void> {
   return ok(undefined);
 }
 
+/**
+ * Whether an item in a sprint is committed when the sprint starts: its column is neither Parking
+ * Lot (in no scope, design 3.2) nor Done (already finished, so outside the sprint's accounting,
+ * the Pre-done rule of design 10.1). `sprint.start` commits exactly these.
+ */
+export function isCommitted(group: StatusGroupName): boolean {
+  return group !== 'parking_lot' && group !== 'done';
+}
+
+/**
+ * Whether a Done-group item of a sprint counts as completed at `sprint.complete`: it was
+ * committed at the start (so it was not Done then and finished since, whatever the clock says at a
+ * tie), or it finished strictly after the start (scope added after the start and finished). An
+ * item that was already Done at the start, or already Done when added to the active sprint, has a
+ * `doneAt` at or before the start and is not committed, so it does not count (Pre-done rule).
+ */
+export function countsAsCompleted(
+  item: { committed: boolean; doneAt: Date | null },
+  startedAt: Date,
+): boolean {
+  return item.committed || (item.doneAt !== null && item.doneAt.getTime() > startedAt.getTime());
+}
+
 export function validateSprintComplete(state: SprintState): Result<void> {
   if (state !== 'active') return fail('invalid_state', 'Only an active sprint can be completed.');
   return ok(undefined);
@@ -339,6 +362,16 @@ export function defaultSprintEnd(
   return raw;
 }
 
+/**
+ * The first date on or after `from` whose ISO weekday is `startDow` (1 Monday to 7 Sunday): the
+ * start of a sprint that follows another, so a Monday-start board gets its next sprint on a Monday.
+ */
+export function nextSprintStart(from: string, startDow: number): string {
+  let date = from;
+  for (let i = 0; i < 7 && isoWeekday(date) !== startDow; i += 1) date = addDays(date, 1);
+  return date;
+}
+
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
@@ -374,13 +407,27 @@ export interface MemberCapacity extends MemberCapacityInput {
   capacityDays: number;
 }
 
+/**
+ * The days off that count: the stored value limited to 0 and the sprint's working days today. A
+ * stored value can exceed them after the sprint shrank (`sprint.update`) or `board.update` changed
+ * the working days, and `sprint.setCapacity` only checks the value it is given. Every capacity and
+ * commitment calculation reads days off through this clamp, so such a row never gives negative or
+ * inflated numbers; the stored row is left as it is.
+ */
+export function clampDaysOff(daysOff: number, sprintWorkingDays: number): number {
+  return Math.min(Math.max(daysOff, 0), Math.max(sprintWorkingDays, 0));
+}
+
+/** Capacity of one person for a sprint; `daysOff` in the result is the clamped value. */
 export function memberCapacity(
   sprintWorkingDays: number,
   member: MemberCapacityInput,
 ): MemberCapacity {
-  const available = availableDays(sprintWorkingDays, member.daysOff);
+  const daysOff = clampDaysOff(member.daysOff, sprintWorkingDays);
+  const available = availableDays(sprintWorkingDays, daysOff);
   return {
     ...member,
+    daysOff,
     availableDays: available,
     capacityDays: capacityDays(available, member.focusFactor),
   };

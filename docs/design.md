@@ -440,7 +440,7 @@ Role column: V viewer, M member, O owner. "Types" are autonomy action types (8.1
 | `sprint.create` | M | `{name?, goal?(≤300), startDate, endDate}` | `plan_sprint` | `sprint.created` (yes) |
 | `sprint.update` | M | `{sprintId, expectedVersion, name?, goal?, startDate?, endDate?, notes?}` | `plan_sprint` (planned) or `change_scope_active` for dates of an active sprint | `sprint.updated` (yes) |
 | `sprint.start` | M | `{sprintId, expectedVersion, allowEmpty?}` | `commit_sprint` | `sprint.started` + commitments (yes while no later events touch its items) |
-| `sprint.complete` | M | `{sprintId, expectedVersion, carryOver?: [{itemId, to: 'next_sprint'\|'backlog'\|Id}], defaultCarryOver?: 'next_sprint'\|'backlog'}` | `complete_sprint` | `sprint.completed` + one `item.sprintSet` per carried item (yes, same rule) |
+| `sprint.complete` | M | `{sprintId, expectedVersion, carryOver?: [{itemId, to: 'next_sprint'\|'backlog'\|Id}], defaultCarryOver?: 'next_sprint'\|'backlog'}` | `complete_sprint` | `sprint.completed` (yes, same rule; its undo restores every carried item and archives a next sprint it created, if still planned and empty) + one `item.sprintSet` per carried item and an optional `sprint.created` (not undoable on their own; amended by P2-11) |
 | `sprint.setCapacity` | M | `{sprintId, userId, daysOff, focusFactor}` | `plan_sprint` | `sprint.capacitySet` (yes) |
 | `board.create` | any signed-in user | `{name, key, timezone, workingDays, sprintLengthDays, sprintStartDow, columns:[{name, statusGroup, wipLimit?}], autonomyMode}` | none (runs before a board exists; one transaction creates the board, `board_state`, the owner and Anson memberships, default autonomy rows, and default schedules) | `board.created` (no) + audit |
 | `board.update` | O | `{expectedVersion, name?, timezone?, workingDays?, sprintLengthDays?, sprintStartDow?, staleDays?}` | none (Anson not allowed) | `board.updated` (no) + audit |
@@ -994,6 +994,8 @@ If every tier maps to the same provider and model, the tier test runs once.
 ## 10. Metrics
 
 ### 10.1 Inputs and structure
+
+**Pre-done rule (amended by P2-11).** An item that is already in a Done-group column when its sprint starts is outside that sprint's accounting: it is not committed (`sprint.start` excludes it from `committed_*` and the commitment rows), not counted in `scope(d)`, `scopeAdded` or burnup `done(d)`, and not counted in `completed` (`sprint.complete` counts a Done item only when it is in the commitment set of the current `start_no`, or when its `done_at` is strictly after `started_at`). If such an item is reopened and finished again during the sprint, it is treated as scope added. The same applies to an item that was finished before the sprint started and is added to the active sprint later. The boundary is the sprint's start, not the moment an item joins: an item finished while the sprint is active (`done_at` strictly after `started_at`) and in the sprint at completion counts as completed and, if it was not committed, as scope added, wherever it was when it was finished. Parking Lot items are likewise outside scope (3.2).
 
 `metrics/timeline.ts` loads, for a board and a date range, the events of types `item.created`, `item.updated`, `item.moved`, `item.sprintSet`, `item.archived`, `item.unarchived`, `sprint.started`, `sprint.completed`, plus `sprints`, `sprint_commitments`, `sprint_capacity`, `board_members`, and the board's `timezone` and `working_days`. It builds:
 

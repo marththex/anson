@@ -7,6 +7,7 @@ import { itemAssign, itemCreate, itemToggleCriterion, itemUpdate } from './items
 import { itemLink, itemUnlink } from './links.js';
 import { memberAdd, memberRemove, memberSetRole } from './members.js';
 import { rankRebalance } from './rebalance.js';
+import { sprintComplete, sprintStart } from './sprint-lifecycle.js';
 import { sprintCreate, sprintSetCapacity, sprintUpdate } from './sprint-planning.js';
 import type { AnyCommandDef } from './types.js';
 
@@ -45,4 +46,6 @@ export const COMMAND_DEFINITIONS: readonly AnyCommandDef[] = [
   sprintCreate,
   sprintUpdate,
   sprintSetCapacity,
+  sprintStart,
+  sprintComplete,
 ];

@@ -14,6 +14,7 @@ import {
   countWorkingDays,
   defaultSprintEnd,
   memberCapacity,
+  teamCapacityTotal,
   validateDaysOff,
   validateSprintDates,
   validateSprintOverlap,
@@ -66,7 +67,7 @@ const toSprint = (r: SprintSqlRow): SprintRecord => ({
 
 /** Locks (`FOR NO KEY UPDATE`) a sprint of this board. A sprint with `archived_at` set counts as no
  * sprint (design 3.2, P2-09), and an id of another board is absent, so both are `not_found`. */
-async function loadSprint(
+export async function loadSprint(
   tx: Tx,
   boardId: string,
   sprintId: string,
@@ -103,20 +104,46 @@ async function openSprintRanges(tx: Tx, boardId: string): Promise<SprintRange[]>
   }));
 }
 
-interface BoardSprintSettings {
+export interface BoardSprintSettings {
   sprintLengthDays: number;
+  sprintStartDow: number;
+  timezone: string;
   workingDays: number[];
 }
 
 /** The board's current sprint settings. A plain read: the pipeline holds the board row lock. */
-async function boardSprintSettings(tx: Tx, boardId: string): Promise<BoardSprintSettings> {
-  const rows = await tx.query<{ sprint_length_days: number; working_days: number[] }>(
-    'SELECT sprint_length_days, working_days FROM boards WHERE id = $1',
+export async function boardSprintSettings(tx: Tx, boardId: string): Promise<BoardSprintSettings> {
+  const rows = await tx.query<{
+    sprint_length_days: number;
+    sprint_start_dow: number;
+    timezone: string;
+    working_days: number[];
+  }>(
+    'SELECT sprint_length_days, sprint_start_dow, timezone, working_days FROM boards WHERE id = $1',
     [boardId],
   );
   const row = rows[0];
   if (row === undefined) throw new Error('board row is missing');
-  return { sprintLengthDays: row.sprint_length_days, workingDays: [...row.working_days] };
+  return {
+    sprintLengthDays: row.sprint_length_days,
+    sprintStartDow: row.sprint_start_dow,
+    timezone: row.timezone,
+    workingDays: [...row.working_days],
+  };
+}
+
+/** The planned sprints of the board (archived ones do not count), locked `FOR NO KEY UPDATE` in id
+ * order, then sorted by start date and number: the first one is "the next sprint". */
+export async function loadPlannedSprints(tx: Tx, boardId: string): Promise<SprintRecord[]> {
+  const rows = await tx.query<SprintSqlRow>(
+    `SELECT ${SPRINT_COLUMNS} FROM sprints
+      WHERE board_id = $1 AND state = 'planned' AND archived_at IS NULL
+      ORDER BY id FOR NO KEY UPDATE`,
+    [boardId],
+  );
+  return rows
+    .map(toSprint)
+    .sort((a, b) => a.startDate.localeCompare(b.startDate) || a.number - b.number);
 }
 
 /** What a version conflict sends back: the sprint as it is now. */
@@ -132,14 +159,105 @@ export const sprintView = (s: SprintRecord): Record<string, unknown> => ({
   version: s.version,
 });
 
-interface SprintState_ {
+export interface SprintState_ {
   sprint: SprintRecord;
 }
 
-const sprintVersion = (input: { expectedVersion: number }, state: SprintState_) => ({
+export const sprintVersion = (input: { expectedVersion: number }, state: SprintState_) => ({
   expected: input.expectedVersion,
   actual: state.sprint.version,
   current: sprintView(state.sprint),
+});
+
+/** A planned sprint as `insertPlannedSprint` stored it. */
+export interface PlannedSprint {
+  id: string;
+  number: number;
+  name: string;
+  goal: string;
+  startDate: string;
+  endDate: string;
+}
+
+/**
+ * Inserts a planned sprint under the caller's board lock (shared by `sprint.create` and
+ * `sprint.complete`). The end defaults to the start plus the board's sprint length, rolled back to
+ * a working day (`defaultSprintEnd`); the dates are validated (end not before start, at most 90
+ * days, year 2000 to 2999) and may not overlap a planned or active sprint (`validation_failed`
+ * with `fields[]`). The number is read and bumped in one statement on `board_state`
+ * (`next_sprint_number`, never touching `boards.version`), the name defaults to "Sprint N". The
+ * caller writes the `sprint.created` event (`plannedSprintEvent`).
+ */
+export async function insertPlannedSprint(
+  tx: Tx,
+  boardId: string,
+  now: Date,
+  input: {
+    name?: string | undefined;
+    goal?: string | undefined;
+    startDate: string;
+    endDate?: string | undefined;
+  },
+): Promise<Result<PlannedSprint>> {
+  const settings = await boardSprintSettings(tx, boardId);
+  const startDate = input.startDate;
+  const endDate =
+    input.endDate ?? defaultSprintEnd(startDate, settings.sprintLengthDays, settings.workingDays);
+  if (Number(endDate.slice(0, 4)) > SPRINT_MAX_YEAR) {
+    return err(
+      commandError('validation_failed', 'The default end date is past the last supported year.', {
+        fields: [{ path: 'startDate', message: `the sprint would end after ${SPRINT_MAX_YEAR}` }],
+      }),
+    );
+  }
+  const dates = validateSprintDates({ startDate, endDate });
+  if (!dates.ok) return dates;
+  const clash = validateSprintOverlap(await openSprintRanges(tx, boardId), { startDate, endDate });
+  if (!clash.ok) return clash;
+
+  const counter = await tx.query<{ number: number }>(
+    `UPDATE board_state SET next_sprint_number = next_sprint_number + 1, updated_at = $2
+      WHERE board_id = $1 RETURNING next_sprint_number - 1 AS number`,
+    [boardId, now],
+  );
+  const number = counter[0]?.number;
+  if (number === undefined) throw new Error('board_state row is missing');
+  const name = input.name ?? `Sprint ${number}`;
+  const goal = input.goal ?? '';
+  const rows = await tx.query<{ id: string }>(
+    `INSERT INTO sprints (board_id, number, name, goal, start_date, end_date, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+    [boardId, number, name, goal, startDate, endDate, now],
+  );
+  const id = rows[0]?.id;
+  if (id === undefined) throw new Error('sprint insert returned no row');
+  return ok({ id, number, name, goal, startDate, endDate });
+}
+
+/** The `sprint.created` event of a sprint `insertPlannedSprint` stored. `extra` is added by a command
+ * that creates the sprint as a side effect. */
+export const plannedSprintEvent = (
+  s: PlannedSprint,
+  undoable: boolean,
+  extra?: Record<string, unknown>,
+): NewEvent => ({
+  entityType: 'sprint',
+  entityId: s.id,
+  sprintId: s.id,
+  entityVersion: 1,
+  type: 'sprint.created',
+  undoable,
+  payload: {
+    after: {
+      number: s.number,
+      name: s.name,
+      goal: s.goal,
+      state: 'planned',
+      startDate: s.startDate,
+      endDate: s.endDate,
+    },
+    ...(extra === undefined ? {} : { extra }),
+  },
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -174,57 +292,12 @@ export const sprintCreate = defineCommand({
   actionTypes: (): AutonomyActionType[] => ['plan_sprint'],
   versionOf: null,
   async run(tx, ctx, input) {
-    const boardId = ctx.board.id;
-    const settings = await boardSprintSettings(tx, boardId);
-    const startDate = input.startDate;
-    const endDate =
-      input.endDate ?? defaultSprintEnd(startDate, settings.sprintLengthDays, settings.workingDays);
-    if (Number(endDate.slice(0, 4)) > SPRINT_MAX_YEAR) {
-      return err(
-        commandError('validation_failed', 'The default end date is past the last supported year.', {
-          fields: [{ path: 'startDate', message: `the sprint would end after ${SPRINT_MAX_YEAR}` }],
-        }),
-      );
-    }
-    const dates = validateSprintDates({ startDate, endDate });
-    if (!dates.ok) return dates;
-    const clash = validateSprintOverlap(await openSprintRanges(tx, boardId), {
-      startDate,
-      endDate,
-    });
-    if (!clash.ok) return clash;
-
-    const counter = await tx.query<{ number: number }>(
-      `UPDATE board_state SET next_sprint_number = next_sprint_number + 1, updated_at = $2
-        WHERE board_id = $1 RETURNING next_sprint_number - 1 AS number`,
-      [boardId, ctx.now],
-    );
-    const number = counter[0]?.number;
-    if (number === undefined) throw new Error('board_state row is missing');
-    const name = input.name ?? `Sprint ${number}`;
-    const goal = input.goal ?? '';
-    const rows = await tx.query<{ id: string }>(
-      `INSERT INTO sprints (board_id, number, name, goal, start_date, end_date, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-      [boardId, number, name, goal, startDate, endDate, ctx.now],
-    );
-    const id = rows[0]?.id;
-    if (id === undefined) throw new Error('sprint insert returned no row');
+    const planned = await insertPlannedSprint(tx, ctx.board.id, ctx.now, input);
+    if (!planned.ok) return planned;
+    const { id, number, name, startDate, endDate } = planned.value;
     return ok({
       value: { sprintId: id, number, name, startDate, endDate, version: 1 },
-      events: [
-        {
-          entityType: 'sprint',
-          entityId: id,
-          sprintId: id,
-          entityVersion: 1,
-          type: 'sprint.created',
-          undoable: true,
-          payload: {
-            after: { number, name, goal, state: 'planned', startDate, endDate },
-          },
-        },
-      ],
+      events: [plannedSprintEvent(planned.value, true)],
     });
   },
 });
@@ -453,3 +526,47 @@ export const sprintSetCapacity = defineCommand({
     return ok({ value, events: [event] });
   },
 });
+
+// ---------------------------------------------------------------------------------------------
+// Capacity summary (used by sprint.start)
+// ---------------------------------------------------------------------------------------------
+
+export interface CapacitySummary {
+  /** The sprint's dates counted with the board's working days today. */
+  workingDays: number;
+  /** Active humans who are live Owners or Members of the board. */
+  members: number;
+  availableDays: number;
+  capacityDays: number;
+}
+
+/**
+ * The team's capacity for a sprint (REQ-SPR-05#2): every active human Owner or Member of the board
+ * (a person with no `sprint_capacity` row has the defaults, 0 days off and focus 0.8), their days off
+ * clamped to the sprint's working days as they are now (`memberCapacity`, so a stored value that
+ * exceeds them after the sprint shrank or the board's working days changed counts as all of them,
+ * never as a negative or inflated number). A plain read: the pipeline holds the board lock.
+ */
+export async function sprintCapacitySummary(
+  tx: Tx,
+  boardId: string,
+  sprint: { id: string; startDate: string; endDate: string },
+): Promise<CapacitySummary> {
+  const { workingDays } = await boardSprintSettings(tx, boardId);
+  const sprintDays = countWorkingDays(sprint, workingDays);
+  const people = await tx.query<{ days_off: string; focus_factor: string }>(
+    `SELECT COALESCE(c.days_off, 0)::text AS days_off,
+            COALESCE(c.focus_factor, ${DEFAULT_FOCUS_FACTOR})::text AS focus_factor
+       FROM board_members bm
+       JOIN users u ON u.id = bm.user_id AND u.is_active AND u.kind = 'human'
+       LEFT JOIN sprint_capacity c
+         ON c.sprint_id = $2 AND c.board_id = bm.board_id AND c.user_id = bm.user_id
+      WHERE bm.board_id = $1 AND bm.removed_at IS NULL AND bm.role IN ('owner', 'member')`,
+    [boardId, sprint.id],
+  );
+  const total = teamCapacityTotal(
+    sprintDays,
+    people.map((p) => ({ daysOff: Number(p.days_off), focusFactor: Number(p.focus_factor) })),
+  );
+  return { workingDays: sprintDays, members: people.length, ...total };
+}

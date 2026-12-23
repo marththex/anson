@@ -4,15 +4,19 @@ import {
   allowedParentTypes,
   availableDays,
   capacityDays,
+  clampDaysOff,
   countWorkingDays,
   crossesParkingLot,
   dateRangesOverlap,
   defaultSprintEnd,
   doneAtChange,
+  countsAsCompleted,
   isBlocked,
+  isCommitted,
   isOverWipLimit,
   isoWeekday,
   memberCapacity,
+  nextSprintStart,
   sprintUpdateTouchesDates,
   teamCapacityTotal,
   validateArchiveTransition,
@@ -330,6 +334,30 @@ describe('working days and capacity', () => {
     expect(capacityDays(7.5, 0.7)).toBe(5.25);
     expect(capacityDays(0, 0.8)).toBe(0);
   });
+  it('clamps days off to the sprint working days', () => {
+    expect(clampDaysOff(4, 10)).toBe(4);
+    expect(clampDaysOff(12, 10)).toBe(10);
+    expect(clampDaysOff(3, 0)).toBe(0);
+    expect(clampDaysOff(-1, 10)).toBe(0);
+    expect(memberCapacity(3, { daysOff: 8, focusFactor: 0.8 })).toEqual({
+      daysOff: 3,
+      focusFactor: 0.8,
+      availableDays: 0,
+      capacityDays: 0,
+    });
+    expect(
+      teamCapacityTotal(3, [
+        { daysOff: 8, focusFactor: 1 },
+        { daysOff: 1, focusFactor: 1 },
+      ]),
+    ).toEqual({ availableDays: 2, capacityDays: 2 });
+  });
+  it('finds the next sprint start weekday', () => {
+    expect(nextSprintStart('2027-01-02', 1)).toBe('2027-01-04'); // Saturday to Monday
+    expect(nextSprintStart('2027-01-04', 1)).toBe('2027-01-04'); // already Monday
+    expect(nextSprintStart('2027-01-05', 1)).toBe('2027-01-11');
+    expect(nextSprintStart('2027-01-05', 7)).toBe('2027-01-10');
+  });
   it('avoids float drift', () => {
     expect(capacityDays(3, 0.7)).toBe(2.1);
     expect(memberCapacity(10, { daysOff: 0.5, focusFactor: 0.9 })).toEqual({
@@ -381,5 +409,31 @@ describe('default sprint end', () => {
   });
   it('keeps the raw end when no day works', () => {
     expect(defaultSprintEnd('2026-12-21', 7, [])).toBe('2026-12-27');
+  });
+});
+
+describe('sprint accounting predicates', () => {
+  const groups: StatusGroupName[] = ['todo', 'in_progress', 'review', 'done', 'parking_lot'];
+  it('commits every group but Parking Lot and Done', () => {
+    expect(groups.filter((g) => isCommitted(g))).toEqual(['todo', 'in_progress', 'review']);
+  });
+  it('counts a committed Done item whatever its done_at says', () => {
+    const start = new Date('2027-01-05T10:00:00Z');
+    expect(countsAsCompleted({ committed: true, doneAt: start }, start)).toBe(true);
+    expect(countsAsCompleted({ committed: true, doneAt: null }, start)).toBe(true);
+    expect(
+      countsAsCompleted({ committed: true, doneAt: new Date('2027-01-06T10:00:00Z') }, start),
+    ).toBe(true);
+  });
+  it('counts an uncommitted item only when it finished strictly after the start', () => {
+    const start = new Date('2027-01-05T10:00:00Z');
+    expect(countsAsCompleted({ committed: false, doneAt: start }, start)).toBe(false);
+    expect(
+      countsAsCompleted({ committed: false, doneAt: new Date('2027-01-04T10:00:00Z') }, start),
+    ).toBe(false);
+    expect(countsAsCompleted({ committed: false, doneAt: null }, start)).toBe(false);
+    expect(
+      countsAsCompleted({ committed: false, doneAt: new Date('2027-01-05T10:00:00.001Z') }, start),
+    ).toBe(true);
   });
 });
