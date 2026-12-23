@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P2-27 — Setup-wizard spec grows: create board and invite
-- Last updated: 2026-12-23 (tasks done: 54/162)
+- Current task: P3-01 — Docs: apply open design findings D4-M1 and D4-L1 to D4-L3 to design and requirements
+- Last updated: 2026-12-23 (tasks done: 55/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 
