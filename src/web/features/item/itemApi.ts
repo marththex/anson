@@ -122,7 +122,12 @@ export interface ItemCommands {
   busy: boolean;
   /** Registers a save in progress (resolves true when it worked), so closing can wait for it. */
   track: (save: Promise<boolean>) => void;
-  /** Waits for every tracked save and queued command; false when a save failed. */
+  /** A field has text that is not saved (an error or a conflict is open): closing must not drop it. */
+  setUnsaved: (field: string, unsaved: boolean) => void;
+  /**
+   * Waits for every tracked save and queued command. False when a save failed, and once when a
+   * field still holds unsaved text (the person sees its error); asking again returns true.
+   */
   drain: () => Promise<boolean>;
 }
 
@@ -141,6 +146,9 @@ export function useItemCommands(
   const [pending, setPending] = useState(0);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const tracked = useRef(new Set<Promise<boolean>>());
+  const unsaved = useRef(new Set<string>());
+  /** The person was already told about the unsaved fields: the next drain lets them go. */
+  const warned = useRef(false);
   const versionRef = useRef(currentVersion);
   useEffect(() => {
     versionRef.current = Math.max(versionRef.current, currentVersion);
@@ -190,13 +198,30 @@ export function useItemCommands(
     tracked.current.add(save);
     void save.finally(() => tracked.current.delete(save));
   }, []);
+  const setUnsaved = useCallback((field: string, value: boolean): void => {
+    if (value) {
+      // A field that newly fails has not been shown yet: its first Close must stay open too.
+      if (!unsaved.current.has(field)) warned.current = false;
+      unsaved.current.add(field);
+    } else unsaved.current.delete(field);
+    if (unsaved.current.size === 0) warned.current = false;
+  }, []);
   const drain = useCallback(async (): Promise<boolean> => {
     const results = await Promise.all([...tracked.current]);
     await queue.current;
-    return results.every(Boolean);
+    const failed = !results.every(Boolean);
+    if (unsaved.current.size > 0) {
+      // A save failed now, or a field kept its text from an earlier failure: show it once.
+      if (failed || !warned.current) {
+        warned.current = true;
+        return false;
+      }
+      return true;
+    }
+    return !failed;
   }, []);
 
-  return { run, busy: pending > 0, track, drain };
+  return { run, busy: pending > 0, track, setUnsaved, drain };
 }
 
 /** Finds an item of this board by its key (any case); `undefined` when there is none. */

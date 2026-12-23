@@ -52,6 +52,8 @@ interface Setup {
   sprintsFail?: boolean;
   /** Child count in the item detail read before a restore. */
   childCount?: number;
+  /** Version in the item detail read before a restore (the list rows say 1). */
+  detailVersion?: number;
   listFail?: boolean;
   /** Holds back a list answer until the returned promise settles. */
   /** Items on the second page of the Backlog list. */
@@ -63,11 +65,14 @@ interface Installed {
   posts: { name: string; body: unknown }[];
   /** Every items list URL asked for. */
   urls: string[];
+  /** Every item detail read (before a restore). */
+  reads: string[];
 }
 
 function install(setup: Setup = {}): Installed {
   const posts: Installed['posts'] = [];
   const urls: string[] = [];
+  const reads: string[] = [];
   const lists = setup.lists ?? {
     s1: [item(1, 's1')],
     s2: [item(2, 's2'), item(3, 's2', { points: null })],
@@ -131,7 +136,12 @@ function install(setup: Setup = {}): Installed {
     }
     const detailRead = /^\/api\/boards\/ANS\/items\/(ANS-\d+)$/.exec(url);
     if (detailRead) {
-      return Promise.resolve(fakeResponse({ item: { childCount: setup.childCount ?? 0 } }));
+      reads.push(detailRead[1] ?? '');
+      return Promise.resolve(
+        fakeResponse({
+          item: { childCount: setup.childCount ?? 0, version: setup.detailVersion ?? 1 },
+        }),
+      );
     }
     if (url.startsWith('/api/boards/ANS/items?')) {
       urls.push(url);
@@ -174,7 +184,7 @@ function install(setup: Setup = {}): Installed {
     }
     return Promise.resolve(fakeResponse({ error: { code: 'not_found', message: 'No' } }, 404));
   }) as unknown as typeof fetch;
-  return { posts, urls };
+  return { posts, urls, reads };
 }
 
 function applyRankList(rows: BoardItem[], id: string, position: MovePosition): BoardItem[] {
@@ -813,6 +823,44 @@ describe('backlog review fixes', () => {
     await userEvent.click(within(backlog).getByRole('button', { name: 'Restore ANS-5' }));
     await waitFor(() => expect(posts.filter((p) => p.name === 'item.unarchive')).toHaveLength(1));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('reads the item once for a double click on Restore and restores with the version it read', async () => {
+    const { posts, reads } = install({
+      lists: { s1: [], s2: [], none: [item(5, null, { archived: true })] },
+      detailVersion: 7,
+    });
+    renderBacklog('/b/ANS/backlog?archived=true');
+    const backlog = await screen.findByRole('region', { name: 'Backlog' });
+    await within(backlog).findByRole('link', { name: /ANS-5/ });
+    const restore = within(backlog).getByRole('button', { name: 'Restore ANS-5' });
+    fireEvent.click(restore);
+    fireEvent.click(restore);
+    await waitFor(() => expect(posts.filter((p) => p.name === 'item.unarchive')).toHaveLength(1));
+    expect(reads).toEqual(['ANS-5']);
+    const sent = posts.filter((p) => p.name === 'item.unarchive');
+    // The list row said version 1; the read said 7.
+    expect((sent[0]?.body as { input: unknown }).input).toMatchObject({ expectedVersion: 7 });
+  });
+
+  it('asks about the children with the version read, and sends it after the answer', async () => {
+    const { posts } = install({
+      lists: { s1: [], s2: [], none: [item(5, null, { archived: true })] },
+      childCount: 1,
+      detailVersion: 9,
+      command: () => fakeResponse({ status: 'applied', value: { unarchivedChildIds: [] } }),
+    });
+    renderBacklog('/b/ANS/backlog?archived=true');
+    const backlog = await screen.findByRole('region', { name: 'Backlog' });
+    await within(backlog).findByRole('link', { name: /ANS-5/ });
+    await userEvent.click(within(backlog).getByRole('button', { name: 'Restore ANS-5' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Restore ANS-5?' });
+    expect(posts.filter((p) => p.name === 'item.unarchive')).toHaveLength(0);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Restore ANS-5 only' }));
+    await waitFor(() => expect(posts.filter((p) => p.name === 'item.unarchive')).toHaveLength(1));
+    expect(
+      (posts.find((p) => p.name === 'item.unarchive')?.body as { input: unknown }).input,
+    ).toMatchObject({ expectedVersion: 9 });
   });
 
   it('shows an add failure inside the form and keeps the title', async () => {

@@ -6,9 +6,6 @@ import { getJson } from '../api/query.js';
 import { useBoard } from '../app/boardContext.js';
 import { CreateSprintDialog } from '../features/backlog/CreateSprintDialog.js';
 import type { PlanningActions } from '../features/backlog/sprintDetail.js';
-import { api } from '../api/client.js';
-import { itemUrl } from '../features/item/itemApi.js';
-import type { ItemResponse } from '../features/item/itemApi.js';
 import { ArchiveChildrenDialog, RestoreChildrenDialog } from '../features/item/ArchiveChoice.js';
 import { FilterBar } from '../features/backlog/FilterBar.js';
 import { SprintSection } from '../features/backlog/SprintSection.js';
@@ -110,6 +107,7 @@ export function BacklogPage({ debounceMs }: { debounceMs?: number } = {}): React
   }, [focusId, fetching, clearFocus]);
 
   const { rank, setSprint, archive, create, sprintCommand, announce, fail, focus } = commands;
+  const restoreItem = commands.restore;
   const [creating, setCreating] = useState(false);
   const actions = useMemo<PlanningActions>(
     () => ({ run: sprintCommand, say: announce, fail, focus }),
@@ -137,13 +135,10 @@ export function BacklogPage({ debounceMs }: { debounceMs?: number } = {}): React
   const onArchive = useCallback(
     (item: BoardItem, archived: boolean, focusAfter: string) => {
       if (!archived) {
-        // A parent with children offers to bring back the ones archived with it (as the drawer does).
-        void api.get<ItemResponse>(itemUrl(board.key, item.key)).then((detail) => {
-          if (detail.ok && detail.value.item.childCount > 0) {
-            setRestoreChoice({ item, focusAfter, working: false });
-          } else {
-            void archive(item, false, focusAfter);
-          }
+        // The read, the choice for a parent with children (as the drawer does) and the restore
+        // run under the item's guard, so a double click starts one read.
+        void restoreItem(item, focusAfter).then((ask) => {
+          if (ask) setRestoreChoice({ item: ask, focusAfter, working: false });
         });
         return;
       }
@@ -151,12 +146,12 @@ export function BacklogPage({ debounceMs }: { debounceMs?: number } = {}): React
         if (message !== undefined) setChoice({ item, focusAfter, message, working: false });
       });
     },
-    [archive, board.key],
+    [archive, restoreItem],
   );
   const restore = (withChildren: boolean): void => {
     if (!restoreChoice) return;
     setRestoreChoice({ ...restoreChoice, working: true });
-    void archive(restoreChoice.item, false, restoreChoice.focusAfter, withChildren).then(() =>
+    void restoreItem(restoreChoice.item, restoreChoice.focusAfter, withChildren).then(() =>
       setRestoreChoice(undefined),
     );
   };

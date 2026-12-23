@@ -79,6 +79,7 @@ describe('parseE2eArgs', () => {
       fakeLlmPort: undefined,
       setupCodeFile: undefined,
       exitOnStdinClose: false,
+      seedDemo: false,
     });
   });
   it('reads flags and env', () => {
@@ -97,6 +98,8 @@ describe('parseE2eArgs', () => {
     expect(parseE2eArgs([], { ANSON_E2E_BUILD: '0' }).build).toBe(false);
     expect(parseE2eArgs(['--no-build'], {}).build).toBe(false);
     expect(parseE2eArgs(['--no-build', '--build'], {}).build).toBe(true);
+    expect(parseE2eArgs(['--seed-demo'], {}).seedDemo).toBe(true);
+    expect(parseE2eArgs([], { ANSON_E2E_SEED_DEMO: '1' }).seedDemo).toBe(true);
   });
   it('rejects unknown arguments and bad ports', () => {
     expect(() => parseE2eArgs(['--nope'], {})).toThrow(/Unknown argument/);

@@ -10,6 +10,7 @@
 // ANSON_SETUP_CODE_FILE so the spec knows them. The app is rebuilt on every start (--no-build skips).
 //   tsx scripts/e2e-server.ts [--no-build] [--port N] [--setup-code-file F] [--self-test]
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { postgresCommandLines } from './check-test-leftovers.js';
@@ -26,6 +27,8 @@ import {
 import { devRoot, freePort, startEmbeddedPg } from './embedded-pg.js';
 
 export const E2E_DIR_PREFIX = 'e2e-';
+/** The demo board's Owner and an instance Admin. */
+export const E2E_DEMO_OWNER = 'demo-alex';
 const MAIN = path.join('dist', 'server', 'main.js');
 const WEB_INDEX = path.join('dist', 'web', 'index.html');
 
@@ -45,6 +48,10 @@ export interface E2eServer {
   dataDir: string;
   pgDir: string;
   fakeLlmUrl: string | undefined;
+  /** True when the DEMO board was seeded (sign in as `E2E_DEMO_OWNER`, no setup code is needed). */
+  seeded: boolean;
+  /** Password of every demo user: random for each start, empty when not seeded. Never print it. */
+  demoPassword: string;
   stop(): Promise<void>;
 }
 
@@ -53,15 +60,23 @@ function buildApp(): void {
   execFileSync('npm run build', { shell: true, stdio: ['ignore', 'inherit', 'inherit'] });
 }
 
-/** Starts the throwaway server (Playwright globalSetup calls this and `stop()` in teardown). */
-export async function startE2eServer(options: Partial<E2eArgs> = {}): Promise<E2eServer> {
-  const args: E2eArgs = { ...parseE2eArgs([], process.env), ...options };
+/**
+ * Starts the throwaway server (Playwright globalSetup calls this and `stop()` in teardown).
+ * `label` names a second server of the same process (`e2e-<pid>-<label>`, `pg-test-<pid>-<label>`):
+ * Playwright global setup runs a fresh one for the setup wizard and a seeded one for the other specs.
+ */
+export async function startE2eServer(
+  options: Partial<E2eArgs> & { label?: string } = {},
+): Promise<E2eServer> {
+  const { label, ...rest } = options;
+  const args: E2eArgs = { ...parseE2eArgs([], process.env), ...rest };
+  const suffix = label === undefined ? '' : `-${label}`;
   if (args.build) buildApp(); // always by default: a stale dist/ must never be tested
   if (!existsSync(MAIN) || !existsSync(WEB_INDEX)) {
     throw new Error('The built app is missing: drop --no-build or run `npm run build`.');
   }
   const root = devRoot();
-  const dataDir = path.join(root, `${E2E_DIR_PREFIX}${process.pid}`);
+  const dataDir = path.join(root, `${E2E_DIR_PREFIX}${process.pid}${suffix}`);
   const group = new ProcessGroup();
   let pgStop: (() => Promise<void>) | undefined;
   let fakeStop: (() => Promise<void>) | undefined;
@@ -103,6 +118,7 @@ export async function startE2eServer(options: Partial<E2eArgs> = {}): Promise<E2
       persistent: false,
       relaxedDurability: true,
       handleSignals: false,
+      dir: path.join(root, `pg-test-${process.pid}${suffix}`),
     });
     pgStop = () => pg.stop();
     pgDir = pg.dir;
@@ -118,6 +134,12 @@ export async function startE2eServer(options: Partial<E2eArgs> = {}): Promise<E2
       publicUrl: baseUrl,
       dataDir,
     });
+    // The 300 requests a minute per address (design 5.3) would be spent by the whole suite. The
+    // seeded server trusts the loopback sender, so each browser context names its own address in
+    // X-Forwarded-For (e2e/support/auth.ts) and gets its own budget. The limit itself stays on.
+    if (args.seedDemo) env.ANSON_TRUST_PROXY = '127.0.0.1';
+    // A new password for every start, given to the seed and the specs only through the environment.
+    const demoPassword = args.seedDemo ? randomBytes(15).toString('base64url') : '';
 
     const migrate = group.spawnNode('migrate', [MAIN, 'migrate'], {
       env,
@@ -126,9 +148,24 @@ export async function startE2eServer(options: Partial<E2eArgs> = {}): Promise<E2
     });
     if ((await migrate.exited) !== 0) throw new Error('Migrations failed.');
 
-    const setupCodeFile = path.resolve(args.setupCodeFile ?? path.join(dataDir, 'setup-code.txt'));
-    codeFile = setupCodeFile;
-    rmSync(setupCodeFile, { force: true }); // never leave a previous run's code to be read
+    if (args.seedDemo) {
+      // The seed makes demo-alex an Admin, which closes first-run setup on this instance.
+      const seed = group.spawnNode('seed', [MAIN, 'seed-demo', '--owner-admin', '--if-empty'], {
+        env: { ...env, ANSON_DEMO_PASSWORD: demoPassword },
+        forward: 'stderr',
+        detached: false,
+      });
+      if ((await seed.exited) !== 0) throw new Error('Seeding the demo board failed.');
+    }
+
+    // A seeded instance has an Admin, so it prints no setup code and writes no code file.
+    const setupCodeFile = args.seedDemo
+      ? ''
+      : path.resolve(args.setupCodeFile ?? path.join(dataDir, 'setup-code.txt'));
+    if (!args.seedDemo) {
+      codeFile = setupCodeFile;
+      rmSync(setupCodeFile, { force: true }); // never leave a previous run's code to be read
+    }
     let captured = '';
     let setupCode: string | undefined;
     const server = group.spawnNode('server', [MAIN, 'serve'], {
@@ -145,13 +182,16 @@ export async function startE2eServer(options: Partial<E2eArgs> = {}): Promise<E2
       timeoutMs: 60_000,
       stillAlive: () => !server.hasExited(),
     });
-    const code = await waitFor(() => setupCode, {
-      timeoutMs: 10_000,
-      what: 'the setup code in the server output',
-      stillAlive: () => !server.hasExited(),
-    });
-    mkdirSync(path.dirname(setupCodeFile), { recursive: true });
-    writeFileSync(setupCodeFile, `${code}\n`, { mode: 0o600 });
+    let code = '';
+    if (!args.seedDemo) {
+      code = await waitFor(() => setupCode, {
+        timeoutMs: 10_000,
+        what: 'the setup code in the server output',
+        stillAlive: () => !server.hasExited(),
+      });
+      mkdirSync(path.dirname(setupCodeFile), { recursive: true });
+      writeFileSync(setupCodeFile, `${code}\n`, { mode: 0o600 });
+    }
     return {
       baseUrl,
       port,
@@ -160,6 +200,8 @@ export async function startE2eServer(options: Partial<E2eArgs> = {}): Promise<E2
       dataDir,
       pgDir,
       fakeLlmUrl: fake?.url,
+      seeded: args.seedDemo,
+      demoPassword,
       stop,
     };
   } catch (e) {
@@ -182,8 +224,10 @@ async function selfTest(server: E2eServer): Promise<string[]> {
   const problems: string[] = [];
   const res = await fetch(`${server.baseUrl}/api/health`);
   if (!res.ok) problems.push(`GET /api/health answered ${res.status}`);
-  const fileCode = readFileSync(server.setupCodeFile, 'utf8').trim();
-  if (fileCode !== server.setupCode) problems.push('setup code file does not hold the code');
+  if (!server.seeded) {
+    const fileCode = readFileSync(server.setupCodeFile, 'utf8').trim();
+    if (fileCode !== server.setupCode) problems.push('setup code file does not hold the code');
+  }
   await server.stop();
   if (existsSync(server.dataDir)) problems.push(`data dir left behind: ${server.dataDir}`);
   if (existsSync(server.pgDir)) problems.push(`postgres dir left behind: ${server.pgDir}`);

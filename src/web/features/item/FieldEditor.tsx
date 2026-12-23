@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { err } from '../../../shared/index.js';
 import type { CommandError, Result } from '../../../shared/index.js';
@@ -28,6 +28,8 @@ export interface Theirs {
   label: string;
   /** Their value cannot be shown or adopted yet (its name is still being read). */
   pending?: boolean;
+  /** Reads what is missing again (shown as a Retry button while `pending`). */
+  retry?: () => void;
 }
 
 export interface FieldEditorProps {
@@ -50,6 +52,8 @@ export interface FieldEditorProps {
   show?: (text: string) => string;
   /** Registers each save so closing the drawer can wait for it. */
   track?: (save: Promise<boolean>) => void;
+  /** Says whether this field holds text that failed to save (an error or a conflict is open). */
+  markUnsaved?: (field: string, unsaved: boolean) => void;
   markdown?: boolean;
   onSaved?: () => void;
 }
@@ -75,11 +79,19 @@ export function FieldEditor(props: FieldEditorProps): ReactNode {
   /** The text "Use theirs" put in the field: leaving the field with it unchanged sends nothing. */
   const adopted = useRef<string | undefined>(undefined);
 
+  const { markUnsaved } = props;
+  // Nothing to keep once the text matches the server again, and nothing after the field is gone.
+  useEffect(() => {
+    if (!draft.dirty) markUnsaved?.(name, false);
+  }, [draft.dirty, markUnsaved, name]);
+  useEffect(() => () => markUnsaved?.(name, false), [markUnsaved, name]);
+
   const send = async (text: string, version?: number): Promise<boolean> => {
     setSaving(true);
     const result = await commit(text, version);
     if (!mounted.current) return result.ok;
     setSaving(false);
+    markUnsaved?.(name, !result.ok);
     if (result.ok) {
       adopted.current = undefined;
       setError(undefined);
@@ -105,6 +117,7 @@ export function FieldEditor(props: FieldEditorProps): ReactNode {
   const save = (): void => {
     if (conflict !== undefined) {
       // The text is still unsaved: closing the drawer must not drop it.
+      markUnsaved?.(name, true);
       props.track?.(Promise.resolve(false));
       return;
     }
@@ -260,6 +273,7 @@ export function FieldEditor(props: FieldEditorProps): ReactNode {
                 adopted.current = their.text;
                 draft.setValue(their.text);
                 setConflict(undefined);
+                markUnsaved?.(name, false);
               }}
             >
               Use theirs
@@ -274,6 +288,11 @@ export function FieldEditor(props: FieldEditorProps): ReactNode {
             >
               Use mine
             </button>
+            {their.pending && their.retry ? (
+              <button type="button" onClick={their.retry}>
+                Retry
+              </button>
+            ) : null}
           </div>
         </div>
       ) : null}

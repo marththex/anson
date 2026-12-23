@@ -37,18 +37,27 @@ const TextContext = createContext<AnnouncerText>({ lines: [], alertText: '' });
 /**
  * The live regions. The Announcer renders them once at the top; a modal dialog makes everything
  * outside it inert, so a dialog renders its own copy inside itself to keep announcements audible.
+ * A copy that mounts later (a dialog opening) starts empty: what was said before it existed is
+ * not said again, only what changes after it mounted.
  */
 export function LiveRegions(): ReactNode {
   const { lines, alertText } = useContext(TextContext);
+  // The text there was when this copy mounted; cleared once the text moves on.
+  const [oldLines, setOldLines] = useState<string[] | undefined>(lines);
+  const [oldAlert, setOldAlert] = useState<string | undefined>(alertText);
+  if (oldLines !== undefined && lines !== oldLines) setOldLines(undefined);
+  if (oldAlert !== undefined && alertText !== oldAlert) setOldAlert(undefined);
+  const shownLines = oldLines !== undefined && lines === oldLines ? [] : lines;
+  const shownAlert = oldAlert !== undefined && alertText === oldAlert ? '' : alertText;
   return (
     <>
       <div className="visually-hidden" aria-live="polite" aria-atomic="true">
-        {lines.map((line, index) => (
+        {shownLines.map((line, index) => (
           <p key={`${index}-${line}`}>{line}</p>
         ))}
       </div>
       <div className="visually-hidden" role="alert">
-        {alertText}
+        {shownAlert}
       </div>
     </>
   );

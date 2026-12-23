@@ -2127,7 +2127,7 @@
       "verify": [
         "npm run e2e -- e2e/board.spec.ts e2e/backlog.spec.ts e2e/live-updates.spec.ts"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P2-27",

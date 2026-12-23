@@ -9,6 +9,8 @@ import { queryKeys } from '../live/queryKeys.js';
 import { applyRank, flatItems, patchItem } from './backlogItems.js';
 import type { ItemPages } from './backlogItems.js';
 import { isChildrenConflict } from '../item/ArchiveChoice.js';
+import { itemUrl } from '../item/itemApi.js';
+import type { ItemResponse } from '../item/itemApi.js';
 
 export interface BacklogNotice {
   kind: 'info' | 'error';
@@ -36,6 +38,17 @@ export interface BacklogCommands {
     focusAfter: string,
     archiveChildren?: boolean,
   ) => Promise<string | undefined>;
+  /**
+   * Restores an archived item. The item is read first (inside the item's guard, so a double click
+   * starts one read) and the restore sends the version of that read. An item with children is not
+   * restored while `withChildren` is undefined: it resolves to the item (with the version just
+   * read) and the caller asks whether to bring the children back too (call again with the answer).
+   */
+  restore: (
+    item: BoardItem,
+    focusAfter: string,
+    withChildren?: boolean,
+  ) => Promise<BoardItem | undefined>;
   /** Resolves to the failure text, or undefined when the item was added. */
   create: (input: NewItem) => Promise<string | undefined>;
   /** Runs a sprint command (planning panel and dialogs). Refreshes the lists either way. */
@@ -195,6 +208,46 @@ export function useBacklogCommands(boardKey: string): BacklogCommands {
     [exclusive, queryClient, post, refresh, say, failure],
   );
 
+  /** `item.archive` or `item.unarchive` and its notices. Runs inside the item's guard. */
+  const applyArchive = useCallback(
+    async (
+      item: BoardItem,
+      archived: boolean,
+      focusAfter: string,
+      archiveChildren: boolean,
+    ): Promise<string | undefined> => {
+      const result = await post<{ archivedChildIds?: unknown[]; unarchivedChildIds?: unknown[] }>(
+        archived ? 'item.archive' : 'item.unarchive',
+        {
+          itemId: item.id,
+          expectedVersion: item.version,
+          ...(archiveChildren ? { archiveChildren: true } : {}),
+        },
+      );
+      if (!result.ok) {
+        if (archived && !archiveChildren && isChildrenConflict(result.error)) {
+          return result.error.message;
+        }
+        void refresh(queryClient);
+        say(failure(item, archived ? 'archived' : 'restored', result.error));
+        return undefined;
+      }
+      await refresh(queryClient);
+      const value = result.value.value;
+      const n = (archived ? value?.archivedChildIds : value?.unarchivedChildIds)?.length ?? 0;
+      say({
+        kind: 'info',
+        text:
+          n > 0
+            ? `${item.key} ${archived ? 'archived' : 'restored'} with ${n} child item${n === 1 ? '' : 's'}.`
+            : `${item.key} ${archived ? 'archived' : 'restored'}.`,
+      });
+      setFocusId(focusAfter);
+      return undefined;
+    },
+    [queryClient, post, refresh, say, failure],
+  );
+
   const archive = useCallback(
     async (
       item: BoardItem,
@@ -204,38 +257,36 @@ export function useBacklogCommands(boardKey: string): BacklogCommands {
     ): Promise<string | undefined> => {
       let needsChoice: string | undefined;
       await exclusive(item.id, async () => {
-        const result = await post<{ archivedChildIds?: unknown[]; unarchivedChildIds?: unknown[] }>(
-          archived ? 'item.archive' : 'item.unarchive',
-          {
-            itemId: item.id,
-            expectedVersion: item.version,
-            ...(archiveChildren ? { archiveChildren: true } : {}),
-          },
-        );
-        if (!result.ok) {
-          if (archived && !archiveChildren && isChildrenConflict(result.error)) {
-            needsChoice = result.error.message;
-            return;
-          }
-          void refresh(queryClient);
-          say(failure(item, archived ? 'archived' : 'restored', result.error));
-          return;
-        }
-        await refresh(queryClient);
-        const value = result.value.value;
-        const n = (archived ? value?.archivedChildIds : value?.unarchivedChildIds)?.length ?? 0;
-        say({
-          kind: 'info',
-          text:
-            n > 0
-              ? `${item.key} ${archived ? 'archived' : 'restored'} with ${n} child item${n === 1 ? '' : 's'}.`
-              : `${item.key} ${archived ? 'archived' : 'restored'}.`,
-        });
-        setFocusId(focusAfter);
+        needsChoice = await applyArchive(item, archived, focusAfter, archiveChildren);
       });
       return needsChoice;
     },
-    [exclusive, queryClient, post, refresh, say, failure],
+    [exclusive, applyArchive],
+  );
+
+  const restore = useCallback(
+    async (
+      item: BoardItem,
+      focusAfter: string,
+      withChildren?: boolean,
+    ): Promise<BoardItem | undefined> => {
+      let ask: BoardItem | undefined;
+      await exclusive(item.id, async () => {
+        // The read decides (children?) and gives the version the restore must send.
+        const detail = await api.get<ItemResponse>(itemUrl(boardKey, item.key));
+        let current = item;
+        if (detail.ok) {
+          current = { ...item, version: detail.value.item.version };
+          if (withChildren === undefined && detail.value.item.childCount > 0) {
+            ask = current;
+            return;
+          }
+        }
+        await applyArchive(current, false, focusAfter, withChildren === true);
+      });
+      return ask;
+    },
+    [boardKey, exclusive, applyArchive],
   );
 
   const create = useCallback(
@@ -288,6 +339,7 @@ export function useBacklogCommands(boardKey: string): BacklogCommands {
     rank,
     setSprint,
     archive,
+    restore,
     create,
     sprintCommand,
     announce,

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef } from 'react';
 import type { ReactNode } from 'react';
+import { LiveRegions } from './Announcer.js';
 
 /**
  * A native modal `<dialog>`. Mount it to open it and unmount it to close it. The browser traps
@@ -13,6 +14,7 @@ export function ModalDialog({
   children,
   describedBy,
   busy = false,
+  liveRegions = false,
 }: {
   title: string;
   onClose: () => void;
@@ -20,6 +22,11 @@ export function ModalDialog({
   describedBy?: string;
   /** A command is running: Escape does not close the dialog. */
   busy?: boolean;
+  /**
+   * Keep a copy of the live regions inside: the dialog makes the page (and a drawer under it)
+   * inert, and with it their regions. For dialogs that open over a page that announces things.
+   */
+  liveRegions?: boolean;
 }): ReactNode {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -58,6 +65,7 @@ export function ModalDialog({
     >
       <h2 id={titleId}>{title}</h2>
       {children}
+      {liveRegions ? <LiveRegions /> : null}
     </dialog>
   );
 }

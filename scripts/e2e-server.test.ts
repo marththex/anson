@@ -106,4 +106,14 @@ describe('scripts/e2e-server.ts', () => {
       killChild(child);
     }
   }, 90_000);
+
+  it('--seed-demo starts a seeded instance (no setup code) and the self-test finds nothing left', () => {
+    const tsx = path.join(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs');
+    const out = execFileSync(
+      process.execPath,
+      [tsx, 'scripts/e2e-server.ts', '--no-build', '--seed-demo', '--self-test'],
+      { encoding: 'utf8', timeout: 120_000 },
+    );
+    expect(out).toContain('e2e server self-test ok');
+  }, 150_000);
 });

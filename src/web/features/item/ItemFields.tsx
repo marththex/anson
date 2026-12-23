@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import type { ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { QueryClient } from '@tanstack/react-query';
 import { err, PRIORITIES } from '../../../shared/index.js';
 import { getJson } from '../../api/query.js';
 import { queryKeys } from '../live/queryKeys.js';
@@ -33,6 +34,40 @@ export function sameLabels(a: string, b: string): boolean {
 
 const stringOf = (value: unknown): string => (typeof value === 'string' ? value : '');
 
+interface CachedRef {
+  id?: unknown;
+  key?: unknown;
+  title?: unknown;
+}
+
+/** An item of this board by id from any list or detail already in the cache, or undefined. */
+function cachedItem(
+  client: QueryClient,
+  boardKey: string,
+  id: string,
+): { key: string; title: string } | undefined {
+  const queries = [
+    ...client.getQueriesData({ queryKey: queryKeys.items(boardKey) }),
+    ...client.getQueriesData({ queryKey: queryKeys.itemDetails(boardKey) }),
+  ];
+  for (const [, data] of queries) {
+    if (typeof data !== 'object' || data === null) continue;
+    const record = data as { items?: unknown; item?: unknown; pages?: unknown };
+    const pages = Array.isArray(record.pages)
+      ? (record.pages as { items?: unknown }[]).flatMap((p) =>
+          p && Array.isArray(p.items) ? (p.items as unknown[]) : [],
+        )
+      : [];
+    const list = Array.isArray(record.items) ? record.items : record.item ? [record.item] : pages;
+    for (const candidate of list as CachedRef[]) {
+      if (candidate?.id === id && typeof candidate.key === 'string') {
+        return { key: candidate.key, title: stringOf(candidate.title) };
+      }
+    }
+  }
+  return undefined;
+}
+
 export interface ItemFieldsProps {
   boardKey: string;
   item: ItemDetail;
@@ -48,6 +83,9 @@ export function ItemFields({ boardKey, item, commands, readOnly }: ItemFieldsPro
     enabled: !readOnly,
   });
   const people = members.data?.items;
+  const queryClient = useQueryClient();
+  // The conflict re-reads the item; while that runs, their parent may still be unknown.
+  const rereading = useIsFetching({ queryKey: queryKeys.item(boardKey, item.key) }) > 0;
   const nameOf = (id: unknown): string => {
     if (typeof id !== 'string' || id === '') return 'Unassigned';
     if (item.assignee?.id === id) return item.assignee.displayName;
@@ -128,6 +166,7 @@ export function ItemFields({ boardKey, item, commands, readOnly }: ItemFieldsPro
     <div className="item-fields">
       <FieldEditor
         track={commands.track}
+        markUnsaved={commands.setUnsaved}
         name="title"
         label="Title"
         server={item.title}
@@ -138,6 +177,7 @@ export function ItemFields({ boardKey, item, commands, readOnly }: ItemFieldsPro
       />
       <FieldEditor
         track={commands.track}
+        markUnsaved={commands.setUnsaved}
         name="description"
         label="Description"
         hint="Markdown. Use Preview to see it formatted."
@@ -151,6 +191,7 @@ export function ItemFields({ boardKey, item, commands, readOnly }: ItemFieldsPro
       />
       <FieldEditor
         track={commands.track}
+        markUnsaved={commands.setUnsaved}
         name="points"
         label="Story points"
         server={pointsText(item.points)}
@@ -166,6 +207,7 @@ export function ItemFields({ boardKey, item, commands, readOnly }: ItemFieldsPro
       />
       <FieldEditor
         track={commands.track}
+        markUnsaved={commands.setUnsaved}
         name="priority"
         label="Priority"
         server={item.priority}
@@ -177,6 +219,7 @@ export function ItemFields({ boardKey, item, commands, readOnly }: ItemFieldsPro
       />
       <FieldEditor
         track={commands.track}
+        markUnsaved={commands.setUnsaved}
         name="assignee"
         label="Assignee"
         server={item.assignee?.id ?? ''}
@@ -193,6 +236,7 @@ export function ItemFields({ boardKey, item, commands, readOnly }: ItemFieldsPro
       />
       <FieldEditor
         track={commands.track}
+        markUnsaved={commands.setUnsaved}
         name="labels"
         label="Labels"
         hint="Separate labels with commas or spaces."
@@ -209,6 +253,7 @@ export function ItemFields({ boardKey, item, commands, readOnly }: ItemFieldsPro
       />
       <FieldEditor
         track={commands.track}
+        markUnsaved={commands.setUnsaved}
         name="parent"
         label="Parent item"
         hint="An item key such as ANS-3. Leave empty for none."
@@ -225,11 +270,25 @@ export function ItemFields({ boardKey, item, commands, readOnly }: ItemFieldsPro
           if (item.parent?.id === id) {
             return { text: item.parent.key, label: `${item.parent.key} ${item.parent.title}` };
           }
-          return { text: '', label: 'another item (loading its key)', pending: true };
+          // Else any list or detail already loaded may know it (the parent changed again).
+          const known = cachedItem(queryClient, boardKey, id);
+          if (known) {
+            return { text: known.key, label: `${known.key} ${known.title}`.trim() };
+          }
+          if (rereading)
+            return { text: '', label: 'another item (loading its key)', pending: true };
+          return {
+            text: '',
+            label: 'another item (could not load its key)',
+            pending: true,
+            retry: () =>
+              void queryClient.invalidateQueries({ queryKey: queryKeys.item(boardKey, item.key) }),
+          };
         }}
       />
       <FieldEditor
         track={commands.track}
+        markUnsaved={commands.setUnsaved}
         name="blockedReason"
         label="Blocked reason"
         hint="Fill in to mark the item as blocked. Empty clears it."

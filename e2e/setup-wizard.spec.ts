@@ -70,6 +70,9 @@ test('setup, settings, sign out and sign in again', async ({ page }) => {
   await fillAdminForm(page, setupCode());
   await page.getByRole('button', { name: 'Create admin account' }).click();
 
+  // Phase 2 added the board and invite steps after the account; this path skips them.
+  await expect(page.getByRole('heading', { name: 'Create the first board' })).toBeVisible();
+  await page.getByRole('button', { name: 'Skip for now' }).click();
   await expect(page.getByRole('heading', { name: 'Setup complete' })).toBeVisible();
   await axeBothSchemes(page, 'setup complete');
   await shot(page, 'setup-complete');
@@ -89,6 +92,9 @@ test('setup, settings, sign out and sign in again', async ({ page }) => {
   await page.getByLabel('Username or email').fill(USER.username);
   await page.getByLabel('Password', { exact: true }).fill(USER.password);
   await page.getByRole('button', { name: 'Sign in' }).click();
+  // Signing in lands on the home page (there is no board yet); Settings shows the same account.
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await page.getByRole('link', { name: 'Settings' }).click();
   await expect(page).toHaveURL(/\/settings\/account$/);
   await expect(page.getByLabel('Display name')).toHaveValue(USER.displayName);
   expect(await needsSetup(page)).toBe(false);

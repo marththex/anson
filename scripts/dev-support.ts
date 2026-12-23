@@ -81,6 +81,8 @@ export interface E2eArgs {
   setupCodeFile: string | undefined;
   /** Shut down when stdin closes (the parent died). */
   exitOnStdinClose: boolean;
+  /** Seed the DEMO board (demo-alex, an Admin and board Owner) after the migrations. */
+  seedDemo: boolean;
 }
 
 export function parseE2eArgs(argv: readonly string[], env: Env): E2eArgs {
@@ -91,6 +93,7 @@ export function parseE2eArgs(argv: readonly string[], env: Env): E2eArgs {
     fakeLlmPort: parsePort('ANSON_E2E_FAKE_LLM_PORT', env.ANSON_E2E_FAKE_LLM_PORT),
     setupCodeFile: env.ANSON_SETUP_CODE_FILE === '' ? undefined : env.ANSON_SETUP_CODE_FILE,
     exitOnStdinClose: false,
+    seedDemo: env.ANSON_E2E_SEED_DEMO === '1',
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -98,6 +101,7 @@ export function parseE2eArgs(argv: readonly string[], env: Env): E2eArgs {
     else if (arg === '--build') args.build = true;
     else if (arg === '--no-build') args.build = false;
     else if (arg === '--exit-on-stdin-close') args.exitOnStdinClose = true;
+    else if (arg === '--seed-demo') args.seedDemo = true;
     else if (arg === '--port') args.port = parsePort('--port', argv[++i]);
     else if (arg === '--fake-llm-port') args.fakeLlmPort = parsePort('--fake-llm-port', argv[++i]);
     else if (arg === '--setup-code-file') args.setupCodeFile = argv[++i];

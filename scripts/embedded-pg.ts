@@ -121,7 +121,8 @@ export function cleanStaleTestDirs(root: string = devRoot()): void {
   for (const name of readdirSync(root)) {
     const prefix = STALE_PREFIXES.find((p) => name.startsWith(p));
     if (!prefix) continue;
-    const ownerPid = Number(name.slice(prefix.length));
+    // `<pid>` or `<pid>-<label>` (a second server of one process).
+    const ownerPid = Number(/^\d+/.exec(name.slice(prefix.length))?.[0]);
     if (!Number.isInteger(ownerPid) || ownerPid === process.pid || isRunning(ownerPid)) continue;
     const dir = path.join(root, name);
     const pm = readPostmasterPid(dir);

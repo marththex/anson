@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -8,12 +8,25 @@ import { createQueryClient } from '../../api/query.js';
 import { fakeResponse } from '../../api/fakeResponse.js';
 import { AuthProvider } from '../../app/auth.js';
 import { BoardProvider } from '../../app/boardContext.js';
-import { Announcer } from '../../components/Announcer.js';
+import { Announcer, useAnnouncer } from '../../components/Announcer.js';
 import { FakeEventSource } from '../live/streamFakes.js';
 import { ItemDrawer } from './ItemDrawer.js';
 import { ListPage, useCloseItem } from './ItemRoute.js';
 import { canUndo } from './History.js';
-import type { HistoryEvent } from './itemApi.js';
+import type { HistoryEvent, ItemCommands } from './itemApi.js';
+
+// `mockDrain` replaces the drawer's drain in the tests that need a save that throws.
+const mockDrain: { fn: (() => Promise<boolean>) | undefined } = { fn: undefined };
+jest.mock('./itemApi.js', () => {
+  const actual = jest.requireActual<typeof import('./itemApi.js')>('./itemApi.js');
+  return {
+    ...actual,
+    useItemCommands: (...args: Parameters<typeof actual.useItemCommands>): ItemCommands => {
+      const commands = actual.useItemCommands(...args);
+      return mockDrain.fn ? { ...commands, drain: mockDrain.fn } : commands;
+    },
+  };
+});
 
 interface Posted {
   name: string;
@@ -34,7 +47,7 @@ function event(id: number, extra: Partial<HistoryEvent> = {}): HistoryEvent {
     id,
     type: 'item.updated',
     occurredAt: '2026-12-20T10:00:00.000Z',
-    actor: { type: 'user', id: 'me', displayName: 'Dana' },
+    actor: { type: 'user', id: 'u1', displayName: 'Dana' },
     trigger: null,
     reason: null,
     commandId: `cmd-${id}`,
@@ -97,7 +110,7 @@ function newWorld(): World {
       comments: [
         {
           id: 'm1',
-          author: { id: 'me', displayName: 'Dana', kind: 'human' },
+          author: { id: 'u1', displayName: 'Dana', kind: 'human' },
           body: 'Hello **there**',
           createdAt: '2026-12-20T10:00:00.000Z',
           editedAt: null,
@@ -127,7 +140,7 @@ function install(world: World): void {
   globalThis.fetch = jest.fn(async (url: string, init?: RequestInit) => {
     await Promise.resolve();
     if (url === '/api/auth/session') {
-      return fakeResponse({ csrfToken: 'tok', user: { id: 'me', role: 'member' } });
+      return fakeResponse({ csrfToken: 'tok', user: { id: 'u1', role: 'member' } });
     }
     if (url === '/api/boards/ANS') {
       return fakeResponse({
@@ -142,7 +155,7 @@ function install(world: World): void {
     if (url === '/api/boards/ANS/members') {
       return fakeResponse({
         items: [
-          { userId: 'me', displayName: 'Dana', kind: 'human', isActive: true, role: 'member' },
+          { userId: 'u1', displayName: 'Dana', kind: 'human', isActive: true, role: 'member' },
           { userId: 'u2', displayName: 'Eli', kind: 'human', isActive: true, role: 'owner' },
           { userId: 'an', displayName: 'Anson', kind: 'anson', isActive: true, role: 'member' },
         ],
@@ -190,14 +203,18 @@ beforeEach(() => {
   globalThis.EventSource = FakeEventSource as unknown as typeof EventSource;
 });
 afterEach(() => {
+  mockDrain.fn = undefined;
   cleanup();
   globalThis.EventSource = original;
 });
 
-function renderDrawer(onClose: () => void = () => undefined): void {
+function renderDrawer(
+  onClose: () => void = () => undefined,
+  client = createQueryClient({ retry: false }),
+): void {
   render(
     <MemoryRouter initialEntries={['/b/ANS/items/ANS-1']}>
-      <QueryClientProvider client={createQueryClient({ retry: false })}>
+      <QueryClientProvider client={client}>
         <Announcer>
           <AuthProvider>
             <Routes>
@@ -829,7 +846,7 @@ describe('M2: conflicts on assignee, parent and other fields', () => {
     await waitFor(() =>
       expect(within(assignee).getByRole('option', { name: 'Dana' })).toBeVisible(),
     );
-    await userEvent.selectOptions(assignee, 'me');
+    await userEvent.selectOptions(assignee, 'u1');
     await userEvent.tab();
     const group = await screen.findByRole('group', { name: 'Conflict in Assignee' });
     expect(group).toHaveTextContent('Their version: Eli. Your version: Dana');
@@ -976,8 +993,10 @@ describe('L2 and L3 closing', () => {
     await userEvent.clear(title);
     await userEvent.type(title, 'Typed');
     const dialog = screen.getByRole('dialog', { name: /ANS-1/ });
-    dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
-    dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+    act(() => {
+      dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+      dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+    });
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(posted(world, 'item.update')).toHaveLength(1);
     expect(posted(world, 'item.update')[0]?.input).toMatchObject({ changes: { title: 'Typed' } });
@@ -1064,10 +1083,13 @@ describe('useCloseItem and the page behind', () => {
   }
 
   it('goes back exactly one step even when Close runs twice', async () => {
+    // MemoryRouter does not write the browser history; this is React Router's position there.
+    window.history.replaceState({ idx: 2 }, '');
     harness(['/start', '/b/ANS/backlog']);
     await userEvent.click(screen.getByRole('link', { name: 'Open' }));
     await userEvent.click(screen.getByRole('button', { name: 'Close it' }));
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/b/ANS/backlog'));
+    window.history.replaceState(null, '');
   });
 
   it('falls back to the Board when the item URL was the first entry', async () => {
@@ -1078,6 +1100,7 @@ describe('useCloseItem and the page behind', () => {
   });
 
   it('keeps the page behind mounted across open and close', async () => {
+    window.history.replaceState({ idx: 1 }, ''); // an entry before this one, as in a browser
     const world = newWorld();
     install(world);
     function Layout(): ReactNode {
@@ -1121,5 +1144,278 @@ describe('useCloseItem and the page behind', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(search.isConnected).toBe(true);
     expect(search).toHaveValue('abc');
+    window.history.replaceState(null, '');
+  });
+});
+
+describe('P2-26 carry-over: the close guard', () => {
+  it('keeps the drawer open once for a field that failed earlier and is no longer focused', async () => {
+    const world = newWorld();
+    world.command = () =>
+      fakeResponse({ error: { code: 'validation_failed', message: 'Too long' } }, 422);
+    install(world);
+    const onClose = jest.fn();
+    renderDrawer(onClose);
+    const title = await screen.findByRole('textbox', { name: 'Title' });
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Typed');
+    await userEvent.tab(); // the save fails; focus moves on, so the title is not the focused field
+    expect(await screen.findByText('Too long')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(title).toHaveValue('Typed');
+    expect(screen.getByText('Too long')).toBeInTheDocument();
+    // Asked again, the person has seen it and means it.
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it('keeps the drawer open once for an open conflict on a field that is not focused', async () => {
+    const world = newWorld();
+    world.command = () =>
+      fakeResponse(
+        {
+          error: {
+            code: 'version_conflict',
+            message: 'Changed',
+            current: { id: 'i1', title: 'Their title', version: 9 },
+          },
+        },
+        409,
+      );
+    install(world);
+    const onClose = jest.fn();
+    renderDrawer(onClose);
+    const title = await screen.findByRole('textbox', { name: 'Title' });
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Mine');
+    await userEvent.tab();
+    await screen.findByRole('group', { name: 'Conflict in Title' });
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('group', { name: 'Conflict in Title' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it('closes at once when every field is saved or was put back', async () => {
+    const world = newWorld();
+    install(world);
+    const onClose = jest.fn();
+    renderDrawer(onClose);
+    const title = await screen.findByRole('textbox', { name: 'Title' });
+    await userEvent.type(title, '!');
+    await userEvent.tab();
+    await waitFor(() => expect(posted(world, 'item.update')).toHaveLength(1));
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it('does not count a field whose text matches the server again', async () => {
+    const world = newWorld();
+    world.command = () =>
+      fakeResponse({ error: { code: 'validation_failed', message: 'Too long' } }, 422);
+    install(world);
+    const onClose = jest.fn();
+    renderDrawer(onClose);
+    const title = await screen.findByRole('textbox', { name: 'Title' });
+    await userEvent.type(title, '!');
+    await userEvent.tab();
+    await screen.findByText('Too long');
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Login page'); // back to what the server holds
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it('can close again after a save rejected while closing', async () => {
+    const world = newWorld();
+    install(world);
+    const onClose = jest.fn();
+    mockDrain.fn = jest
+      .fn<Promise<boolean>, []>()
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValue(true);
+    renderDrawer(onClose);
+    await drawer();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(mockDrain.fn).toHaveBeenCalledTimes(1));
+    expect(onClose).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('P2-26 carry-over: live regions in the drawer', () => {
+  it('does not say an earlier alert again when the drawer opens', async () => {
+    const world = newWorld();
+    install(world);
+    function Page(): ReactNode {
+      const { alert } = useAnnouncer();
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button onClick={() => alert('Disk full')}>fail</button>
+          <button onClick={() => alert('Another failure')}>fail again</button>
+          <button onClick={() => setOpen(true)}>open</button>
+          {open ? <ItemDrawer boardKey="ANS" itemKey="ANS-1" onClose={() => undefined} /> : null}
+        </>
+      );
+    }
+    render(
+      <MemoryRouter initialEntries={['/b/ANS/items/ANS-1']}>
+        <QueryClientProvider client={createQueryClient({ retry: false })}>
+          <Announcer>
+            <AuthProvider>
+              <BoardProvider boardKey="ANS">
+                <Page />
+              </BoardProvider>
+            </AuthProvider>
+          </Announcer>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'fail' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Disk full');
+    await userEvent.click(screen.getByRole('button', { name: 'open' }));
+    const dialog = await drawer();
+    const inside = dialog.querySelector('[role="alert"]');
+    expect(inside).not.toBeNull();
+    expect(inside).toBeEmptyDOMElement();
+    // A new alert reaches the drawer's copy.
+    await userEvent.click(screen.getByRole('button', { name: 'fail again' }));
+    await waitFor(() => expect(inside).toHaveTextContent('Another failure'));
+  });
+
+  it('keeps live regions inside the nested archive and restore dialogs', async () => {
+    const world = newWorld();
+    world.command = (name) =>
+      name === 'item.archive'
+        ? fakeResponse(
+            {
+              error: {
+                code: 'invalid_state',
+                message: 'This item has 2 active child items.',
+                fields: [{ path: 'archiveChildren', message: 'required' }],
+              },
+            },
+            409,
+          )
+        : undefined;
+    install(world);
+    renderDrawer();
+    await userEvent.click(await screen.findByRole('button', { name: 'Archive ANS-1' }));
+    const nested = await screen.findByRole('dialog', { name: 'Archive ANS-1 with its children?' });
+    expect(nested.querySelector('[aria-live="polite"]')).not.toBeNull();
+    expect(nested.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
+  it('keeps live regions inside the restore dialog', async () => {
+    const world = newWorld();
+    world.item.archived = true;
+    world.item.childCount = 2;
+    install(world);
+    renderDrawer();
+    await userEvent.click(await screen.findByRole('button', { name: 'Restore ANS-1' }));
+    const nested = await screen.findByRole('dialog', { name: 'Restore ANS-1?' });
+    expect(nested.querySelector('[aria-live="polite"]')).not.toBeNull();
+    expect(nested.querySelector('[role="alert"]')).not.toBeNull();
+  });
+});
+
+describe('P2-26 carry-over: their parent in a conflict', () => {
+  function parentConflict(world: World): void {
+    world.command = (name) => {
+      if (name !== 'item.update') return undefined;
+      // Their parent is i9, and the item the drawer reads again does not show it.
+      return fakeResponse(
+        {
+          error: {
+            code: 'version_conflict',
+            message: 'x',
+            current: { parentId: 'i9', version: 9 },
+          },
+        },
+        409,
+      );
+    };
+  }
+  const itemReads = (): number =>
+    (globalThis.fetch as jest.Mock).mock.calls.filter(
+      (c: unknown[]) => c[0] === '/api/boards/ANS/items/ANS-1',
+    ).length;
+
+  it('says it could not load their parent once the re-read settled, and Retry reads again', async () => {
+    const world = newWorld();
+    parentConflict(world);
+    install(world);
+    renderDrawer();
+    const parent = await screen.findByRole('textbox', { name: 'Parent item' });
+    await userEvent.type(parent, 'ans-3');
+    await userEvent.tab();
+    const group = await screen.findByRole('group', { name: 'Conflict in Parent item' });
+    await waitFor(() =>
+      expect(group).toHaveTextContent('Their version: another item (could not load its key)'),
+    );
+    expect(group).not.toHaveTextContent('loading');
+    const useTheirs = within(group).getByRole('button', { name: 'Use theirs' });
+    expect(useTheirs).toHaveAttribute('aria-disabled', 'true');
+    const before = itemReads();
+    await userEvent.click(within(group).getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(itemReads()).toBeGreaterThan(before));
+    await waitFor(() =>
+      expect(screen.getByRole('group', { name: 'Conflict in Parent item' })).toHaveTextContent(
+        'could not load its key',
+      ),
+    );
+  });
+
+  it("falls back to their parent's key from a list already loaded", async () => {
+    const world = newWorld();
+    parentConflict(world);
+    install(world);
+    const client = createQueryClient({ retry: false });
+    client.setQueryData(['board', 'ANS', 'items', 'list'], {
+      items: [{ id: 'i9', key: 'ANS-9', title: 'Cached epic' }],
+    });
+    renderDrawer(() => undefined, client);
+    const parent = await screen.findByRole('textbox', { name: 'Parent item' });
+    await userEvent.type(parent, 'ans-3');
+    await userEvent.tab();
+    const group = await screen.findByRole('group', { name: 'Conflict in Parent item' });
+    expect(group).toHaveTextContent('Their version: ANS-9 Cached epic');
+    await userEvent.click(within(group).getByRole('button', { name: 'Use theirs' }));
+    expect(parent).toHaveValue('ANS-9');
+  });
+});
+
+describe('P2-26 round 1: the close guard warns for each newly failed field', () => {
+  it('stays open once for field B although field A was already warned about', async () => {
+    const world = newWorld();
+    world.command = (name, input) => {
+      if (name !== 'item.update') return undefined;
+      const changes = input.changes as Record<string, unknown>;
+      const field = 'title' in changes ? 'Title error' : 'Labels error';
+      return fakeResponse({ error: { code: 'validation_failed', message: field } }, 422);
+    };
+    install(world);
+    const onClose = jest.fn();
+    renderDrawer(onClose);
+    const title = await screen.findByRole('textbox', { name: 'Title' });
+    await userEvent.type(title, '!');
+    await userEvent.tab();
+    await screen.findByText('Title error');
+    await userEvent.click(screen.getByRole('button', { name: 'Close' })); // warns about A
+    expect(onClose).not.toHaveBeenCalled();
+
+    const labels = screen.getByRole('textbox', { name: 'Labels' });
+    await userEvent.type(labels, ' extra');
+    await userEvent.tab();
+    await screen.findByText('Labels error');
+    await userEvent.click(screen.getByRole('button', { name: 'Close' })); // B is new: warns again
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByText('Labels error')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 });

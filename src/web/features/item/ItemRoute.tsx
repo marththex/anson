@@ -58,6 +58,18 @@ export function useItemLink(boardKey: string): (itemKey: string) => {
 }
 
 /**
+ * True when the browser history has an entry before this one: React Router keeps the position in
+ * `history.state.idx`. A step back from the first entry would change nothing (and leave Close
+ * shut), so that case, or an unknown position, takes the Board fallback up front.
+ */
+function hasEarlierEntry(): boolean {
+  const state: unknown = window.history.state;
+  const idx =
+    typeof state === 'object' && state !== null ? (state as { idx?: unknown }).idx : undefined;
+  return typeof idx === 'number' && idx > 0;
+}
+
+/**
  * Closes the drawer: back to the page it was opened over (one step back in history), or to the
  * Board when the item was opened by its URL.
  */
@@ -72,7 +84,7 @@ export function useCloseItem(boardKey: string): () => void {
   return useCallback(() => {
     if (closing.current) return;
     closing.current = true;
-    if (readBackground(location.state) && location.key !== 'default') {
+    if (readBackground(location.state) && location.key !== 'default' && hasEarlierEntry()) {
       void navigate(-1);
     } else {
       void navigate(`/b/${encodeURIComponent(boardKey)}/board`, { replace: true });

@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P2-26 — Playwright specs: Board, Backlog, item drawer, live updates, accessibility
-- Last updated: 2026-12-23 (tasks done: 53/162)
+- Current task: P2-27 — Setup-wizard spec grows: create board and invite
+- Last updated: 2026-12-23 (tasks done: 54/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

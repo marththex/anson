@@ -1,5 +1,6 @@
 import { act, render, screen } from '@testing-library/react';
-import { Announcer, useAnnouncer } from './Announcer.js';
+import { useState } from 'react';
+import { Announcer, LiveRegions, useAnnouncer } from './Announcer.js';
 
 function Trigger({ messages }: { messages: string[] }): React.ReactNode {
   const { announce, alert } = useAnnouncer();
@@ -67,5 +68,47 @@ describe('Announcer', () => {
     act(() => void jest.advanceTimersByTime(3000));
     expect(errors).not.toHaveBeenCalled();
     errors.mockRestore();
+  });
+
+  describe('a copy of the live regions that mounts later', () => {
+    function Late(): React.ReactNode {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>open</button>
+          {open ? (
+            <section aria-label="copy">
+              <LiveRegions />
+            </section>
+          ) : null}
+        </>
+      );
+    }
+    function setupLate(): void {
+      render(
+        <Announcer>
+          <Trigger messages={['ANS-1 moved to Review']} />
+          <Late />
+        </Announcer>,
+      );
+    }
+
+    it('does not say an earlier alert or update again, only what comes after', () => {
+      setupLate();
+      act(() => screen.getByRole('button', { name: 'go' }).click());
+      act(() => void jest.advanceTimersByTime(2000));
+      act(() => screen.getByRole('button', { name: 'fail' }).click());
+      expect(screen.getByRole('alert')).toHaveTextContent('Disk full');
+      act(() => screen.getByRole('button', { name: 'open' }).click());
+      const copy = screen.getByRole('region', { name: 'copy' });
+      expect(copy.querySelector('[role="alert"]')).toBeEmptyDOMElement();
+      expect(copy.querySelector('[aria-live="polite"]')).toBeEmptyDOMElement();
+      // The page's own regions still hold their text.
+      expect(screen.getAllByText('Disk full')).toHaveLength(1);
+      // A new message reaches the copy too.
+      act(() => screen.getByRole('button', { name: 'go' }).click());
+      act(() => void jest.advanceTimersByTime(2000));
+      expect(copy.querySelector('[aria-live="polite"]')).toHaveTextContent('ANS-1 moved to Review');
+    });
   });
 });

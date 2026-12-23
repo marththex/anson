@@ -47,6 +47,7 @@ export function ArchiveChildrenDialog({
       onClose={onCancel}
       describedBy={text}
       busy={busy}
+      liveRegions
     >
       <p id={text}>
         {childSentence(itemKey, message)} Archive them together with {itemKey}, or cancel to keep{' '}
@@ -83,7 +84,13 @@ export function RestoreChildrenDialog({
 }): ReactNode {
   const text = useId();
   return (
-    <ModalDialog title={`Restore ${itemKey}?`} onClose={onCancel} describedBy={text} busy={busy}>
+    <ModalDialog
+      title={`Restore ${itemKey}?`}
+      onClose={onCancel}
+      describedBy={text}
+      busy={busy}
+      liveRegions
+    >
       <p id={text}>
         {itemKey} has child items. Children that were archived together with it can be restored too;
         children archived on their own stay archived.

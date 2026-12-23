@@ -273,9 +273,18 @@ export function ItemDrawer({ boardKey, itemKey, onClose }: ItemDrawerProps): Rea
     if (closing.current) return;
     closing.current = true;
     void (async () => {
-      const saved = (await flush.current?.()) ?? true;
-      if (saved) onClose();
-      else closing.current = false;
+      let closed = false;
+      try {
+        const saved = (await flush.current?.()) ?? true;
+        if (saved) {
+          closed = true;
+          onClose();
+        }
+      } catch {
+        // A save that threw leaves the drawer open with the text; Close works again.
+      } finally {
+        if (!closed) closing.current = false;
+      }
     })();
   }, [onClose]);
   const query = useQuery({
