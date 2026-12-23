@@ -1,36 +1,24 @@
+import { useState } from 'react';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter } from 'react-router';
 import type { ReactNode } from 'react';
 import { Announcer } from '../components/Announcer.js';
 import '../styles/global.css';
 import { AuthProvider } from './auth.js';
-import { SignOut } from './SignOut.js';
-import { AppRoutes } from './router.js';
-
-export function Shell(): ReactNode {
-  return (
-    <>
-      <a className="skip-link" href="#main">
-        Skip to main content
-      </a>
-      <header className="app-header">
-        <strong>Anson</strong>
-        <SignOut />
-      </header>
-      <main id="main" tabIndex={-1}>
-        <AppRoutes />
-      </main>
-    </>
-  );
-}
+import { createQueryClient } from '../api/query.js';
+import { Shell } from './Shell.js';
 
 export function App(): ReactNode {
+  const [queryClient] = useState(() => createQueryClient());
   return (
     <BrowserRouter>
-      <Announcer>
-        <AuthProvider>
-          <Shell />
-        </AuthProvider>
-      </Announcer>
+      <QueryClientProvider client={queryClient}>
+        <Announcer>
+          <AuthProvider>
+            <Shell />
+          </AuthProvider>
+        </Announcer>
+      </QueryClientProvider>
     </BrowserRouter>
   );
 }

@@ -27,6 +27,10 @@ each step is one Agent-tool launch with the `model` and `effort` the recipe stat
   use python"; use the Edit tool or `node -e` instead.
 - After a usage-limit stop (HTTP 429), resume the same agent with SendMessage once the limit resets; its edits are
   in the working tree. Check `git status` first.
+- A web-only task can run alongside one server task (P2-16 with P2-19). The web coder skips `npm run verify` and DB
+  tests (runs `npm test -- src/web`, lint, typecheck, build), does not touch `package.json`, `src/server/**` or
+  `docs/decisions.md`, and writes decisions to `.agents/notes/<id>-decisions.md`. The orchestrator merges them and
+  runs the full verify before committing, using `approve.sh <id> "<msg>" <paths...>`.
 - After editing acceptance criteria in `docs/plan.json`, run `node .agents/sync-plan-md.cjs "$(pwd)"` so
   `docs/plan.md` carries the same text (it drifted by 25 carry-overs before P2-12).
 - Fold small review findings into later tasks' acceptance criteria in `docs/plan.json` ("Carry-over from the

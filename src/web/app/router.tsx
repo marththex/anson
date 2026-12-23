@@ -1,11 +1,21 @@
-import { Navigate, Route, Routes, useParams } from 'react-router';
+import { Navigate, Outlet, Route, Routes, useParams } from 'react-router';
 import type { ReactNode } from 'react';
+import {
+  BacklogPage,
+  BoardPage,
+  BoardSettingsPage,
+  HomePage,
+  RetroPage,
+} from '../pages/BoardPages.js';
 import { InviteAccept } from '../pages/InviteAccept.js';
 import { Login } from '../pages/Login.js';
+import { NotFound } from '../pages/NotFound.js';
 import { ResetPassword } from '../pages/ResetPassword.js';
 import { Settings as SettingsPage } from '../pages/Settings.js';
 import { Setup } from '../pages/Setup.js';
 import { useAuth } from './auth.js';
+import { BoardProvider } from './boardContext.js';
+import { readLastBoard, useBoards } from './boards.js';
 
 function Page({ title, children }: { title: string; children?: ReactNode }): ReactNode {
   return (
@@ -30,10 +40,32 @@ function SessionError(): ReactNode {
 
 function Home(): ReactNode {
   const { state } = useAuth();
+  const boards = useBoards();
   if (state.status === 'loading') return <p role="status">Loading</p>;
   if (state.status === 'error') return <SessionError />;
-  if (state.status === 'signed-in') return <Navigate to="/settings/account" replace />;
-  return <Navigate to="/login" replace />;
+  if (state.status === 'signed-out') return <Navigate to="/login" replace />;
+  if (boards.data === undefined && !boards.isError) {
+    return <p role="status">Loading boards</p>;
+  }
+  if (boards.data === undefined) {
+    return (
+      <Page title="Cannot load boards">
+        <p role="alert">The boards could not be loaded. Try again.</p>
+        <button type="button" onClick={() => void boards.refetch()}>
+          Retry
+        </button>
+      </Page>
+    );
+  }
+  const open = boards.data.items.filter((b) => !b.archived);
+  const last = readLastBoard();
+  const target = open.find((b) => b.key === last) ?? open[0];
+  if (target) return <Navigate to={`/b/${encodeURIComponent(target.key)}`} replace />;
+  return (
+    <Page title="Create your first board">
+      <p>You are not on a board yet. Boards you create or are invited to appear here.</p>
+    </Page>
+  );
 }
 
 function Settings(): ReactNode {
@@ -45,15 +77,21 @@ function Settings(): ReactNode {
   return <SettingsPage tab={tab} />;
 }
 
-export function NotFound(): ReactNode {
+function BoardRoute(): ReactNode {
+  const { key } = useParams();
+  const { state } = useAuth();
+  if (state.status === 'loading') return <p role="status">Loading</p>;
+  if (state.status === 'error') return <SessionError />;
+  if (state.status === 'signed-out') return <Navigate to="/login" replace />;
+  if (!key) return <NotFound />;
   return (
-    <Page title="Not found">
-      <p>This page does not exist.</p>
-    </Page>
+    <BoardProvider key={key} boardKey={key}>
+      <Outlet />
+    </BoardProvider>
   );
 }
 
-/** Phase 1 routes (design 16.2). Screens are placeholders until their tasks land. */
+/** Routes (design 16.2). Board pages sit under `/b/:key`; the others are Phase 1 screens. */
 export function AppRoutes(): ReactNode {
   return (
     <Routes>
@@ -63,6 +101,16 @@ export function AppRoutes(): ReactNode {
       <Route path="/invite/:token" element={<InviteAccept />} />
       <Route path="/reset/:token" element={<ResetPassword />} />
       <Route path="/settings/:tab" element={<Settings />} />
+      <Route path="/b/:key" element={<BoardRoute />}>
+        <Route index element={<HomePage />} />
+        <Route path="board" element={<BoardPage />} />
+        <Route path="backlog" element={<BacklogPage />} />
+        <Route path="retro" element={<RetroPage />} />
+        <Route path="retro/:retroId" element={<RetroPage />} />
+        <Route path="settings/:tab?" element={<BoardSettingsPage />} />
+        <Route path="items/:itemKey" element={<BoardPage />} />
+        <Route path="*" element={<NotFound />} />
+      </Route>
       <Route path="*" element={<NotFound />} />
     </Routes>
   );

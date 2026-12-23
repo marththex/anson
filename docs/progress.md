@@ -4,7 +4,7 @@
 
 - Phase: 2
 - Current task: P2-16 — Deterministic seed data generator and `npm run seed:demo`
-- Last updated: 2026-12-23 (tasks done: 43/161)
+- Last updated: 2026-12-23 (tasks done: 44/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

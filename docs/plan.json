@@ -1842,7 +1842,7 @@
       "verify": [
         "npm test -- src/web/app src/web/features/live"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P2-20",
@@ -1874,7 +1874,10 @@
       "acceptance": [
         "One `<section>` per column with name, count and WIP; over-limit styled and announced as text \"over limit\"; cards in `<ul>` with a link button opening the drawer, meta line (type, points, assignee, blocked badge with reason), and a native `<select aria-label=\"Move ANS-12 to\">` that runs `item.move`; `@dnd-kit` drag is an extra with keyboard sensors.",
         "A move that exceeds a WIP limit succeeds and shows the warning text; a `version_conflict` shows both values; sprint goal and status of the active sprint shown above the board; filters read and write the URL query string.",
-        "Tests: Move to via keyboard, WIP warning, conflict message, empty board state, no model needed."
+        "Tests: Move to via keyboard, WIP warning, conflict message, empty board state, no model needed.",
+        "Carry-over from the P2-19 review (privacy, must fix): a direct user swap (A to B with no signed-out state in between) must never render A's board for B: remount the routes keyed by user id (for example <AppRoutes key={userId}>) or clear the query cache inside AuthProvider before the new user state is set; a test covers the direct swap.",
+        "Carry-over from the P2-19 review: useBoardStream flushes pending invalidation keys (minimalKeys) on unmount or board change instead of dropping them; on access lost the view query is not removed in a way that flashes Loading or Cannot load before Not found or the login page; anson.lastBoard is cleared only on an explicit sign-out or a user change, not on an expired-session load.",
+        "Carry-over from the P2-19 review: streamTransport detects an existing owner with locks.request({ifAvailable:true}) (a null lock means an owner exists) so a quiet takeover always resyncs even when two tabs open at once; a non-abort locks.request rejection falls back to a per-tab EventSource instead of being swallowed."
       ],
       "verify": [
         "npm test -- src/web/features/board"

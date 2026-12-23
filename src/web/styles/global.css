@@ -173,3 +173,49 @@ main:focus {
   text-align: start;
   border-block-end: 1px solid currentColor;
 }
+
+.app-body {
+  display: flex;
+  align-items: stretch;
+}
+
+.app-body > main {
+  flex: 1;
+  min-width: 0;
+}
+
+.app-sidebar {
+  flex: 0 0 15rem;
+  padding: 1rem;
+  background: var(--surface);
+  border-inline-end: 1px solid var(--border);
+}
+
+.board-switcher {
+  display: grid;
+  gap: 0.25rem;
+  margin-block-end: 1rem;
+}
+
+.main-nav {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.main-nav a[aria-current='page'] {
+  font-weight: bold;
+}
+
+@media (max-width: 700px) {
+  .app-body {
+    flex-direction: column;
+  }
+  .app-sidebar {
+    flex-basis: auto;
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--border);
+  }
+}

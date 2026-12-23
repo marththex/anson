@@ -1,7 +1,9 @@
 import { fakeResponse } from '../api/fakeResponse.js';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
+import { createQueryClient } from '../api/query.js';
 import { AuthProvider } from './auth.js';
 import { AppRoutes } from './router.js';
 
@@ -18,18 +20,28 @@ function mockSession(signedIn: boolean): void {
 function renderAt(path: string): void {
   render(
     <MemoryRouter initialEntries={[path]}>
-      <AuthProvider>
-        <AppRoutes />
-      </AuthProvider>
+      <QueryClientProvider client={createQueryClient({ retry: false })}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </QueryClientProvider>
     </MemoryRouter>,
   );
 }
 
 describe('router', () => {
-  it('redirects a signed-in user at / to account settings', async () => {
-    mockSession(true);
+  it('offers to create the first board to a signed-in user with none', async () => {
+    globalThis.fetch = jest.fn((url: string) =>
+      Promise.resolve(
+        url === '/api/boards'
+          ? fakeResponse({ items: [], nextCursor: null })
+          : fakeResponse({ csrfToken: 't', user: { id: 'u1' } }),
+      ),
+    ) as typeof fetch;
     renderAt('/');
-    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Create your first board' }),
+    ).toBeInTheDocument();
   });
 
   it('sends a signed-out user at / to login', async () => {
@@ -66,13 +78,15 @@ describe('router', () => {
       .mockResolvedValueOnce(fakeResponse({ error: { code: 'internal', message: 'x' } }, 500))
       .mockRejectedValueOnce(new TypeError('network'))
       .mockResolvedValueOnce(fakeResponse({ csrfToken: 't', user: { id: 'u1' } }))
-      .mockResolvedValue(fakeResponse({ sessions: [] }));
+      .mockResolvedValue(fakeResponse({ items: [], nextCursor: null }));
     renderAt('/');
     const retry = await screen.findByRole('button', { name: 'Retry' });
     expect(screen.queryByRole('heading', { name: 'Sign in' })).not.toBeInTheDocument();
     await userEvent.click(retry);
     await userEvent.click(await screen.findByRole('button', { name: 'Retry' }));
-    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Create your first board' }),
+    ).toBeInTheDocument();
   });
 
   it('renders Not found for unknown routes', async () => {
