@@ -741,7 +741,12 @@ class DemoSeeder {
 /** The settings key that says a run finished: written last, so a board without it is half built. */
 export const seedMarkerKey = (boardKey: string): string => `demo_seed:${boardKey}`;
 
-const isDemoUser = (username: string): boolean => username.startsWith('demo-');
+// Exact names, not a prefix: a real user called demo-manager is a real user (P2-17 carry-over).
+const DEMO_USERNAMES: ReadonlySet<string> = new Set(DEMO_PEOPLE.map((p) => p.username));
+// ...and only once an earlier run left its marker: before that, a user with a demo name could be a
+// real person who chose it, so they count as real (and are never adopted or promoted).
+const isDemoUser = (username: string, seededBefore: boolean): boolean =>
+  seededBefore && DEMO_USERNAMES.has(username);
 
 /**
  * The checks before anything is written. The demo users have a password that the person running the
@@ -756,7 +761,10 @@ async function checkSafety(pool: Pool, options: SeedOptions): Promise<Result<voi
       "SELECT username, role = 'admin' AS admin FROM users WHERE kind = 'human' AND is_active",
     )
   ).rows;
-  const real = humans.filter((u) => !isDemoUser(u.username));
+  const seededBefore =
+    (await pool.query("SELECT 1 FROM instance_settings WHERE key LIKE 'demo\\_seed:%' LIMIT 1"))
+      .rows.length > 0;
+  const real = humans.filter((u) => !isDemoUser(u.username, seededBefore));
   if (options.force !== true) {
     if (options.production === true) {
       return refuse(

@@ -28,8 +28,10 @@ Options:
                        reproducible; "today" makes the demo look current).
   --owner-admin        Make the demo Owner (demo-alex) an instance Admin. Needed on an instance that
                        has no Admin yet, and refused when a real Admin exists.
-  --password <text>    Password of the demo users, 10 to 128 characters; also ANSON_DEMO_PASSWORD.
-                       Without either, a random one is made and printed once.
+  --password <text>    Password of the demo users, 10 to 128 characters. Prefer the environment
+                       variable ANSON_DEMO_PASSWORD: a --password argument is visible to other
+                       users in the process list. Without either, a random one is made and
+                       printed once.
   --if-empty           Do nothing (successfully) when the instance already has a human user.
   --force              Seed although NODE_ENV is production or real users exist. The demo accounts
                        are logins with a known password: never on data that matters.

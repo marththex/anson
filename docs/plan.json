@@ -1770,7 +1770,7 @@
       "verify": [
         "npx jest test/integration/seed"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P2-18",
@@ -2146,7 +2146,8 @@
       "acceptance": [
         "Phase 2 additions to `e2e/setup-wizard.spec.ts`: after admin creation, create the first board through the wizard (name, key, columns), create an invite link, open it in a second browser context, accept, and finish on `/b/:key/board`.",
         "The spec still passes as project `chromium` and is written to work against `ANSON_BASE_URL` for the `smoke` project; axe and screenshots on the new steps.",
-        "Closing the browser mid-wizard and returning resumes at the first unfinished step (asserted)."
+        "Closing the browser mid-wizard and returning resumes at the first unfinished step (asserted).",
+        "Carry-over from P2-24: the wizard now continues from the admin step to the board step (labels Board name, Board key, Create board, Create invite link, Finish setup, Skip and finish) and ends on /b/:key/board, showing Setup complete only when the board step is skipped; e2e/setup-wizard.spec.ts (also used by the Docker smoke test) is updated to this flow, and the Phase 1 wizard text in design §2.6 is brought in line."
       ],
       "verify": [
         "npx playwright test e2e/setup-wizard.spec.ts --project=chromium"

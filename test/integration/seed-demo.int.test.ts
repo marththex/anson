@@ -5,7 +5,7 @@ import { createTestDb } from '../support/db';
 import type { TestDb } from '../support/db';
 
 // P2-16 checks: the generator is deterministic, a rerun is a no-op, a half-built board is refused,
-// the safety rules hold. P2-17 owns the metrics-on-seed tests.
+// the safety rules hold.
 
 const PASSWORD = 'demo-password-1';
 const options = (key: string, extra: Partial<SeedOptions> = {}): SeedOptions => ({
