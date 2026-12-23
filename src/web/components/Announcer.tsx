@@ -28,6 +28,32 @@ const noop: AnnouncerApi = {
 };
 const AnnouncerContext = createContext<AnnouncerApi>(noop);
 
+interface AnnouncerText {
+  lines: string[];
+  alertText: string;
+}
+const TextContext = createContext<AnnouncerText>({ lines: [], alertText: '' });
+
+/**
+ * The live regions. The Announcer renders them once at the top; a modal dialog makes everything
+ * outside it inert, so a dialog renders its own copy inside itself to keep announcements audible.
+ */
+export function LiveRegions(): ReactNode {
+  const { lines, alertText } = useContext(TextContext);
+  return (
+    <>
+      <div className="visually-hidden" aria-live="polite" aria-atomic="true">
+        {lines.map((line, index) => (
+          <p key={`${index}-${line}`}>{line}</p>
+        ))}
+      </div>
+      <div className="visually-hidden" role="alert">
+        {alertText}
+      </div>
+    </>
+  );
+}
+
 export function useAnnouncer(): AnnouncerApi {
   return useContext(AnnouncerContext);
 }
@@ -76,17 +102,14 @@ export function Announcer({ children }: { children?: ReactNode }): ReactNode {
   }, []);
   const api = useMemo(() => ({ announce, alert, reset }), [announce, alert, reset]);
 
+  const text = useMemo(() => ({ lines, alertText }), [lines, alertText]);
+
   return (
     <AnnouncerContext.Provider value={api}>
-      {children}
-      <div className="visually-hidden" aria-live="polite" aria-atomic="true">
-        {lines.map((line, index) => (
-          <p key={`${index}-${line}`}>{line}</p>
-        ))}
-      </div>
-      <div className="visually-hidden" role="alert">
-        {alertText}
-      </div>
+      <TextContext.Provider value={text}>
+        {children}
+        <LiveRegions />
+      </TextContext.Provider>
     </AnnouncerContext.Provider>
   );
 }

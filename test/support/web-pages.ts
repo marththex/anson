@@ -1,7 +1,9 @@
+import { QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import { createElement } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { fakeResponse } from '../../src/web/api/fakeResponse.js';
+import { createQueryClient } from '../../src/web/api/query.js';
 import { AuthProvider } from '../../src/web/app/auth.js';
 import { AppRoutes } from '../../src/web/app/router.js';
 import { Announcer } from '../../src/web/components/Announcer.js';
@@ -88,7 +90,8 @@ export function renderPublic(
 }
 
 export function bodyOf(calls: Calls, url: string): unknown {
-  const call = calls().find((c) => c[0] === url);
+  // The call that sent a body: a GET of the same path (a list) has none.
+  const call = calls().find((c) => c[0] === url && c[1]?.body !== undefined);
   return JSON.parse((call?.[1]?.body as string | undefined) ?? 'null');
 }
 
@@ -120,7 +123,11 @@ export function renderSettings(
     createElement(
       MemoryRouter,
       { initialEntries: [path] },
-      createElement(Announcer, null, createElement(AuthProvider, null, createElement(AppRoutes))),
+      createElement(
+        QueryClientProvider,
+        { client: createQueryClient({ retry: false }) },
+        createElement(Announcer, null, createElement(AuthProvider, null, createElement(AppRoutes))),
+      ),
     ),
   );
   return () => recorded;

@@ -3,8 +3,7 @@ import type { ReactNode } from 'react';
 import { NewBoardPage, CreateFirstBoard } from '../features/boards/BoardCreatePages.js';
 import { BoardSettings } from '../pages/BoardSettings.js';
 import { HomePage, RetroPage } from '../pages/BoardPages.js';
-import { BacklogPage } from '../pages/BacklogPage.js';
-import { BoardPage } from '../pages/BoardPage.js';
+import { ListPage } from '../features/item/ItemRoute.js';
 import { InviteAccept } from '../pages/InviteAccept.js';
 import { Login } from '../pages/Login.js';
 import { NotFound } from '../pages/NotFound.js';
@@ -98,12 +97,12 @@ export function AppRoutes(): ReactNode {
       <Route path="/settings/:tab" element={<Settings />} />
       <Route path="/b/:key" element={<BoardRoute />}>
         <Route index element={<HomePage />} />
-        <Route path="board" element={<BoardPage />} />
-        <Route path="backlog" element={<BacklogPage />} />
+        <Route path="board" element={<ListPage page="board" />} />
+        <Route path="backlog" element={<ListPage page="backlog" />} />
         <Route path="retro" element={<RetroPage />} />
         <Route path="retro/:retroId" element={<RetroPage />} />
         <Route path="settings/:tab?" element={<BoardSettings />} />
-        <Route path="items/:itemKey" element={<BoardPage />} />
+        <Route path="items/:itemKey" element={<ListPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>
       <Route path="*" element={<NotFound />} />

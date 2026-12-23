@@ -5,6 +5,7 @@ import { err, ok } from '../../shared/result.js';
 import type { Result } from '../../shared/result.js';
 import { writeAudit } from '../audit/audit.js';
 import { lockBoard } from '../commands/context.js';
+import type { Queryable } from '../commands/context.js';
 import { eventActorFields, insertEvents, notifyBoard } from '../commands/events.js';
 import { memberAddedEvent, upsertMember } from '../commands/members.js';
 import type { BoardRoleName } from '../commands/types.js';
@@ -78,13 +79,71 @@ export async function createInvite(
  * separate cleanup job. `i` is the invites alias. The caller holds the board lock and a share
  * lock on the creator when it claims, so the answer cannot change before commit.
  */
-const BOARD_INVITE_USABLE = `(i.board_id IS NULL OR EXISTS (
+export const BOARD_INVITE_USABLE = `(i.board_id IS NULL OR EXISTS (
   SELECT 1 FROM boards b JOIN users c ON c.id = i.created_by
    WHERE b.id = i.board_id AND b.archived_at IS NULL AND c.is_active AND c.kind = 'human'
      AND (c.role = 'admin' OR EXISTS (
        SELECT 1 FROM board_members m
         WHERE m.board_id = b.id AND m.user_id = c.id AND m.role = 'owner'
           AND m.removed_at IS NULL))))`;
+
+/** One row of an open-invite list. Never the token or its hash: neither is selected. */
+export interface OpenInviteSummary {
+  id: string;
+  role: InstanceRole;
+  boardRole: BoardRoleName | null;
+  createdBy: { id: string; displayName: string };
+  createdAt: Date;
+  expiresAt: Date;
+}
+
+export interface OpenInviteRow {
+  id: string;
+  instance_role: InstanceRole;
+  board_role: BoardRoleName | null;
+  created_by: string;
+  created_by_name: string;
+  created_at: Date;
+  expires_at: Date;
+}
+
+/** The most invites one list returns (newest first); `nextCursor` stays null. */
+export const OPEN_INVITE_LIMIT = 200;
+
+/** Columns and joins shared by the two list queries (`i` is the invites alias). */
+export const OPEN_INVITE_SELECT = `SELECT i.id::text AS id, i.instance_role, i.board_role,
+       i.created_by::text AS created_by, u.display_name AS created_by_name,
+       i.created_at, i.expires_at
+  FROM invites i JOIN users u ON u.id = i.created_by`;
+
+export function toOpenInviteSummary(row: OpenInviteRow): OpenInviteSummary {
+  return {
+    id: row.id,
+    role: row.instance_role,
+    boardRole: row.board_role,
+    createdBy: { id: row.created_by, displayName: row.created_by_name },
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+  };
+}
+
+/**
+ * The open instance invites (unused, unrevoked, unexpired, no board), newest first. A plain read:
+ * a list is a snapshot, and revoke re-checks under its own lock.
+ */
+export async function listOpenInstanceInvites(
+  db: Queryable,
+  now: Date,
+): Promise<OpenInviteSummary[]> {
+  const rows = await db.query<OpenInviteRow>(
+    `${OPEN_INVITE_SELECT}
+      WHERE i.board_id IS NULL AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > $1
+      ORDER BY i.created_at DESC, i.id
+      LIMIT ${OPEN_INVITE_LIMIT}`,
+    [now],
+  );
+  return rows.map(toOpenInviteSummary);
+}
 
 export interface OpenInvite {
   id: string;

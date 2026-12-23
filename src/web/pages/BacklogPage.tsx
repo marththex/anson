@@ -6,6 +6,10 @@ import { getJson } from '../api/query.js';
 import { useBoard } from '../app/boardContext.js';
 import { CreateSprintDialog } from '../features/backlog/CreateSprintDialog.js';
 import type { PlanningActions } from '../features/backlog/sprintDetail.js';
+import { api } from '../api/client.js';
+import { itemUrl } from '../features/item/itemApi.js';
+import type { ItemResponse } from '../features/item/itemApi.js';
+import { ArchiveChildrenDialog, RestoreChildrenDialog } from '../features/item/ArchiveChoice.js';
 import { FilterBar } from '../features/backlog/FilterBar.js';
 import { SprintSection } from '../features/backlog/SprintSection.js';
 import type { SectionSprint } from '../features/backlog/SprintSection.js';
@@ -123,11 +127,44 @@ export function BacklogPage({ debounceMs }: { debounceMs?: number } = {}): React
     },
     [setSprint, sprints],
   );
+  // An item with active children asks first: archive them too, or keep everything as it is.
+  const [choice, setChoice] = useState<
+    { item: BoardItem; focusAfter: string; message: string; working: boolean } | undefined
+  >(undefined);
+  const [restoreChoice, setRestoreChoice] = useState<
+    { item: BoardItem; focusAfter: string; working: boolean } | undefined
+  >(undefined);
   const onArchive = useCallback(
-    (item: BoardItem, archived: boolean, focusAfter: string) =>
-      void archive(item, archived, focusAfter),
-    [archive],
+    (item: BoardItem, archived: boolean, focusAfter: string) => {
+      if (!archived) {
+        // A parent with children offers to bring back the ones archived with it (as the drawer does).
+        void api.get<ItemResponse>(itemUrl(board.key, item.key)).then((detail) => {
+          if (detail.ok && detail.value.item.childCount > 0) {
+            setRestoreChoice({ item, focusAfter, working: false });
+          } else {
+            void archive(item, false, focusAfter);
+          }
+        });
+        return;
+      }
+      void archive(item, archived, focusAfter).then((message) => {
+        if (message !== undefined) setChoice({ item, focusAfter, message, working: false });
+      });
+    },
+    [archive, board.key],
   );
+  const restore = (withChildren: boolean): void => {
+    if (!restoreChoice) return;
+    setRestoreChoice({ ...restoreChoice, working: true });
+    void archive(restoreChoice.item, false, restoreChoice.focusAfter, withChildren).then(() =>
+      setRestoreChoice(undefined),
+    );
+  };
+  const archiveAll = (): void => {
+    if (!choice) return;
+    setChoice({ ...choice, working: true });
+    void archive(choice.item, true, choice.focusAfter, true).then(() => setChoice(undefined));
+  };
   const onAdd = useCallback(
     (sprintId: string | undefined, type: string, title: string) =>
       create(sprintId === undefined ? { type, title } : { type, title, sprintId }),
@@ -235,6 +272,23 @@ export function BacklogPage({ debounceMs }: { debounceMs?: number } = {}): React
       ) : null}
       {creating ? (
         <CreateSprintDialog actions={actions} onClose={() => setCreating(false)} />
+      ) : null}
+      {choice ? (
+        <ArchiveChildrenDialog
+          itemKey={choice.item.key}
+          message={choice.message}
+          busy={choice.working}
+          onArchiveAll={archiveAll}
+          onCancel={() => setChoice(undefined)}
+        />
+      ) : null}
+      {restoreChoice ? (
+        <RestoreChildrenDialog
+          itemKey={restoreChoice.item.key}
+          busy={restoreChoice.working}
+          onRestore={restore}
+          onCancel={() => setRestoreChoice(undefined)}
+        />
       ) : null}
       {rankOff && canEdit ? (
         <p className="notice-warning">Ranking is off while searching by key.</p>

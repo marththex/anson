@@ -1,9 +1,9 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { fakeResponse } from '../../api/fakeResponse.js';
 import {
   ID,
   failure,
+  invite,
   makeKit,
   member,
   renderSettings,
@@ -196,19 +196,9 @@ describe('demoting yourself', () => {
 });
 
 describe('board invites', () => {
-  const inviteBody = (id = 'i1'): Response =>
-    fakeResponse(
-      {
-        invite: { id, boardRole: 'viewer', expiresAt: '2030-01-02T00:00:00.000Z' },
-        link: 'http://localhost/invite/SECRET',
-      },
-      201,
-    );
-
-  it('creates a link shown once, then lists only role and expiry', async () => {
+  it('creates a link shown once, then lists the invite from the server', async () => {
     const user = userEvent.setup();
     const kit = makeKit();
-    kit.override = (post) => (post.url === '/api/boards/ANS/invites' ? inviteBody() : undefined);
     renderSettings(kit, MEMBERS);
     await user.selectOptions(await screen.findByLabelText('Board role'), 'viewer');
     await user.type(screen.getByLabelText('Expires after (days, optional)'), '3');
@@ -221,36 +211,38 @@ describe('board invites', () => {
     });
     await user.click(within(dialog).getByRole('button', { name: 'Close' }));
     expect(screen.queryByDisplayValue('http://localhost/invite/SECRET')).not.toBeInTheDocument();
-    expect(screen.getByText(/Viewer invite, expires/)).toBeInTheDocument();
+    expect(await screen.findByText(/Viewer invite, expires/)).toBeInTheDocument();
     expect(document.body.textContent).not.toContain('SECRET');
+  });
+
+  it('lists invites made earlier, with who made them', async () => {
+    const kit = makeKit({ invites: [invite('i1', 'member'), invite('i2', 'viewer')] });
+    renderSettings(kit, MEMBERS);
+    expect(await screen.findByText(/Member invite, expires/)).toBeInTheDocument();
+    expect(screen.getByText(/Viewer invite, expires/)).toBeInTheDocument();
+    expect(screen.getAllByText(/created by Me/)).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: /^Revoke/ })).toHaveLength(2);
+  });
+
+  it('says so when there are no open invites', async () => {
+    renderSettings(makeKit(), MEMBERS);
+    expect(await screen.findByText('No open invite links.')).toBeInTheDocument();
   });
 
   it('keeps the list when you switch tabs and come back', async () => {
     const user = userEvent.setup();
-    const kit = makeKit();
-    kit.override = (post) => (post.url === '/api/boards/ANS/invites' ? inviteBody() : undefined);
+    const kit = makeKit({ invites: [invite('i1')] });
     renderSettings(kit, MEMBERS);
-    await user.click(await screen.findByRole('button', { name: 'Create invite link' }));
-    const dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(await screen.findByText(/Viewer invite, expires/)).toBeInTheDocument();
     await user.click(screen.getByRole('link', { name: 'Board' }));
     await user.click(await screen.findByRole('link', { name: 'Members' }));
     expect(await screen.findByText(/Viewer invite, expires/)).toBeInTheDocument();
   });
 
   it('gives each Revoke button its own name', async () => {
-    const user = userEvent.setup();
-    const kit = makeKit();
-    let n = 0;
-    kit.override = (post) =>
-      post.url === '/api/boards/ANS/invites' ? inviteBody(`i${++n}`) : undefined;
+    const kit = makeKit({ invites: [invite('i1'), invite('i2')] });
     renderSettings(kit, MEMBERS);
-    for (let i = 0; i < 2; i += 1) {
-      await user.click(await screen.findByRole('button', { name: 'Create invite link' }));
-      await user.click(
-        within(await screen.findByRole('dialog')).getByRole('button', { name: 'Close' }),
-      );
-    }
+    await screen.findByText('Open invite links');
     const names = screen
       .getAllByRole('button', { name: /^Revoke/ })
       .map((b) => b.getAttribute('aria-label'));
@@ -258,40 +250,57 @@ describe('board invites', () => {
     expect(names[0]).toMatch(/invite 1 of 2/);
   });
 
-  it('revokes from the list', async () => {
+  it('revokes an earlier invite from the list and refreshes it', async () => {
     const user = userEvent.setup();
-    const kit = makeKit();
-    kit.override = (post) => {
-      if (post.url === '/api/boards/ANS/invites') return inviteBody();
-      if (post.url === '/api/boards/ANS/invites/i1/revoke') return fakeResponse({ ok: true });
-      return undefined;
-    };
+    const kit = makeKit({ invites: [invite('i1', 'member'), invite('i2', 'viewer')] });
     renderSettings(kit, MEMBERS);
-    await user.click(await screen.findByRole('button', { name: 'Create invite link' }));
-    await user.click(
-      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Close' }),
-    );
-    await user.click(screen.getByRole('button', { name: /^Revoke Viewer invite/ }));
+    await user.click(await screen.findByRole('button', { name: /^Revoke Member invite/ }));
     await waitFor(() =>
-      expect(screen.queryByText(/Viewer invite, expires/)).not.toBeInTheDocument(),
+      expect(screen.queryByText(/Member invite, expires/)).not.toBeInTheDocument(),
     );
+    expect(screen.getByText(/Viewer invite, expires/)).toBeInTheDocument();
+    expect(kit.posts.map((p) => p.url)).toEqual(['/api/boards/ANS/invites/i1/revoke']);
     expect(screen.getByRole('button', { name: 'Create invite link' })).toHaveFocus();
+  });
+
+  it('keeps Revoke focusable while a revoke runs, and focuses Create after a failed one', async () => {
+    const user = userEvent.setup();
+    const kit = makeKit({ invites: [invite('i1')] });
+    kit.override = (post) => (post.url.endsWith('/revoke') ? failure('forbidden', 403) : undefined);
+    renderSettings(kit, MEMBERS);
+    const revoke = await screen.findByRole('button', { name: /^Revoke Viewer invite/ });
+    expect(revoke).not.toBeDisabled();
+    await user.click(revoke);
+    await screen.findByText('Only the Owner who created this invite can revoke it.');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Create invite link' })).toHaveFocus(),
+    );
+  });
+
+  it('keeps showing the list when a refresh fails', async () => {
+    const user = userEvent.setup();
+    const kit = makeKit({ invites: [invite('i1', 'member'), invite('i2', 'viewer')] });
+    renderSettings(kit, MEMBERS);
+    await user.click(await screen.findByRole('button', { name: /^Revoke Member invite/ }));
+    kit.invitesFail = true;
+    await waitFor(() => expect(kit.posts).toHaveLength(1));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Create invite link' })).toHaveFocus(),
+    );
+    expect(screen.getByText(/Viewer invite, expires/)).toBeInTheDocument();
+    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
   });
 
   it('revokes from the dialog that shows the link', async () => {
     const user = userEvent.setup();
     const kit = makeKit();
-    kit.override = (post) => {
-      if (post.url === '/api/boards/ANS/invites') return inviteBody();
-      if (post.url === '/api/boards/ANS/invites/i1/revoke') return fakeResponse({ ok: true });
-      return undefined;
-    };
     renderSettings(kit, MEMBERS);
     await user.click(await screen.findByRole('button', { name: 'Create invite link' }));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Revoke invite' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(screen.queryByText(/Viewer invite, expires/)).not.toBeInTheDocument();
+    expect(await screen.findByText('No open invite links.')).toBeInTheDocument();
+    expect(kit.invites).toEqual([]);
   });
 
   it('shows plain messages for create failures and a bad expiry', async () => {
@@ -313,22 +322,44 @@ describe('board invites', () => {
     ).toBeInTheDocument();
   });
 
-  it('says so when the invite was already closed and drops it from the list', async () => {
+  it('says so when the invite was already closed and the refreshed list drops it', async () => {
     const user = userEvent.setup();
-    const kit = makeKit();
+    const kit = makeKit({ invites: [invite('i1')] });
     kit.override = (post) => {
-      if (post.url === '/api/boards/ANS/invites') return inviteBody();
-      if (post.url.endsWith('/revoke')) return failure('invalid_state', 409);
-      return undefined;
+      if (!post.url.endsWith('/revoke')) return undefined;
+      kit.invites = [];
+      return failure('invalid_state', 409);
     };
     renderSettings(kit, MEMBERS);
-    await user.click(await screen.findByRole('button', { name: 'Create invite link' }));
-    await user.click(
-      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Close' }),
-    );
-    await user.click(screen.getByRole('button', { name: /^Revoke Viewer invite/ }));
+    await user.click(await screen.findByRole('button', { name: /^Revoke Viewer invite/ }));
     expect(await screen.findByText('That invite is no longer open.')).toBeInTheDocument();
-    expect(screen.queryByText(/Viewer invite, expires/)).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByText(/Viewer invite, expires/)).not.toBeInTheDocument(),
+    );
+  });
+
+  it("tells a non-creator Owner why they cannot revoke another Owner's invite", async () => {
+    const user = userEvent.setup();
+    const kit = makeKit({ invites: [invite('i1')] });
+    kit.override = (post) => (post.url.endsWith('/revoke') ? failure('forbidden', 403) : undefined);
+    renderSettings(kit, MEMBERS);
+    await user.click(await screen.findByRole('button', { name: /^Revoke Viewer invite/ }));
+    expect(
+      await screen.findByText('Only the Owner who created this invite can revoke it.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Viewer invite, expires/)).toBeInTheDocument();
+  });
+
+  it('offers a retry when the invite list cannot be loaded, and still lets you create', async () => {
+    const user = userEvent.setup();
+    const kit = makeKit({ invitesFail: true });
+    renderSettings(kit, MEMBERS);
+    expect(await screen.findByText(/The open invites could not be loaded/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create invite link' })).toBeEnabled();
+    kit.invitesFail = false;
+    kit.invites = [invite('i1')];
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText(/Viewer invite, expires/)).toBeInTheDocument();
   });
 
   it('offers no invite creation on an archived board', async () => {

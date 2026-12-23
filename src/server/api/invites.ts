@@ -10,10 +10,12 @@ import {
   INVITE_DEFAULT_DAYS,
   INVITE_MAX_DAYS,
   joinBoardWithInvite,
+  listOpenInstanceInvites,
   revokeInvite,
 } from '../auth/invites.js';
 import { LINK_GONE_MESSAGE } from '../auth/link-token.js';
 import { hashPassword } from '../auth/password.js';
+import { poolQueryable } from '../commands/context.js';
 import { withTx } from '../db/tx.js';
 import { PRE_SESSION_CONFIG } from '../security/csrf.js';
 import { routeLimit } from '../security/rate-limit.js';
@@ -74,6 +76,24 @@ export function registerInviteRoutes(
       invite: { id, role, expiresAt: expiresAt.toISOString() },
       link: `${linkOrigin(request, links)}/invite/${token}`,
     });
+  });
+
+  // The open instance invites, so an Admin can revoke a link after a reload. Never the token.
+  app.get('/api/admin/invites', async (request, reply) => {
+    noStore(reply);
+    const actorId = requireAdmin(request, reply, 'Only an admin can list invites.');
+    if (actorId === undefined) return reply;
+    const invites = await listOpenInstanceInvites(poolQueryable(pool), clock.now());
+    return {
+      items: invites.map(({ id, role, createdBy, createdAt, expiresAt }) => ({
+        id,
+        role,
+        createdBy,
+        createdAt: createdAt.toISOString(),
+        expiresAt: expiresAt.toISOString(),
+      })),
+      nextCursor: null,
+    };
   });
 
   app.post('/api/admin/invites/:id/revoke', async (request, reply) => {

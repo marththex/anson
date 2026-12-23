@@ -62,7 +62,11 @@ export function ModalDialog({
   );
 }
 
-/** Confirmation for a destructive action. The cancel button has the first focus. */
+/**
+ * Confirmation for a destructive action. The cancel button has the first focus. While `busy` (the
+ * action is running) Escape, Cancel and the confirm button do nothing, so a failure is never
+ * reported to a dialog nobody can see.
+ */
 export function ConfirmDialog({
   title,
   message,
@@ -74,16 +78,17 @@ export function ConfirmDialog({
   title: string;
   message: string;
   confirmLabel: string;
+  /** The action is running: Escape and both buttons are disabled. */
   busy?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }): ReactNode {
   const messageId = useId();
   return (
-    <ModalDialog title={title} onClose={onCancel} describedBy={messageId}>
+    <ModalDialog title={title} onClose={onCancel} describedBy={messageId} busy={busy}>
       <p id={messageId}>{message}</p>
       <div className="dialog-actions">
-        <button type="button" data-autofocus onClick={onCancel}>
+        <button type="button" data-autofocus disabled={busy} onClick={onCancel}>
           Cancel
         </button>
         <button type="button" disabled={busy} onClick={onConfirm}>

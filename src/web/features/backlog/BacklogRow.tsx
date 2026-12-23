@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { BoardItem } from '../board/boardItems.js';
+import { useItemLink } from '../item/ItemRoute.js';
 import { RankMenu } from './RankMenu.js';
 import type { RankAction } from './backlogItems.js';
 
@@ -53,6 +54,7 @@ export function BacklogRow({
   const [choice, setChoice] = useState<string | undefined>(undefined);
   const current = sprintId ?? '';
   const target = choice ?? current;
+  const itemLink = useItemLink(boardKey);
   const link = useRef<HTMLAnchorElement>(null);
   useEffect(() => {
     if (!takeLinkFocus) return;
@@ -64,10 +66,7 @@ export function BacklogRow({
   return (
     <li className="backlog-row" aria-busy={busy} data-item-id={item.id}>
       <div className="backlog-main">
-        <Link
-          ref={link}
-          to={`/b/${encodeURIComponent(boardKey)}/items/${encodeURIComponent(item.key)}`}
-        >
+        <Link ref={link} {...itemLink(item.key)}>
           <span className="card-key">{item.key}</span> {item.title}
         </Link>
         <p className="card-meta">

@@ -1,20 +1,44 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { Dispatch, ReactNode, SetStateAction } from 'react';
+import type { ReactNode } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { BOARD_ROLES } from '../../../shared/commands/common.js';
 import type { CommandError } from '../../../shared/index.js';
 import { api, useLatest } from '../../api/client.js';
+import { getJson } from '../../api/query.js';
 import { useAnnouncer } from '../../components/Announcer.js';
 import { retryMessage } from '../../components/FormParts.js';
 import { InviteLinkDialog } from './InviteLinkDialog.js';
+import { OpenInviteList } from './OpenInviteList.js';
 
 type BoardRoleName = (typeof BOARD_ROLES)[number];
 
-/** An invite made on this page. The link is never kept: it was shown once. */
-export interface InviteEntry {
+/** The invite just made, for the dialog that shows its link once. The link is never kept. */
+interface InviteEntry {
   id: string;
   role: BoardRoleName;
   expiresAt: string;
 }
+
+/** An open invite as `GET /api/boards/:key/invites` lists it. */
+interface OpenBoardInvite {
+  id: string;
+  boardRole: BoardRoleName;
+  createdBy: { id: string; displayName: string };
+  createdAt: string;
+  expiresAt: string;
+}
+
+interface InviteList {
+  items: OpenBoardInvite[];
+  nextCursor: string | null;
+}
+
+/** Under the board prefix, so a live update of the board reaches it too. */
+export const boardInvitesKey = (boardKey: string): readonly unknown[] => [
+  'board',
+  boardKey,
+  'invites',
+];
 
 interface InviteBody {
   invite: { id: string; boardRole: BoardRoleName; expiresAt: string };
@@ -66,24 +90,21 @@ function revokeProblem(error: CommandError): string {
 
 /**
  * Board invite links (REQ-ACC-05): an Owner picks a board role and, optionally, a number of days,
- * and the link is shown once in a dialog. The server has no list of open invites, so this page
- * lists the ones made since it was opened, each with Revoke.
+ * and the link is shown once in a dialog. The open invites come from the server (also the ones
+ * made earlier, by anyone), each with Revoke; create and revoke refresh the list.
  */
 export function BoardInvites({
   boardKey,
   disabled,
-  invites,
-  setInvites,
 }: {
   boardKey: string;
   disabled: boolean;
-  invites: InviteEntry[];
-  setInvites: Dispatch<SetStateAction<InviteEntry[]>>;
 }): ReactNode {
   const roleId = useId();
   const daysId = useId();
   const { announce } = useAnnouncer();
   const begin = useLatest();
+  const queryClient = useQueryClient();
   const createRef = useRef<HTMLButtonElement>(null);
   const focusCreate = useRef(false);
   const [role, setRole] = useState<BoardRoleName>('member');
@@ -93,6 +114,13 @@ export function BoardInvites({
   const [dialogError, setDialogError] = useState<string | undefined>();
   const [shown, setShown] = useState<(InviteEntry & { link: string }) | undefined>();
   const base = `/api/boards/${encodeURIComponent(boardKey)}/invites`;
+  const query = useQuery({
+    queryKey: boardInvitesKey(boardKey),
+    queryFn: getJson<InviteList>(base),
+  });
+  const invites = query.data?.items;
+  const refreshList = (): Promise<void> =>
+    queryClient.invalidateQueries({ queryKey: boardInvitesKey(boardKey) });
 
   // Once the revoked row is gone and the buttons are enabled again, focus goes to Create.
   useEffect(() => {
@@ -126,7 +154,7 @@ export function BoardInvites({
     }
     const { invite, link } = result.value;
     const entry = { id: invite.id, role: invite.boardRole, expiresAt: invite.expiresAt };
-    setInvites((list) => [...list, entry]);
+    void refreshList();
     setDialogError(undefined);
     setShown({ ...entry, link });
     announce('Invite link created');
@@ -140,21 +168,24 @@ export function BoardInvites({
     const current = begin();
     const result = await api.post<unknown>(`${base}/${encodeURIComponent(id)}/revoke`);
     if (!current()) return;
-    setBusy(false);
     if (!result.ok) {
+      setBusy(false);
       const message = revokeProblem(result.error);
       if (fromDialog) setDialogError(message);
-      else setProblem(message);
-      // An invite that is already closed has nothing left to revoke: drop it from the list.
-      if (result.error.code === 'invalid_state' || result.error.code === 'not_found') {
-        setInvites((list) => list.filter((entry) => entry.id !== id));
+      else {
+        setProblem(message);
+        focusCreate.current = true;
       }
+      // An invite that is already closed has nothing left to revoke: the list drops it.
+      void refreshList();
       return;
     }
-    setInvites((list) => list.filter((entry) => entry.id !== id));
     if (fromDialog) setShown(undefined);
     announce('Invite revoked');
     focusCreate.current = true;
+    await refreshList();
+    if (!current()) return;
+    setBusy(false);
   };
 
   return (
@@ -201,26 +232,29 @@ export function BoardInvites({
           </p>
         </>
       )}
-      {invites.length > 0 ? (
-        <>
-          <h4>Links created on this page</h4>
-          <ul>
-            {invites.map((entry, position) => (
-              <li key={entry.id}>
-                {ROLE_NAMES[entry.role]} invite, expires{' '}
-                {new Date(entry.expiresAt).toLocaleDateString()}. The link was shown once.{' '}
-                <button
-                  type="button"
-                  aria-label={`Revoke ${ROLE_NAMES[entry.role]} invite ${position + 1} of ${invites.length}, expiring ${new Date(entry.expiresAt).toLocaleDateString()}`}
-                  onClick={() => void revoke(entry.id, false)}
-                >
-                  Revoke
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : null}
+      {query.isError && invites === undefined ? (
+        <p role="alert">
+          The open invites could not be loaded.{' '}
+          <button type="button" onClick={() => void query.refetch()}>
+            Retry
+          </button>
+        </p>
+      ) : invites === undefined ? (
+        <p role="status">Loading invites</p>
+      ) : (
+        <OpenInviteList
+          heading="Open invite links"
+          invites={invites.map((invite) => ({
+            id: invite.id,
+            roleName: ROLE_NAMES[invite.boardRole],
+            createdBy: invite.createdBy,
+            createdAt: invite.createdAt,
+            expiresAt: invite.expiresAt,
+          }))}
+          busy={busy}
+          onRevoke={(id) => void revoke(id, false)}
+        />
+      )}
       {shown ? (
         <InviteLinkDialog
           title={`Invite link for a ${ROLE_NAMES[shown.role]}`}

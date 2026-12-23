@@ -50,6 +50,8 @@ interface Setup {
   /** A next cursor for the Backlog list. */
   backlogCursor?: string;
   sprintsFail?: boolean;
+  /** Child count in the item detail read before a restore. */
+  childCount?: number;
   listFail?: boolean;
   /** Holds back a list answer until the returned promise settles. */
   /** Items on the second page of the Backlog list. */
@@ -126,6 +128,10 @@ function install(setup: Setup = {}): Installed {
           nextCursor: null,
         }),
       );
+    }
+    const detailRead = /^\/api\/boards\/ANS\/items\/(ANS-\d+)$/.exec(url);
+    if (detailRead) {
+      return Promise.resolve(fakeResponse({ item: { childCount: setup.childCount ?? 0 } }));
     }
     if (url.startsWith('/api/boards/ANS/items?')) {
       urls.push(url);
@@ -740,9 +746,73 @@ describe('backlog review fixes', () => {
     await within(backlog).findByRole('link', { name: /ANS-5/ });
     await userEvent.click(within(backlog).getByRole('button', { name: 'Archive ANS-5' }));
     expect(
-      await screen.findByText(/ANS-5 has open child items. Archive it from the item page/),
+      await screen.findByRole('dialog', { name: /Archive ANS-5 with its children/ }),
     ).toBeInTheDocument();
     expect(screen.queryByText(/archiveChildren/)).not.toBeInTheDocument();
+  });
+
+  it('archives a parent with its children after the person chooses to', async () => {
+    const { posts } = install({
+      command: (_name, body) =>
+        (body as { input: Record<string, unknown> }).input.archiveChildren === true
+          ? fakeResponse({ status: 'applied', value: { archivedChildIds: ['a', 'b'] } })
+          : fakeResponse(
+              {
+                error: {
+                  code: 'invalid_state',
+                  message:
+                    'This item has 2 active child items. Archive them too with archiveChildren.',
+                  fields: [{ path: 'archiveChildren', message: 'required' }],
+                },
+              },
+              409,
+            ),
+    });
+    renderBacklog();
+    const backlog = await screen.findByRole('region', { name: 'Backlog' });
+    await within(backlog).findByRole('link', { name: /ANS-5/ });
+    await userEvent.click(within(backlog).getByRole('button', { name: 'Archive ANS-5' }));
+    const dialog = await screen.findByRole('dialog', { name: /Archive ANS-5 with its children/ });
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Archive ANS-5 and its children' }),
+    );
+    expect(await screen.findByText('ANS-5 archived with 2 child items.')).toBeInTheDocument();
+    const sent = posts.filter((p) => p.name === 'item.archive');
+    expect(sent).toHaveLength(2);
+    expect((sent[1]?.body as { input: unknown }).input).toMatchObject({ archiveChildren: true });
+  });
+
+  it('offers to restore the children archived with a parent', async () => {
+    const archivedParent = item(5, null, { archived: true });
+    const { posts } = install({
+      lists: { s1: [], s2: [], none: [archivedParent] },
+      childCount: 2,
+      command: () => fakeResponse({ status: 'applied', value: { unarchivedChildIds: ['a', 'b'] } }),
+    });
+    renderBacklog('/b/ANS/backlog?archived=true');
+    const backlog = await screen.findByRole('region', { name: 'Backlog' });
+    await within(backlog).findByRole('link', { name: /ANS-5/ });
+    await userEvent.click(within(backlog).getByRole('button', { name: 'Restore ANS-5' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Restore ANS-5?' });
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Restore ANS-5 and its children' }),
+    );
+    expect(await screen.findByText('ANS-5 restored with 2 child items.')).toBeInTheDocument();
+    const sent = posts.filter((p) => p.name === 'item.unarchive');
+    expect(sent).toHaveLength(1);
+    expect((sent[0]?.body as { input: unknown }).input).toMatchObject({ archiveChildren: true });
+  });
+
+  it('restores an item with no children without asking', async () => {
+    const { posts } = install({
+      lists: { s1: [], s2: [], none: [item(5, null, { archived: true })] },
+    });
+    renderBacklog('/b/ANS/backlog?archived=true');
+    const backlog = await screen.findByRole('region', { name: 'Backlog' });
+    await within(backlog).findByRole('link', { name: /ANS-5/ });
+    await userEvent.click(within(backlog).getByRole('button', { name: 'Restore ANS-5' }));
+    await waitFor(() => expect(posts.filter((p) => p.name === 'item.unarchive')).toHaveLength(1));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('shows an add failure inside the form and keeps the title', async () => {

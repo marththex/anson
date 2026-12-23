@@ -226,9 +226,9 @@ export function ColumnsEditor({
     input: unknown,
     failed: (message: string) => void,
     fallback: string,
-    options: { conflictKey?: string; validation?: string } = {},
+    options: { conflictKey?: string; validation?: string; onFailure?: () => void } = {},
   ): Promise<boolean> => {
-    const { conflictKey, validation = fallback } = options;
+    const { conflictKey, validation = fallback, onFailure } = options;
     if (busy) return false;
     setBusy(true);
     const current = begin();
@@ -243,6 +243,8 @@ export function ColumnsEditor({
             ? validation
             : commonProblem(error, fallback),
       );
+      // Before the refetch below: when the column is gone, the notice must not be hidden.
+      onFailure?.();
       if (error.code === 'version_conflict' || error.code === 'not_found') {
         if (conflictKey !== undefined) {
           setEdits((all) => {
@@ -332,7 +334,10 @@ export function ColumnsEditor({
       { columnId: column.id, expectedVersion: column.version, moveItemsTo: moveTo },
       setDialogProblem,
       'Could not archive the column. Try again.',
-      { validation: 'The column to move cards to is not valid. Choose another.' },
+      {
+        validation: 'The column to move cards to is not valid. Choose another.',
+        onFailure: () => setOwnArchive(undefined),
+      },
     );
     if (ok) {
       const target = columns.find((c) => c.id === moveTo);
@@ -340,7 +345,6 @@ export function ColumnsEditor({
       announce(`${column.name} archived, cards moved to ${target?.name ?? 'another column'}`);
     } else {
       pendingFocus.current = null;
-      setOwnArchive(undefined);
     }
   };
 

@@ -4,13 +4,20 @@ import { err, ok } from '../../shared/result.js';
 import type { Result } from '../../shared/result.js';
 import { writeAudit } from '../audit/audit.js';
 import { loadBoardContext, lockBoardByKey } from '../commands/context.js';
+import type { Queryable } from '../commands/context.js';
 import { roleAtLeast } from '../commands/permissions.js';
 import type { BoardContext, BoardRoleName } from '../commands/types.js';
 import type { Pool } from '../db/pool.js';
 import { withTx } from '../db/tx.js';
 import type { Tx } from '../db/tx.js';
 import { generateLinkToken, linkTokenHash } from './link-token.js';
-import type { CreatedInvite } from './invites.js';
+import {
+  BOARD_INVITE_USABLE,
+  OPEN_INVITE_LIMIT,
+  OPEN_INVITE_SELECT,
+  toOpenInviteSummary,
+} from './invites.js';
+import type { CreatedInvite, OpenInviteRow, OpenInviteSummary } from './invites.js';
 import { lockUsers } from './users.js';
 
 const DAY_MS = 86_400_000;
@@ -133,4 +140,26 @@ export async function revokeBoardInvite(
     );
     return ok(undefined);
   });
+}
+
+/**
+ * The open invites of a board, newest first: unused, unrevoked, unexpired, and still usable (the
+ * creator is an active Admin or an Owner of the board, the board is not archived), so the list
+ * shows exactly the links that would still work. The caller has checked that the viewer may see
+ * it. The token and its hash are never selected.
+ */
+export async function listOpenBoardInvites(
+  db: Queryable,
+  boardId: string,
+  now: Date,
+): Promise<OpenInviteSummary[]> {
+  const rows = await db.query<OpenInviteRow>(
+    `${OPEN_INVITE_SELECT}
+      WHERE i.board_id = $1 AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > $2
+        AND ${BOARD_INVITE_USABLE}
+      ORDER BY i.created_at DESC, i.id
+      LIMIT ${OPEN_INVITE_LIMIT}`,
+    [boardId, now],
+  );
+  return rows.map(toOpenInviteSummary);
 }

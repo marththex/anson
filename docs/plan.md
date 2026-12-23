@@ -830,6 +830,9 @@ Commands, in order (all must pass):
   - Specs load Board, Backlog, an item drawer and the Settings page, run axe in light and dark with zero serious or critical violations, and save screenshots to `.agents/screenshots/` (`board-*.png`, `backlog-*.png`, `drawer-*.png`, `settings-*.png`).
   - Keyboard-only path: move a card with the Move to select, rank an item with the Rank menu, start a sprint, complete it with carry-over; focus is visible (asserted by computed outline).
   - Two browser contexts: a change in one appears in the other within a few seconds and is announced in the polite live region; filters round-trip through the URL.
+  - Carry-over from P2-23 review (drawer close): the close guard covers every field with unsaved text or an open error or conflict, not only the focused one (per-field unsaved flag in the item commands; drain returns false once, a second Close closes); requestClose uses try/finally so a rejected save can never leave the drawer unable to close; useCloseItem clears its closing flag if navigate(-1) does not change the location. Unit tests for each.
+  - Carry-over from P2-23 review (drawer a11y): the drawer's copy of the live regions must not re-announce a stale alert when the drawer opens, and announcements stay audible while a nested archive or restore dialog is open; the parent conflict label falls back to their parent's key (or a "could not load" text with Retry) instead of "loading its key" forever when the re-read fails or the parent changed again.
+  - Carry-over from P2-23 review (Backlog Restore): the detail read before Restore runs inside the Backlog busy/exclusive guard (a double click starts one read) and the restore uses the version from that read. Unit test.
 - Verify: `npm run e2e -- e2e/board.spec.ts e2e/backlog.spec.ts e2e/live-updates.spec.ts`.
 
 ### P2-27 · Setup-wizard spec grows: create board and invite
@@ -1306,6 +1309,8 @@ Commands, in order (all must pass):
   - Admin-only tab: provider list and form (all fields of REQ-PROV-01 with secrets write-only showing `secretSet`), an "Ollama" preset button that fills fields only, tier mapping for triage, writer and planner (provider, model, reasoning effort, max output tokens, context window) with a one-click "Use one model for all three tiers".
   - "Test connection" per provider and per tier shows plain, tool call ("n of 3" with the reliability warning), JSON schema (`native`, `prompt_only`, `failed`), streaming, timings, errors; a "Probe again" button runs the context probe and shows `detected_context` as "at least N" with the warning text.
   - Native controls only, keyboard operable, loading and error states; tests cover preset fill, secret never shown, report rendering and probe warning.
+  - Carry-over from P2-28 review: the Members tab "Create invite link" button (BoardInvites.tsx) uses aria-disabled while busy instead of disabled, so focus is not lost during the create request, as the Users tab already does; add a test.
+  - Carry-over from P2-28 review: an integration test seeds 201 open invites and asserts the list routes return exactly OPEN_INVITE_LIMIT (200), newest first.
 - Verify: `npm test -- src/web/features/settings/ModelsTab`.
 
 ### P3-32 · Wizard steps 2 (connect a model, skippable) and 5 (Tell Anson about the project)

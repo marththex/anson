@@ -70,6 +70,25 @@ export interface FakeBoard {
   version: number;
 }
 
+/** An open board invite as the server lists it. */
+export interface FakeInvite {
+  id: string;
+  boardRole: 'owner' | 'member' | 'viewer';
+  createdBy: { id: string; displayName: string };
+  createdAt: string;
+  expiresAt: string;
+}
+
+export function invite(id: string, boardRole: FakeInvite['boardRole'] = 'viewer'): FakeInvite {
+  return {
+    id,
+    boardRole,
+    createdBy: { id: ID.me, displayName: 'Me' },
+    createdAt: '2030-01-01T00:00:00.000Z',
+    expiresAt: '2030-01-02T00:00:00.000Z',
+  };
+}
+
 export interface Post {
   url: string;
   name: string;
@@ -87,6 +106,10 @@ export interface Kit {
   admin: boolean;
   /** Makes the members list answer 500. */
   membersFail?: boolean;
+  /** The open board invites the list route serves. Create and revoke change it. */
+  invites: FakeInvite[];
+  /** Makes the invite list answer 500. */
+  invitesFail?: boolean;
 }
 
 export function column(id: string, name: string, statusGroup: string, extra = {}): FakeColumn {
@@ -137,6 +160,7 @@ export function makeKit(extra: Partial<Kit> = {}): Kit {
       member(ID.anson, 'Anson', 'member', 'anson'),
     ],
     posts: [],
+    invites: [],
     role: 'owner',
     admin: false,
     ...extra,
@@ -255,6 +279,11 @@ export function installKit(kit: Kit): void {
       if (kit.membersFail) return Promise.resolve(failure('internal', 500));
       return Promise.resolve(fakeResponse({ items: kit.members, sprint: null, nextCursor: null }));
     }
+    if (method === 'GET' && url === '/api/boards/ANS/invites') {
+      if (kit.invitesFail) return Promise.resolve(failure('internal', 500));
+      if (kit.role !== 'owner') return Promise.resolve(failure('forbidden', 403));
+      return Promise.resolve(fakeResponse({ items: kit.invites, nextCursor: null }));
+    }
     if (method === 'POST') {
       const body = JSON.parse((init?.body as string | undefined) ?? '{}') as {
         input?: Record<string, unknown>;
@@ -265,6 +294,27 @@ export function installKit(kit: Kit): void {
       const forced = kit.override?.(post);
       if (forced) return Promise.resolve(forced);
       if (url.includes('/commands/')) return Promise.resolve(apply(kit, name, post.body));
+      const revoked = /\/invites\/([^/]+)\/revoke$/.exec(url)?.[1];
+      if (revoked !== undefined) {
+        kit.invites = kit.invites.filter((i) => i.id !== revoked);
+        return Promise.resolve(fakeResponse({ ok: true }));
+      }
+      if (url === '/api/boards/ANS/invites') {
+        const made = invite(
+          `i${kit.invites.length + 1}`,
+          post.body.role as FakeInvite['boardRole'],
+        );
+        kit.invites.push(made);
+        return Promise.resolve(
+          fakeResponse(
+            {
+              invite: { id: made.id, boardRole: made.boardRole, expiresAt: made.expiresAt },
+              link: 'http://localhost/invite/SECRET',
+            },
+            201,
+          ),
+        );
+      }
     }
     return Promise.resolve(failure('not_found', 404));
   }) as typeof fetch;
@@ -309,7 +359,10 @@ export function renderSettings(kit: Kit, path = '/b/ANS/settings/board'): QueryC
   return client;
 }
 
-/** What a live-update frame does: refetch everything for the board. */
+/**
+ * What a live-update frame does: refetch everything for the board. A resync frame (the stream
+ * reopening after a gap) does the same, so this helper stands for both.
+ */
 export async function pushLiveUpdate(client: QueryClient): Promise<void> {
   await act(async () => {
     await client.invalidateQueries({ queryKey: ['board', 'ANS'] });

@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react';
-import type { Dispatch, ReactNode, SetStateAction } from 'react';
+import type { ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 import { BOARD_ROLES } from '../../../shared/commands/common.js';
@@ -9,10 +9,9 @@ import { getJson } from '../../api/query.js';
 import { useAuth } from '../../app/auth.js';
 import { useBoard } from '../../app/boardContext.js';
 import { useAnnouncer } from '../../components/Announcer.js';
-import { BusyConfirmDialog } from './BusyConfirmDialog.js';
+import { ConfirmDialog } from '../../components/ModalDialog.js';
 import { queryKeys } from '../live/queryKeys.js';
 import { BoardInvites } from './BoardInvites.js';
-import type { InviteEntry } from './BoardInvites.js';
 import { commonProblem, runBoardCommand } from './boardCommand.js';
 
 type BoardRoleName = (typeof BOARD_ROLES)[number];
@@ -47,13 +46,7 @@ function memberProblem(error: CommandError, fallback: string): string {
  * The Members tab (REQ-BRD-03, REQ-ACC-05): who is on the board with which role. Owners change a
  * role, remove a person and create or revoke board invite links; Members and Viewers read.
  */
-export function MembersTab({
-  invites,
-  setInvites,
-}: {
-  invites: InviteEntry[];
-  setInvites: Dispatch<SetStateAction<InviteEntry[]>>;
-}): ReactNode {
+export function MembersTab(): ReactNode {
   const { board, role } = useBoard();
   const { state } = useAuth();
   const queryClient = useQueryClient();
@@ -233,15 +226,10 @@ export function MembersTab({
         </tbody>
       </table>
       {role === 'owner' ? (
-        <BoardInvites
-          boardKey={board.key}
-          disabled={board.archived === true}
-          invites={invites}
-          setInvites={setInvites}
-        />
+        <BoardInvites boardKey={board.key} disabled={board.archived === true} />
       ) : null}
       {demoting ? (
-        <BusyConfirmDialog
+        <ConfirmDialog
           title="Give up Owner rights?"
           message={`You will lose Owner rights on this board and become a ${ROLE_NAMES[demoting.next]}. Another Owner would have to make you an Owner again.`}
           confirmLabel={`Become ${ROLE_NAMES[demoting.next]}`}
@@ -251,7 +239,7 @@ export function MembersTab({
         />
       ) : null}
       {removing ? (
-        <BusyConfirmDialog
+        <ConfirmDialog
           title={`Remove ${removing.displayName}?`}
           message={
             removing.userId === userId

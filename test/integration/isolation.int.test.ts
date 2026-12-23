@@ -336,6 +336,7 @@ describe('every board read route, as a signed-in user who is not a member', () =
         'GET /api/boards/:key/events',
         'GET /api/boards/:key/stream',
         'POST /api/boards/:key/commands/:name',
+        'GET /api/boards/:key/invites',
         'POST /api/boards/:key/invites',
         'POST /api/boards/:key/invites/:id/revoke',
       ]),

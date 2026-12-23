@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 import { useLatest } from '../../api/client.js';
 import { useAnnouncer } from '../../components/Announcer.js';
-import { BusyConfirmDialog } from './BusyConfirmDialog.js';
+import { ConfirmDialog } from '../../components/ModalDialog.js';
 import { queryKeys } from '../live/queryKeys.js';
 import { commonProblem, runBoardCommand } from './boardCommand.js';
 
@@ -93,7 +93,7 @@ export function ArchiveBoard({
       )}
       {problem ? <p role="alert">{problem}</p> : null}
       {confirming ? (
-        <BusyConfirmDialog
+        <ConfirmDialog
           title={`Archive ${boardName}?`}
           message="The board becomes read-only and leaves the switcher for everyone. Only an Admin can restore it."
           confirmLabel="Archive board"

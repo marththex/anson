@@ -189,6 +189,158 @@ describe('UsersTab', () => {
     expect(await screen.findByText(/Could not copy automatically/)).toBeInTheDocument();
   });
 
+  describe('open invites', () => {
+    const open = (id: string, role: 'user' | 'admin'): Record<string, unknown> => ({
+      id,
+      role,
+      createdBy: { id: 'a1', displayName: 'Ada' },
+      createdAt: '2026-12-20T00:00:00.000Z',
+      expiresAt: '2026-12-27T00:00:00.000Z',
+    });
+
+    it('lists the open invites made earlier, with who made them, and revokes one', async () => {
+      let items = [open('i1', 'user'), open('i2', 'admin')];
+      const calls = renderSettings(
+        {
+          'GET /api/admin/users': list,
+          'GET /api/admin/invites': () => fakeResponse({ items, nextCursor: null }),
+          'POST /api/admin/invites/i1/revoke': () => {
+            items = items.filter((i) => i.id !== 'i1');
+            return fakeResponse({ ok: true });
+          },
+        },
+        '/settings/users',
+        admin,
+      );
+      expect(await screen.findByText(/User invite, expires/)).toBeInTheDocument();
+      expect(screen.getByText(/Admin invite, expires/)).toBeInTheDocument();
+      expect(screen.getAllByText(/created by Ada/)).toHaveLength(2);
+      await userEvent.click(screen.getByRole('button', { name: /^Revoke User invite 1 of 2/ }));
+      await waitFor(() =>
+        expect(screen.queryByText(/User invite, expires/)).not.toBeInTheDocument(),
+      );
+      expect(screen.getByText(/Admin invite, expires/)).toBeInTheDocument();
+      expect(calls().some(([u]) => u === '/api/admin/invites/i1/revoke')).toBe(true);
+    });
+
+    it('keeps Revoke focusable, and moves focus to Create after a revoke, failed or not', async () => {
+      let items = [open('i1', 'user'), open('i2', 'admin')];
+      renderSettings(
+        {
+          'GET /api/admin/users': list,
+          'GET /api/admin/invites': () => fakeResponse({ items, nextCursor: null }),
+          'POST /api/admin/invites/i1/revoke': () => {
+            items = items.filter((i) => i.id !== 'i1');
+            return fakeResponse({ ok: true });
+          },
+          'POST /api/admin/invites/i2/revoke': () => {
+            items = items.filter((i) => i.id !== 'i2');
+            return errorBody('invalid_state', 409);
+          },
+        },
+        '/settings/users',
+        admin,
+      );
+      const first = await screen.findByRole('button', { name: /^Revoke User invite 1 of 2/ });
+      expect(first).not.toBeDisabled();
+      await userEvent.click(first);
+      await waitFor(() =>
+        expect(screen.queryByText(/User invite, expires/)).not.toBeInTheDocument(),
+      );
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Create invite link' })).toHaveFocus(),
+      );
+      await userEvent.click(screen.getByRole('button', { name: /^Revoke Admin invite/ }));
+      expect(await screen.findByText(/not possible in the current state/)).toBeInTheDocument();
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Create invite link' })).toHaveFocus(),
+      );
+    });
+
+    it('keeps showing the list when a refresh fails', async () => {
+      let fail = false;
+      const items = [open('i1', 'user')];
+      renderSettings(
+        {
+          'GET /api/admin/users': list,
+          'GET /api/admin/invites': () =>
+            fail ? errorBody('internal', 500) : fakeResponse({ items, nextCursor: null }),
+          'POST /api/admin/invites': () => {
+            fail = true;
+            return inviteCreated('https://x.test/invite/q');
+          },
+        },
+        '/settings/users',
+        admin,
+      );
+      expect(await screen.findByText(/User invite, expires/)).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Create invite link' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Invite link' });
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(fail).toBe(true));
+      expect(screen.getByText(/User invite, expires/)).toBeInTheDocument();
+      expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
+    });
+
+    it('refreshes the list after a user is deactivated, as their invites are revoked', async () => {
+      let items = [open('i1', 'user')];
+      renderSettings(
+        {
+          'GET /api/admin/users': list,
+          'GET /api/admin/invites': () => fakeResponse({ items, nextCursor: null }),
+          'PATCH /api/admin/users/b2': () => {
+            items = [];
+            return fakeResponse({ user: { ...bob, isActive: false } });
+          },
+        },
+        '/settings/users',
+        admin,
+      );
+      expect(await screen.findByText(/User invite, expires/)).toBeInTheDocument();
+      await userEvent.click(await screen.findByRole('button', { name: 'Deactivate Bob' }));
+      const confirm = await screen.findByRole('dialog');
+      await userEvent.click(within(confirm).getByRole('button', { name: 'Deactivate' }));
+      await waitFor(() =>
+        expect(screen.queryByText(/User invite, expires/)).not.toBeInTheDocument(),
+      );
+    });
+
+    it('refreshes the list after an invite is created', async () => {
+      let items: Record<string, unknown>[] = [];
+      renderSettings(
+        {
+          'GET /api/admin/users': list,
+          'GET /api/admin/invites': () => fakeResponse({ items, nextCursor: null }),
+          'POST /api/admin/invites': () => {
+            items = [open('i1', 'user')];
+            return inviteCreated('https://x.test/invite/q');
+          },
+        },
+        '/settings/users',
+        admin,
+      );
+      expect(await screen.findByText('No open invite links.')).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Create invite link' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Invite link' });
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+      expect(await screen.findByText(/User invite, expires/)).toBeInTheDocument();
+      expect(document.body.textContent).not.toContain('invite/q');
+    });
+
+    it('says so when the invite list cannot be loaded', async () => {
+      renderSettings(
+        {
+          'GET /api/admin/users': list,
+          'GET /api/admin/invites': () => errorBody('internal', 500),
+        },
+        '/settings/users',
+        admin,
+      );
+      expect(await screen.findByText(/The open invites could not be loaded/)).toBeInTheDocument();
+      expect(screen.getByRole('rowheader', { name: 'Bob' })).toBeInTheDocument();
+    });
+  });
+
   it('revokes an invite after confirming', async () => {
     const calls = renderSettings(
       {

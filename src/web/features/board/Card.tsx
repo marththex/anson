@@ -2,6 +2,7 @@ import { useSortable } from '@dnd-kit/sortable';
 import { Link } from 'react-router';
 import { useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
+import { useItemLink } from '../item/ItemRoute.js';
 import type { BoardItem, ColumnInfo } from './boardItems.js';
 
 export interface CardProps {
@@ -42,6 +43,7 @@ function Meta({ item }: { item: BoardItem }): ReactNode {
  * extra for pointer and keyboard users (dnd-kit sortable).
  */
 export function Card({ boardKey, item, columns, canMove, busy, onMove }: CardProps): ReactNode {
+  const itemLink = useItemLink(boardKey);
   const { attributes, listeners, setNodeRef, transform, isDragging } = useSortable({
     id: item.id,
     disabled: !canMove,
@@ -61,7 +63,7 @@ export function Card({ boardKey, item, columns, canMove, busy, onMove }: CardPro
       aria-busy={busy}
     >
       <div className="card-head">
-        <Link to={`/b/${encodeURIComponent(boardKey)}/items/${encodeURIComponent(item.key)}`}>
+        <Link {...itemLink(item.key)}>
           <span className="card-key">{item.key}</span> {item.title}
         </Link>
         {canMove ? (

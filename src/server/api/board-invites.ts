@@ -2,13 +2,20 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { BoardRole } from '../../shared/commands/common.js';
 import { commandError } from '../../shared/errors.js';
-import { createBoardInvite, revokeBoardInvite } from '../auth/board-invites.js';
+import {
+  createBoardInvite,
+  listOpenBoardInvites,
+  revokeBoardInvite,
+} from '../auth/board-invites.js';
 import type { AuthService } from '../auth/hook.js';
 import { INVITE_DEFAULT_DAYS, INVITE_MAX_DAYS } from '../auth/invites.js';
+import { poolQueryable } from '../commands/context.js';
+import { roleAtLeast } from '../commands/permissions.js';
 import { fieldProblems, noStore } from './auth.js';
 import { sendCommandError } from './errors.js';
 import { isUuid, linkOrigin, paramOf } from './links.js';
 import type { LinkOptions } from './links.js';
+import { boardFor } from './read-support.js';
 
 const createBody = z.strictObject({
   role: BoardRole,
@@ -36,6 +43,33 @@ export function registerBoardInviteRoutes(
   links: LinkOptions,
 ): void {
   const { pool, clock } = auth;
+  const db = poolQueryable(pool);
+
+  // The open invites, so an Owner can revoke a link after a reload. Owner or Admin only: a
+  // member who is not an Owner gets 403 (they can see the board, so 403 gives nothing away), a
+  // non-member the same 404 as for an unknown board (boardFor). Never the token or its hash.
+  app.get('/api/boards/:key/invites', async (request, reply) => {
+    const board = await boardFor(request, reply, db);
+    if (board === undefined) return reply;
+    if (!roleAtLeast(board.role, 'owner')) {
+      return sendCommandError(
+        request,
+        reply,
+        commandError('forbidden', 'Only an Owner can see the invites of a board.'),
+      );
+    }
+    const invites = await listOpenBoardInvites(db, board.id, clock.now());
+    return {
+      items: invites.map(({ id, boardRole, createdBy, createdAt, expiresAt }) => ({
+        id,
+        boardRole,
+        createdBy,
+        createdAt: createdAt.toISOString(),
+        expiresAt: expiresAt.toISOString(),
+      })),
+      nextCursor: null,
+    };
+  });
 
   app.post('/api/boards/:key/invites', async (request, reply) => {
     noStore(reply);

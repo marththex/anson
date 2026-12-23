@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, useLatest } from '../../api/client.js';
+import { getJson } from '../../api/query.js';
 import type { CommandError } from '../../../shared/index.js';
 import { useAuth } from '../../app/auth.js';
 import { useAnnouncer } from '../../components/Announcer.js';
 import { ConfirmDialog } from '../../components/ModalDialog.js';
 import { InviteLinkDialog } from './InviteLinkDialog.js';
+import { OpenInviteList } from './OpenInviteList.js';
 import { RenameDialog } from './RenameDialog.js';
 
 export interface AdminUserRow {
@@ -24,6 +27,17 @@ type ListState =
   | { status: 'error' }
   | { status: 'forbidden' }
   | { status: 'ready'; users: AdminUserRow[] };
+
+/** An open instance invite as `GET /api/admin/invites` lists it (never the token). */
+interface OpenInstanceInvite {
+  id: string;
+  role: 'admin' | 'user';
+  createdBy: { id: string; displayName: string };
+  createdAt: string;
+  expiresAt: string;
+}
+
+const INSTANCE_INVITES_KEY = ['admin', 'invites'] as const;
 
 interface Pending {
   user: AdminUserRow;
@@ -82,7 +96,17 @@ export function UsersTab(): ReactNode {
   const [linkView, setLinkView] = useState<LinkView | undefined>();
   const [revoking, setRevoking] = useState(false);
   const [renaming, setRenaming] = useState<AdminUserRow | undefined>();
+  const queryClient = useQueryClient();
+  const createRef = useRef<HTMLButtonElement>(null);
   const selfId = auth.status === 'signed-in' ? auth.user.id : undefined;
+
+  const inviteQuery = useQuery({
+    queryKey: INSTANCE_INVITES_KEY,
+    queryFn: getJson<{ items: OpenInstanceInvite[] }>('/api/admin/invites'),
+    enabled: list.status === 'ready',
+  });
+  const refreshInvites = (): Promise<void> =>
+    queryClient.invalidateQueries({ queryKey: INSTANCE_INVITES_KEY });
 
   const fetchUsers = useCallback(
     async (signal?: AbortSignal): Promise<ListState | 'signed-out' | undefined> => {
@@ -165,6 +189,8 @@ export function UsersTab(): ReactNode {
             : prev,
         );
         announce(done);
+        // Deactivating or demoting a user revokes their open invites on the server.
+        if (changes.isActive === false || changes.role === 'user') void refreshInvites();
         // Own demotion or deactivation changes what this browser may do: re-read the session.
         if (user.id === selfId && (value.user.role !== 'admin' || !value.user.isActive)) {
           return refresh().then(() => undefined);
@@ -228,6 +254,7 @@ export function UsersTab(): ReactNode {
           { role, expiresInDays },
         ),
       (value) => {
+        void refreshInvites();
         announce('Invite created');
         setLinkView({
           title: 'Invite link',
@@ -263,9 +290,25 @@ export function UsersTab(): ReactNode {
       () => {
         setLinkView(undefined);
         announce('Invite revoked');
+        return refreshInvites();
       },
       'Could not revoke the invite. Try again.',
     );
+  };
+
+  /** Revoke from the list of open invites (also those made before this page was opened). */
+  const revokeListed = async (id: string): Promise<void> => {
+    if (busy) return;
+    await run(
+      () => api.post(`/api/admin/invites/${encodeURIComponent(id)}/revoke`),
+      () => {
+        announce('Invite revoked');
+      },
+      'Could not revoke the invite. Try again.',
+    );
+    // A closed invite (409, 404) is gone from the server's list too.
+    await refreshInvites();
+    createRef.current?.focus();
   };
 
   if (list.status === 'loading') return <p role="status">Loading users</p>;
@@ -308,10 +351,36 @@ export function UsersTab(): ReactNode {
               defaultValue={7}
             />
           </div>
-          <button type="submit" aria-disabled={busy || undefined}>
+          <button ref={createRef} type="submit" aria-disabled={busy || undefined}>
             Create invite link
           </button>
         </form>
+      </section>
+      <section aria-labelledby={`${formId}-open`}>
+        <h2 id={`${formId}-open`}>Open invites</h2>
+        {inviteQuery.isError && inviteQuery.data === undefined ? (
+          <p role="alert">
+            The open invites could not be loaded.{' '}
+            <button type="button" onClick={() => void inviteQuery.refetch()}>
+              Retry
+            </button>
+          </p>
+        ) : inviteQuery.data === undefined ? (
+          <p role="status">Loading invites</p>
+        ) : (
+          <OpenInviteList
+            heading="Open invite links"
+            invites={inviteQuery.data.items.map((invite) => ({
+              id: invite.id,
+              roleName: invite.role === 'admin' ? 'Admin' : 'User',
+              createdBy: invite.createdBy,
+              createdAt: invite.createdAt,
+              expiresAt: invite.expiresAt,
+            }))}
+            busy={busy}
+            onRevoke={(id) => void revokeListed(id)}
+          />
+        )}
       </section>
       <section aria-labelledby={`${formId}-users`}>
         <h2 id={`${formId}-users`}>Users</h2>
@@ -392,6 +461,7 @@ export function UsersTab(): ReactNode {
           title={pending.title}
           message={pending.message}
           confirmLabel={pending.confirmLabel}
+          busy={busy}
           onConfirm={() => void confirmPending()}
           onCancel={() => setPending(undefined)}
         />
@@ -431,6 +501,7 @@ export function UsersTab(): ReactNode {
           title="Revoke this invite?"
           message="The link will stop working. Nobody who has not used it yet can join with it."
           confirmLabel="Revoke invite"
+          busy={busy}
           onConfirm={() => void revokeInvite()}
           onCancel={() => setRevoking(false)}
         />

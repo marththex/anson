@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P2-23 — Item drawer: fields, criteria, links, comments, history, conflicts
-- Last updated: 2026-12-23 (tasks done: 51/162)
+- Current task: P2-26 — Playwright specs: Board, Backlog, item drawer, live updates, accessibility
+- Last updated: 2026-12-23 (tasks done: 53/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

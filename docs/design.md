@@ -544,6 +544,7 @@ The inverse runs through the normal pipeline (permission, version check on curre
 | `POST /api/auth/reset/:token` | none | use a reset link |
 | `GET /api/admin/users` · `PATCH /api/admin/users/:id` | admin | list; role, display name, active |
 | `POST /api/admin/users/:id/reset-link` · `POST /api/admin/invites` · `POST /api/admin/invites/:id/revoke` | admin | links shown once |
+| `GET /api/admin/invites` | admin | open instance invites, same shape with `role` instead of `boardRole`; never the token or hash; `no-store` (amended 2026-12-23, P2-28) |
 | `GET/POST /api/admin/providers` · `PATCH /api/admin/providers/:id` · `POST /api/admin/providers/:id/test` | admin | providers (secret write-only); test returns the report in 9.7 |
 | `GET/PUT /api/admin/tiers` · `POST /api/admin/tiers/test` | admin | tier mapping and test per tier |
 | `GET/PUT /api/admin/voice` | admin | transcription settings |
@@ -551,6 +552,7 @@ The inverse runs through the normal pipeline (permission, version check on curre
 | `GET /api/boards/:key` | member | board, columns, my role, sprint summary, Anson state |
 | `POST /api/boards/:key/invites` | owner | board invite (`{role, expiresInDays?}` → 201 `{invite, link}`) |
 | `POST /api/boards/:key/invites/:id/revoke` | creating owner or admin | revoke a board invite (amended by P2-07) |
+| `GET /api/boards/:key/invites` | owner (Admin acts as owner) | open board invites, `{items:[{id, boardRole, createdBy:{id, displayName}, createdAt, expiresAt}], nextCursor:null}`; open = unused, unrevoked, unexpired and still usable (creator an active Admin or an Owner of the board, board not archived); never the token or hash; `no-store`. A non-member gets the same 404 as an unknown board, a Member or Viewer 403 (amended 2026-12-23, P2-28) |
 | `POST /api/invites/:token/join` | session + CSRF | a signed-in user joins the invite's board; 409 for instance invites or existing members (amended by P2-07) |
 | `GET /api/boards/:key/members` | member | with roles and capacity |
 | `GET /api/boards/:key/items` | member | list/search with filters (`q, type, assignee, label, priority, sprint, column, epic, blocked, archived, limit, cursor`) |
@@ -1338,7 +1340,7 @@ CSS variables for light and dark (`prefers-color-scheme`), AA contrast checked b
 
 ### 16.9 Settings tabs
 
-Board (name, key read-only, zone, working days, sprint length, start day, columns editor with WIP limits), Members (list, role select, remove, invite link creation), Autonomy (mode radio, matrix table of selects, budgets, suggestions), Schedules, Style guide, Anson memory (Members and Owners review and forget notes), Account (name, password, sessions), Users (Admin), Models (providers form with "Test connection", tier mapping, Test per tier), Voice (Admin).
+Board (name, key read-only, zone, working days, sprint length, start day, columns editor with WIP limits), Members (list, role select, remove, invite link creation, list of open invite links with Revoke), Autonomy (mode radio, matrix table of selects, budgets, suggestions), Schedules, Style guide, Anson memory (Members and Owners review and forget notes), Account (name, password, sessions), Users (Admin; user list, invite creation, list of open instance invites with Revoke), Models (providers form with "Test connection", tier mapping, Test per tier), Voice (Admin).
 
 ---
 

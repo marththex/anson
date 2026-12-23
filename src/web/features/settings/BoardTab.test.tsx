@@ -487,6 +487,22 @@ describe('archive dialog uses live data (M1)', () => {
     expect(screen.getByText(/archived or removed elsewhere/)).toBeInTheDocument();
   });
 
+  it('closes the dialog with a notice when archiving fails because someone else archived the column', async () => {
+    const user = userEvent.setup();
+    const kit = makeKit();
+    renderSettings(kit);
+    kit.override = (post) => {
+      if (post.name !== 'column.archive') return undefined;
+      kit.columns = kit.columns.filter((c) => c.id !== ID.c1);
+      return failure('not_found', 404);
+    };
+    await user.click(await screen.findByRole('button', { name: 'Archive: To Do' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Archive To Do?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Archive column' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByText(/archived or removed elsewhere/)).toBeInTheDocument();
+  });
+
   it('gives an archive validation error its own text', async () => {
     const user = userEvent.setup();
     const kit = makeKit();
