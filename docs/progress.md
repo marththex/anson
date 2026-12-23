@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P2-14 — REST: generic command endpoint, board and member routes, route registry guard
-- Last updated: 2026-12-23 (tasks done: 41/161)
+- Current task: P2-15 — REST reads: items, search, history, sprints, events feed
+- Last updated: 2026-12-23 (tasks done: 42/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

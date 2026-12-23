@@ -1,0 +1,165 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import {
+  INSTANCE_TABLES,
+  boardDataTables,
+  migrationTables,
+} from '../../../test/support/board-tables';
+import { BOARD_WRITERS, ROUTE_REGISTRY, routeKey } from './registry';
+
+const ROOT = process.cwd();
+/** Where SQL that writes board data may live (REQ-CMD-01#3). */
+const WRITE_DIRS = ['src/server/commands/', 'src/server/db/'];
+/** Command-layer helpers that write board rows; outside the command layer only a named writer
+ * may import them. */
+const WRITE_HELPERS = ['insertEvents', 'upsertMember'];
+
+/** Source without comments, so prose such as "UPDATE items" in a doc comment is not a write. */
+function stripComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
+}
+
+/** The writes to `tables` found in `source`: INSERT INTO, UPDATE, DELETE FROM, TRUNCATE, COPY. */
+export function findBoardDataWrites(source: string, tables: readonly string[]): string[] {
+  const names = tables.join('|');
+  const ref = String.raw`(?:only\s+)?(?:"?public"?\.)?"?(${names})"?(?![A-Za-z0-9_])`;
+  const pattern = new RegExp(
+    String.raw`\b(insert\s+into|update|delete\s+from|truncate(?:\s+table)?|copy|merge\s+into)\s+${ref}`,
+    'gi',
+  );
+  return [...stripComments(source).matchAll(pattern)].map(
+    (m) => `${m[1]?.replace(/\s+/g, ' ').toUpperCase()} ${m[2]}`,
+  );
+}
+
+function sourceFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(path.join(ROOT, dir))) {
+    const rel = `${dir}/${entry}`;
+    if (statSync(path.join(ROOT, rel)).isDirectory()) {
+      if (entry !== 'node_modules') out.push(...sourceFiles(rel));
+    } else if (/\.tsx?$/.test(entry) && !/\.test\.tsx?$/.test(entry) && !entry.endsWith('.d.ts')) {
+      out.push(rel);
+    }
+  }
+  return out;
+}
+
+const productionFiles = (): string[] =>
+  ['src', 'scripts'].flatMap((d) => sourceFiles(d)).filter((f) => !/\.test\./.test(f));
+
+const read = (rel: string): string => readFileSync(path.join(ROOT, rel), 'utf8');
+
+describe('the board data tables', () => {
+  it('are every migration table that is not an instance table', () => {
+    const tables = boardDataTables();
+    expect(tables).toEqual(
+      expect.arrayContaining([
+        'boards',
+        'board_state',
+        'board_members',
+        'columns',
+        'sprints',
+        'items',
+        'events',
+        'item_links',
+        'comments',
+        'sprint_commitments',
+        'sprint_capacity',
+      ]),
+    );
+    expect(tables.filter((t) => INSTANCE_TABLES.includes(t))).toEqual([]);
+    // Every instance table the list names really exists (a rename must not hide a table).
+    for (const t of INSTANCE_TABLES) expect(migrationTables()).toContain(t);
+  });
+});
+
+describe('findBoardDataWrites', () => {
+  const tables = ['items', 'board_members'];
+
+  it('finds every kind of write, however it is spelled', () => {
+    const found = findBoardDataWrites(
+      [
+        'INSERT INTO items (a) VALUES (1)',
+        'insert\n  into public.board_members (a)',
+        'UPDATE "items" SET a = 1',
+        'delete from items',
+        'TRUNCATE TABLE items',
+        'WITH x AS (UPDATE board_members SET role = $1 RETURNING 1) SELECT 1',
+      ].join('\n'),
+      tables,
+    );
+    expect(found).toEqual([
+      'INSERT INTO items',
+      'INSERT INTO board_members',
+      'UPDATE items',
+      'DELETE FROM items',
+      'TRUNCATE TABLE items',
+      'UPDATE board_members',
+    ]);
+  });
+
+  it('ignores reads, row locks, comments and other tables', () => {
+    expect(
+      findBoardDataWrites(
+        [
+          'SELECT * FROM items FOR UPDATE',
+          'SELECT 1 FROM boards FOR NO KEY UPDATE',
+          'INSERT INTO items_archive (a) VALUES (1)',
+          'INSERT INTO invites (a) VALUES (1)',
+          'ON CONFLICT (a) DO UPDATE SET b = 1',
+          '// UPDATE items SET a = 1',
+          '/* INSERT INTO items */',
+          '/**\n * UPDATE items in a doc comment\n */',
+        ].join('\n'),
+        tables,
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe('who writes board data (REQ-CMD-01#3)', () => {
+  it('only src/server/commands/** and src/server/db/** hold SQL that writes a board data table', () => {
+    const tables = boardDataTables();
+    const files = productionFiles();
+    expect(files.length).toBeGreaterThan(40);
+    const offenders = files
+      .filter((f) => !WRITE_DIRS.some((d) => f.startsWith(d)))
+      .flatMap((f) => findBoardDataWrites(read(f), tables).map((w) => `${f}: ${w}`));
+    expect(offenders).toEqual([]);
+    // The scan sees real writes where they are allowed (it is not blind).
+    const inside = files
+      .filter((f) => f.startsWith('src/server/commands/'))
+      .flatMap((f) => findBoardDataWrites(read(f), tables));
+    expect(inside.length).toBeGreaterThan(20);
+  });
+
+  it('lets only the named writers import the command layer’s write helpers', () => {
+    const allowed = Object.values(BOARD_WRITERS).map((w) => w.file);
+    const importers = productionFiles()
+      .filter((f) => !f.startsWith('src/server/commands/'))
+      .filter((f) => {
+        const code = stripComments(read(f));
+        return WRITE_HELPERS.some((h) => new RegExp(String.raw`\b${h}\b`).test(code));
+      });
+    expect(importers.sort()).toEqual([...allowed].sort());
+  });
+
+  it('names writers that exist', () => {
+    for (const writer of Object.values(BOARD_WRITERS)) {
+      expect(read(writer.file)).toMatch(new RegExp(String.raw`function ${writer.fn}\b`));
+    }
+  });
+});
+
+describe('the route registry', () => {
+  it('keys every entry as METHOD /api/... and keeps writers consistent', () => {
+    for (const [key, entry] of Object.entries(ROUTE_REGISTRY)) {
+      expect(key).toMatch(/^(GET|POST|PUT|PATCH|DELETE) \/api\//);
+      if (entry.mutates && entry.writes === 'allowlisted') {
+        expect(BOARD_WRITERS[entry.writer]).toBeDefined();
+      }
+    }
+    expect(routeKey('post', '/api/boards')).toBe('POST /api/boards');
+  });
+});

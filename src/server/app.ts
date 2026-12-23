@@ -11,6 +11,8 @@ import { registerHealthRoute } from './api/health.js';
 import { registerAccountRoutes } from './api/account.js';
 import { registerAdminUserRoutes } from './api/admin-users.js';
 import { registerBoardInviteRoutes } from './api/board-invites.js';
+import { registerBoardRoutes } from './api/boards.js';
+import { registerCommandRoute } from './api/commands.js';
 import { registerInviteRoutes } from './api/invites.js';
 import { registerResetRoutes } from './api/resets.js';
 import { registerSetupRoutes } from './api/setup.js';
@@ -172,6 +174,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     const links = { policy, publicUrl: deps.publicUrl ?? DEFAULT_PUBLIC_URL };
     registerInviteRoutes(app, deps.auth, links);
     registerBoardInviteRoutes(app, deps.auth, links);
+    registerBoardRoutes(app, deps.auth);
+    registerCommandRoute(app, deps.auth);
     registerResetRoutes(app, deps.auth, links);
     registerAdminUserRoutes(app, deps.auth);
     registerAccountRoutes(app, deps.auth);

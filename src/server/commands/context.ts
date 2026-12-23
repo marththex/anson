@@ -1,4 +1,5 @@
 import type { QueryResultRow } from 'pg';
+import { BOARD_KEY_PATTERN } from '../../shared/commands/boards.js';
 import { commandError } from '../../shared/errors.js';
 import { err, ok } from '../../shared/result.js';
 import type { Result } from '../../shared/result.js';
@@ -48,6 +49,9 @@ export async function loadBoardContext(
   boardKey: string,
   principal: Principal,
 ): Promise<Result<BoardContext>> {
+  // No board has a key of another shape, and a stray byte (a NUL from a URL) must not reach the
+  // driver as an error: it is simply a board that does not exist.
+  if (!BOARD_KEY_PATTERN.test(boardKey)) return notFound();
   const userId = principal.kind === 'user' ? principal.userId : null;
   const rows = await db.query<BoardRow>(
     `SELECT b.id, b.key, b.version, b.archived_at IS NOT NULL AS archived,
@@ -91,4 +95,56 @@ export async function lockBoardByKey(tx: Tx, boardKey: string): Promise<string |
 export async function lockBoard(tx: Tx, boardId: string): Promise<void> {
   const rows = await tx.query('SELECT 1 FROM boards WHERE id = $1 FOR NO KEY UPDATE', [boardId]);
   if (rows.length === 0) throw new Error('lockBoard: board does not exist');
+}
+
+/** One entry of the board switcher (`listBoards`). */
+export interface BoardListEntry {
+  id: string;
+  key: string;
+  name: string;
+  archived: boolean;
+  /** The caller's effective role (an Admin acts as Owner everywhere). */
+  role: BoardRoleName;
+  /** The caller's own membership, or null (an Admin looking at a board they are not in). */
+  membershipRole: BoardRoleName | null;
+}
+
+interface BoardListRow {
+  id: string;
+  key: string;
+  name: string;
+  archived: boolean;
+  member_role: BoardRoleName | null;
+}
+
+/**
+ * The boards a user may see, from the same membership rule as `loadBoardContext` (this module is
+ * the only reader of `board_members` for access decisions). Default: boards the user is a live
+ * member of, archived ones hidden (REQ-BRD-06.2). `all` (Admins only, checked by the caller):
+ * every board including archived ones, so an Admin can restore them.
+ */
+export async function listBoards(
+  db: Queryable,
+  principal: { userId: string; isAdmin: boolean },
+  options: { all: boolean },
+): Promise<BoardListEntry[]> {
+  const all = options.all && principal.isAdmin;
+  const rows = await db.query<BoardListRow>(
+    `SELECT b.id::text AS id, b.key, b.name, b.archived_at IS NOT NULL AS archived,
+            m.role AS member_role
+       FROM boards b
+       LEFT JOIN board_members m
+              ON m.board_id = b.id AND m.user_id = $1::uuid AND m.removed_at IS NULL
+      WHERE $2::boolean OR (m.user_id IS NOT NULL AND b.archived_at IS NULL)
+      ORDER BY lower(b.name), b.key`,
+    [principal.userId, all],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    key: r.key,
+    name: r.name,
+    archived: r.archived,
+    role: effectiveRole(r.member_role, principal.isAdmin) ?? 'viewer',
+    membershipRole: r.member_role,
+  }));
 }

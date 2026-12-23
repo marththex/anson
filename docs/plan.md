@@ -673,6 +673,9 @@ Commands, in order (all must pass):
   - Cursor pagination returns `{items, nextCursor}`; a key from another board returns 404.
   - Integration tests cover filters, search by partial word, archived visibility, pagination and the blocked rule.
   - Carry-over from the P2-04 review: if the events feed filters by actor or sprint, a new forward migration adds the supporting index (for example `(board_id, actor_id, id)`), and readers exclude archived sprints.
+  - Carry-over from the P2-14 review: the SQL-scan guard in src/server/api/registry.test.ts also treats the generic write helpers (insertStatement, updateStatement, quoteIdent in src/server/db/sql.ts, and command-layer entry points such as applyParsed) as board writers, so only allow-listed files may import them.
+  - Carry-over from the P2-14 review: the non-member vs unknown-board 404 tests in api-commands and isolation compare the status, the full body minus requestId, and the headers minus x-request-id, date and content-length; new read routes are covered the same way.
+  - Carry-over from the P2-14 review: GET /api/boards/:key stops returning autonomyMode (design 5.2 keeps the mode on the owner-only /autonomy route), or a decisions.md entry records that all members may see it; and the decisions.md entry on the generic endpoint order is corrected (a missing input is rejected by the envelope with 422 at path input).
 - Verify: `npx jest test/integration/reads`.
 
 ### P2-16 · Deterministic seed data generator and `npm run seed:demo`
@@ -724,6 +727,7 @@ Commands, in order (all must pass):
   - Loading, empty and error states exist for the shell; manual editing works with no model connected (no Anson controls are rendered in Phase 2).
   - Tests cover invalidation mapping, stale responses ignored, announcer coalescing and Not found parity.
   - Carry-over from the P2-09 review: the live-updates hook refetches item ranks for the board when it receives `board.ranksRebalanced` (a rebalance changes rank keys without bumping item versions); a component test covers it.
+  - Carry-over from the P2-13 review: the live-updates hook follows the stream contract in .agents/notes/P2-19-sse-client.md (named listeners for board/resync/retro, id-only frames mapped to query invalidations, full refetch on resync, access-lost handling when the stream ends and reconnect gets 401/404).
 - Verify: `npm test -- src/web/app src/web/features/live`.
 
 ### P2-20 · Board page: columns, cards, Move to menu, WIP, drag extra
