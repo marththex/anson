@@ -19,12 +19,27 @@ export interface CursorScope {
   filter?: string;
 }
 
-/** A short hash of a filter set, stable under key order. `undefined` values are ignored. */
+/** One filter value in canonical form: a list (or comma list) is sorted and de-duplicated, and the
+ * search text `q` is trimmed and lower-cased, so the same filters in another order or case give the
+ * same hash and a cursor stays valid. */
+function canonical(name: string, value: unknown): unknown {
+  if (name === 'q') return typeof value === 'string' ? value.trim().toLowerCase() : value;
+  const parts = Array.isArray(value)
+    ? (value as unknown[])
+    : typeof value === 'string' && value.includes(',')
+      ? value.split(',')
+      : undefined;
+  if (parts === undefined) return value;
+  const texts = parts.map((part) => (typeof part === 'string' ? part.trim() : part));
+  return [...new Set(texts)].sort((a, b) => String(a).localeCompare(String(b), 'en'));
+}
+
+/** A short hash of a filter set, stable under key order and list order. `undefined` values are ignored. */
 export function filterHash(filters: Readonly<Record<string, unknown>>): string {
   const sorted = Object.keys(filters)
     .filter((k) => filters[k] !== undefined)
     .sort()
-    .map((k) => [k, filters[k]]);
+    .map((k) => [k, canonical(k, filters[k])]);
   return createHash('sha256').update(JSON.stringify(sorted)).digest('hex').slice(0, 12);
 }
 

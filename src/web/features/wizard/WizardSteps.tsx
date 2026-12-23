@@ -3,8 +3,8 @@ import type { ReactNode } from 'react';
 import { WIZARD_STEPS } from '../../../shared/wizard.js';
 import type { WizardPosition, WizardStep } from '../../../shared/wizard.js';
 
-/** Steps whose phase has shipped (REQ-ACC-09#1). Phase 1 has only the admin step. */
-export const SHIPPED_STEPS: readonly WizardStep[] = ['admin'];
+/** Steps whose phase has shipped (REQ-ACC-09#1). Phase 2 adds the board and invite steps; model and project arrive in Phase 3. */
+export const SHIPPED_STEPS: readonly WizardStep[] = ['admin', 'board', 'invite'];
 
 const LABELS: Record<WizardStep, string> = {
   admin: 'Create the admin account',
@@ -13,6 +13,11 @@ const LABELS: Record<WizardStep, string> = {
   invite: 'Invite people',
   project: 'Tell Anson about the project',
 };
+
+/** Keeps only step names this client knows; the server's lists are not trusted blindly. */
+export function knownSteps(list: readonly string[]): WizardStep[] {
+  return WIZARD_STEPS.filter((step) => list.includes(step));
+}
 
 /** The first shipped step that is neither done nor skipped, else `complete`. */
 export function visibleStep(done: readonly string[], skipped: readonly string[]): WizardPosition {

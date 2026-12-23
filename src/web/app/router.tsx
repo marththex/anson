@@ -1,6 +1,8 @@
 import { Navigate, Outlet, Route, Routes, useParams } from 'react-router';
 import type { ReactNode } from 'react';
-import { BacklogPage, BoardSettingsPage, HomePage, RetroPage } from '../pages/BoardPages.js';
+import { NewBoardPage, CreateFirstBoard } from '../features/boards/BoardCreatePages.js';
+import { BoardSettingsPage, HomePage, RetroPage } from '../pages/BoardPages.js';
+import { BacklogPage } from '../pages/BacklogPage.js';
 import { BoardPage } from '../pages/BoardPage.js';
 import { InviteAccept } from '../pages/InviteAccept.js';
 import { Login } from '../pages/Login.js';
@@ -56,11 +58,7 @@ function Home(): ReactNode {
   const last = readLastBoard(state.status === 'signed-in' ? state.user.id : undefined);
   const target = open.find((b) => b.key === last) ?? open[0];
   if (target) return <Navigate to={`/b/${encodeURIComponent(target.key)}`} replace />;
-  return (
-    <Page title="Create your first board">
-      <p>You are not on a board yet. Boards you create or are invited to appear here.</p>
-    </Page>
-  );
+  return <CreateFirstBoard />;
 }
 
 function Settings(): ReactNode {
@@ -93,6 +91,7 @@ export function AppRoutes(): ReactNode {
       <Route path="/" element={<Home />} />
       <Route path="/login" element={<Login />} />
       <Route path="/setup" element={<Setup />} />
+      <Route path="/boards/new" element={<NewBoardPage />} />
       <Route path="/invite/:token" element={<InviteAccept />} />
       <Route path="/reset/:token" element={<ResetPassword />} />
       <Route path="/settings/:tab" element={<Settings />} />

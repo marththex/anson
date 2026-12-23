@@ -317,3 +317,117 @@ main:focus {
 .notice-warning {
   font-weight: bold;
 }
+
+.backlog-section {
+  margin-block: 1rem;
+}
+
+.backlog-section h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.section-totals {
+  margin: 0.25rem 0;
+  color: var(--muted);
+}
+
+.backlog-list {
+  list-style: none;
+  counter-reset: backlog-row;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.backlog-row::before {
+  counter-increment: backlog-row;
+  content: counter(backlog-row) '.';
+  color: var(--muted);
+}
+
+.filter-hint {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.backlog-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+}
+
+.backlog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+
+.rank-menu {
+  position: relative;
+}
+
+.rank-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-top: 0.25rem;
+}
+
+.rank-actions[hidden] {
+  display: none;
+}
+
+.add-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: end;
+  margin-top: 0.5rem;
+}
+
+.add-item label {
+  display: grid;
+  gap: 0.125rem;
+}
+
+.create-board-form {
+  display: grid;
+  gap: 1rem;
+  max-width: 40rem;
+}
+
+.create-board-form .check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-right: 1rem;
+}
+
+.column-editor {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0;
+  list-style-position: inside;
+}
+
+.column-editor > li {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 0.5rem;
+  align-items: end;
+}
+
+.column-actions,
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}

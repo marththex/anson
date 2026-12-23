@@ -19,7 +19,14 @@ import {
   usernameOk,
 } from '../components/FormParts.js';
 import type { FieldProblem } from '../components/FormParts.js';
-import { StepHeading, WizardProgress, visibleStep } from '../features/wizard/WizardSteps.js';
+import { Wizard } from '../features/wizard/Wizard.js';
+import { pickWizardBoard, readWizardBoard } from '../features/wizard/wizardBoard.js';
+import {
+  StepHeading,
+  WizardProgress,
+  knownSteps,
+  visibleStep,
+} from '../features/wizard/WizardSteps.js';
 import { SetupComplete } from './SetupComplete.js';
 import type { WizardState } from '../../shared/wizard.js';
 
@@ -50,6 +57,8 @@ type Phase =
   | { kind: 'error' }
   | { kind: 'form' }
   | { kind: 'redirect' }
+  | { kind: 'wizard'; done: string[]; skipped: string[]; boardKey?: string | undefined }
+  | { kind: 'to-board'; key: string }
   | { kind: 'no-session' }
   | { kind: 'complete'; displayName?: string | undefined };
 
@@ -70,6 +79,7 @@ export function Setup(): ReactNode {
   const [attempt, setAttempt] = useState(0);
   const authStatus = state.status;
   const role = state.status === 'signed-in' ? state.user.role : undefined;
+  const userId = state.status === 'signed-in' ? state.user.id : undefined;
   const signedInName = state.status === 'signed-in' ? state.user.displayName : undefined;
 
   useEffect(() => {
@@ -98,22 +108,74 @@ export function Setup(): ReactNode {
         setPhase(wizard.error.code === 'forbidden' ? { kind: 'redirect' } : { kind: 'error' });
         return;
       }
-      const step = visibleStep(wizard.value.done, wizard.value.skipped);
-      setPhase(
-        step === 'complete'
-          ? { kind: 'complete', displayName: signedInName }
-          : { kind: 'redirect' },
+      const done = knownSteps(wizard.value.done);
+      const skipped = knownSteps(wizard.value.skipped);
+      const step = visibleStep(done, skipped);
+      // Steps 3 and 4 need the board that step 3 made; read it back from the board list.
+      const boards = await api.get<{ items: Array<{ key: string; archived: boolean }> }>(
+        '/api/boards',
+        controller.signal,
       );
+      if (stale()) return;
+      if (!boards.ok) {
+        // A failed read is not "no board": offer a retry instead of guessing.
+        setPhase({ kind: 'error' });
+        return;
+      }
+      const boardKey = pickWizardBoard(boards.value.items, readWizardBoard(userId));
+      if (step === 'complete') {
+        setPhase(
+          boardKey !== undefined
+            ? { kind: 'to-board', key: boardKey }
+            : { kind: 'complete', displayName: signedInName },
+        );
+      } else if (step === 'invite' && boardKey === undefined) {
+        // The board is gone from the list: offer step 3 again.
+        setPhase({ kind: 'wizard', done: done.filter((s) => s !== 'board'), skipped });
+      } else if (step === 'board' && boardKey !== undefined) {
+        // A board exists but step 3 was never saved: never offer a second one. Save it and go on.
+        const saved = await api.request<WizardState>('PUT', '/api/setup/wizard', {
+          body: { done: [...done, 'board'], skipped },
+          signal: controller.signal,
+        });
+        if (stale()) return;
+        setPhase({
+          kind: 'wizard',
+          done: saved.ok ? knownSteps(saved.value.done) : [...done, 'board'],
+          skipped: saved.ok ? knownSteps(saved.value.skipped) : skipped,
+          boardKey,
+        });
+      } else {
+        setPhase({ kind: 'wizard', done, skipped, boardKey });
+      }
     };
     run().catch(() => {
       // Aborted on unmount or input change: ignore. Anything else (a malformed 200) is an error.
       if (!stale()) setPhase({ kind: 'error' });
     });
     return () => controller.abort();
-  }, [phase.kind, authStatus, role, signedInName, attempt]);
+  }, [phase.kind, authStatus, role, signedInName, userId, attempt]);
 
   if (phase.kind === 'loading') return <p role="status">Loading</p>;
   if (phase.kind === 'redirect') return <Navigate to="/login" replace />;
+  if (phase.kind === 'to-board') {
+    return <Navigate to={`/b/${encodeURIComponent(phase.key)}/board`} replace />;
+  }
+  if (phase.kind === 'wizard') {
+    return (
+      <Wizard
+        initial={{ done: phase.done, skipped: phase.skipped }}
+        boardKey={phase.boardKey}
+        onFinished={(key) =>
+          setPhase(
+            key !== undefined
+              ? { kind: 'to-board', key }
+              : { kind: 'complete', displayName: signedInName },
+          )
+        }
+      />
+    );
+  }
   if (phase.kind === 'error') {
     return (
       <section>
@@ -207,7 +269,7 @@ function AdminStep({ onCreated }: { onCreated: (phase: Phase) => void }): ReactN
       onCreated(
         step === 'complete'
           ? { kind: 'complete', displayName: created.user.displayName ?? displayName }
-          : { kind: 'redirect' },
+          : { kind: 'wizard', done: created.wizard.done, skipped: created.wizard.skipped },
       );
       return;
     }

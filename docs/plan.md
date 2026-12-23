@@ -772,6 +772,8 @@ Commands, in order (all must pass):
   - Planning panel for a planned sprint shows per-person days off and focus factor inputs with available days, capacity days and team total; sprint goal editable until completion and shown on Board.
   - Native `<dialog>` for create sprint, start sprint (empty sprint needs explicit confirm) and complete sprint (per-item carry-over choices, default next sprint) with focus trap and Escape handling.
   - Tests: capacity arithmetic displayed matches the shared domain function, carry-over payload, errors for overlapping dates.
+  - Carry-over from the P2-21 review: each Backlog sprint section header shows team capacity days next to the points total (REQ-UI-04 #3, design 16.5), from the sprint detail capacity or the members capacity read.
+  - Carry-over from the P2-21 review: after Clear filters on the Backlog, keyboard focus moves to the Search field instead of falling to the page body.
 - Verify: `npm test -- src/web/features/backlog/PlanningPanel`.
 
 ### P2-23 · Item drawer: fields, criteria, links, comments, history, conflicts
@@ -786,6 +788,7 @@ Commands, in order (all must pass):
   - Focus returns to the opener on close; Escape closes; Viewer sees read-only fields; tests cover blur save, conflict choice, criteria keyboard use and history paging.
   - Carry-over from the P2-09 review: archiving an item with active descendants (any type, not only Epics) shows the 409 as a choice to archive with its children (`archiveChildren: true`); unarchive offers to restore children archived with it; component tests cover both.
   - Carry-over from the P2-12 review: the history tab offers Undo only for events whose `undoable` is true and that have no live undo; it never offers undo for `sprint.startReverted`/`sprint.completionReverted`; undo is requested per original event (a multi-event command is undone through its primary event), and `undo_conflict` reasons are shown as plain text.
+  - Carry-over from the P2-21 review: archiving a parent that has active children offers the children choice (archive the children too, or keep them) wherever Archive appears: the item drawer and the Backlog row action (which currently points people to the item page).
 - Verify: `npm test -- src/web/features/item`.
 
 ### P2-24 · Create-board form and wizard steps 3 and 4
@@ -812,6 +815,7 @@ Commands, in order (all must pass):
   - Members tab: list with roles, role select, remove, board invite link creation (shown once), last-owner error text; tabs hidden or read-only for roles that cannot use them; Account, Users, Models, Voice tabs appear for the right roles.
   - Tests cover role gating, last-owner message, column archive with move-to.
   - Carry-over from the P2-07 review: the invite page (`InviteAccept.tsx`) reads `invite.board` from the preview; a signed-in user opening a board invite sees the board name and role and joins through `POST /api/invites/:token/join` (never creating a second account); 409 and 410 are shown as plain messages; Owners can create and revoke board invites in the Members tab. Component tests cover each path.
+  - Carry-over from the P2-24 review: the CreateBoardForm announcement tests use fake timers (jest.useFakeTimers with userEvent advanceTimers) instead of waiting out the real 2 s Announcer coalescing; the anson.wizardBoard sessionStorage entry is cleared when the wizard finishes and on sign-out.
 - Verify: `npm test -- src/web/features/settings`.
 
 ### P2-26 · Playwright specs: Board, Backlog, item drawer, live updates, accessibility

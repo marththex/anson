@@ -4,6 +4,8 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { fakeResponse } from '../api/fakeResponse.js';
 import { api } from '../api/client.js';
 import { AuthProvider } from '../app/auth.js';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { createQueryClient } from '../api/query.js';
 import { Announcer } from '../components/Announcer.js';
 import { Setup } from './Setup.js';
 import { Login } from './Login.js';
@@ -28,7 +30,15 @@ const post = 'POST /api/setup/admin';
 function setupRoutes() {
   return (
     <>
-      <Route path="/setup" element={<Setup />} />
+      <Route
+        path="/setup"
+        element={
+          <QueryClientProvider client={createQueryClient({ retry: false })}>
+            <Setup />
+          </QueryClientProvider>
+        }
+      />
+      <Route path="/b/:key/board" element={<p>Board page</p>} />
       <Route path="/login" element={<Login />} />
     </>
   );
@@ -46,23 +56,15 @@ async function fill(user: ReturnType<typeof userEvent.setup>, code = 'ABCD-1234'
 }
 
 describe('Setup', () => {
-  it('creates the admin and shows Setup complete with links', async () => {
+  it('creates the admin and moves to the board step', async () => {
     const user = userEvent.setup();
     const calls = renderSetup({ 'GET /api/setup/status': () => needs(true), [post]: created });
-    expect(await screen.findByText('Step 1 of 1: Create the admin account')).toBeInTheDocument();
+    expect(await screen.findByText('Step 1 of 3: Create the admin account')).toBeInTheDocument();
     await fill(user);
     await user.click(screen.getByRole('button', { name: 'Create admin account' }));
-    const heading = await screen.findByRole('heading', { name: 'Setup complete' });
+    const heading = await screen.findByRole('heading', { name: 'Create the first board' });
     await waitFor(() => expect(heading).toHaveFocus());
-    expect(screen.getByText(/signed in as Ada Admin/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Account settings' })).toHaveAttribute(
-      'href',
-      '/settings/account',
-    );
-    expect(screen.getByRole('link', { name: 'Users and invites' })).toHaveAttribute(
-      'href',
-      '/settings/users',
-    );
+    expect(screen.getByText('Step 2 of 3: Create the first board')).toBeInTheDocument();
     expect(bodyOf(calls, '/api/setup/admin')).toEqual({
       code: 'ABCD-1234',
       displayName: 'Ada Admin',
@@ -77,7 +79,7 @@ describe('Setup', () => {
     renderSetup({ 'GET /api/setup/status': () => needs(true), [post]: created });
     await fill(user);
     await user.click(screen.getByRole('button', { name: 'Create admin account' }));
-    await screen.findByRole('heading', { name: 'Setup complete' });
+    await screen.findByRole('heading', { name: 'Create the first board' });
     expect(setItem).not.toHaveBeenCalled();
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);
@@ -115,7 +117,7 @@ describe('Setup', () => {
     });
     await fill(user);
     await user.click(screen.getByRole('button', { name: 'Create admin account' }));
-    await screen.findByRole('heading', { name: 'Setup complete' });
+    await screen.findByRole('heading', { name: 'Create the first board' });
     await api.request('PUT', '/api/probe', { body: {} });
     const probe = calls().find((c) => c[0] === '/api/probe');
     expect((probe?.[1]?.headers as Record<string, string>)['X-CSRF-Token']).toBe('fresh-token');
@@ -213,12 +215,13 @@ describe('Setup', () => {
     renderSetup({
       'GET /api/auth/session': adminSession,
       'GET /api/setup/status': () => needs(false),
-      'GET /api/setup/wizard': () => wizard('model', ['admin']),
+      'GET /api/setup/wizard': () => wizard('board', ['admin']),
+      'GET /api/boards': () => fakeResponse({ items: [] }),
     });
-    const heading = await screen.findByRole('heading', { name: 'Setup complete' });
+    const heading = await screen.findByRole('heading', { name: 'Create the first board' });
     expect(heading).toHaveFocus();
     const progress = screen.getByRole('navigation', { name: 'Setup progress' });
-    expect(within(progress).getByText('All 1 step is done')).toBeInTheDocument();
+    expect(within(progress).getByText('Step 2 of 3: Create the first board')).toBeInTheDocument();
     expect(within(progress).getByText('Create the admin account (done)')).toBeInTheDocument();
   });
 

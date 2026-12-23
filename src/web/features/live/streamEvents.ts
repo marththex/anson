@@ -26,6 +26,14 @@ export function isBoardFrameData(value: unknown): value is BoardFrameData {
   return typeof v.id === 'number' && typeof v.type === 'string';
 }
 
+/** Item events that change which column a card is in (WIP counts read them). */
+const COLUMN_CHANGING_ITEM_EVENTS: ReadonlySet<string> = new Set([
+  'item.created',
+  'item.moved',
+  'item.archived',
+  'item.unarchived',
+]);
+
 /** Query-key prefixes to invalidate for one event type. Unknown types refresh the whole board. */
 export function invalidationsFor(boardKey: string, type: string): QueryKey[] {
   const k = queryKeys;
@@ -34,7 +42,12 @@ export function invalidationsFor(boardKey: string, type: string): QueryKey[] {
   switch (prefix) {
     case 'item':
       // Moves and sprint changes also change sprint totals and the status bar.
-      return [...itemReads, k.events(boardKey), k.sprints(boardKey)];
+      return [
+        ...itemReads,
+        k.events(boardKey),
+        k.sprints(boardKey),
+        ...(COLUMN_CHANGING_ITEM_EVENTS.has(type) ? [k.wip(boardKey)] : []),
+      ];
     case 'comment':
       return [k.itemDetails(boardKey), k.history(boardKey), k.events(boardKey)];
     case 'sprint':
@@ -54,7 +67,13 @@ export function invalidationsFor(boardKey: string, type: string): QueryKey[] {
         // The switcher shows the name and archived flag.
         return [k.boardsAll, k.view(boardKey), ...itemReads, k.events(boardKey)];
       }
-      return [k.view(boardKey), ...itemReads, k.events(boardKey)];
+      // Column changes (created, renamed, reordered, archived, rebalanced) also move WIP counts.
+      return [
+        k.view(boardKey),
+        ...itemReads,
+        k.events(boardKey),
+        ...(type.startsWith('board.column') ? [k.wip(boardKey)] : []),
+      ];
     case 'member':
       return [k.members(boardKey), k.view(boardKey), k.events(boardKey)];
     default:
@@ -104,8 +123,18 @@ function findItem(client: QueryClient, boardKey: string, itemId: string): Cached
   for (const query of queries) {
     const data = query.state.data;
     if (typeof data !== 'object' || data === null) continue;
-    const record = data as { items?: unknown; item?: unknown };
-    const list = Array.isArray(record.items) ? record.items : record.item ? [record.item] : [];
+    const record = data as { items?: unknown; item?: unknown; pages?: unknown };
+    // A list (`items`), a detail (`item`) or an infinite list (`pages[].items`, the Backlog).
+    const pageItems = Array.isArray(record.pages)
+      ? (record.pages as { items?: unknown }[]).flatMap((page) =>
+          page && Array.isArray(page.items) ? (page.items as unknown[]) : [],
+        )
+      : [];
+    const list = Array.isArray(record.items)
+      ? record.items
+      : record.item
+        ? [record.item]
+        : pageItems;
     for (const candidate of list as CachedItem[]) {
       if (candidate && candidate.id === itemId) return candidate;
     }

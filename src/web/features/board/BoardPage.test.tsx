@@ -10,6 +10,8 @@ import { BoardProvider } from '../../app/boardContext.js';
 import { Announcer } from '../../components/Announcer.js';
 import { BoardPage } from '../../pages/BoardPage.js';
 import { FakeEventSource } from '../live/streamFakes.js';
+import { queryKeys } from '../live/queryKeys.js';
+import { invalidationsFor } from '../live/streamEvents.js';
 import { applyMove, dropTargetFor } from './boardItems.js';
 import type { BoardItem } from './boardItems.js';
 
@@ -51,13 +53,29 @@ interface Setup {
   backlog?: BoardItem[];
   /** Fake the 200-card page limit of the sprint list. */
   nextCursor?: string;
+  /** Lists keep the old state until the returned commit() runs (the server applies late). */
+  holdList?: boolean;
+  /** After commit() list reads never answer, so only the move response can fix the cache. */
+  hangAfterCommit?: boolean;
+  /** After this many WIP reads, the next ones fail ("fail") or never answer ("hang"). */
+  wipAfter?: { reads: number; mode: 'fail' | 'hang' };
+  /** Make the WIP read fail. */
+  wipFails?: boolean;
+  /** Pages of the WIP read: each call returns the next. */
+  wipPages?: { items: BoardItem[]; nextCursor: string | null }[];
 }
 
-function install(setup: Setup = {}): { posts: unknown[]; lists: () => number; wips: () => number } {
+function install(setup: Setup = {}): {
+  posts: unknown[];
+  lists: () => number;
+  wips: () => number;
+  commit: () => void;
+} {
   const posts: unknown[] = [];
   let listCalls = 0;
   let wipCalls = 0;
   let moved = false;
+  let committed = false;
   const base = setup.items ?? [item(1, 'c1'), item(2, 'c2'), item(3, 'c2'), item(4, 'c3')];
   globalThis.fetch = jest.fn((url: string, init?: RequestInit) => {
     if (url === '/api/auth/session') {
@@ -79,16 +97,32 @@ function install(setup: Setup = {}): { posts: unknown[]; lists: () => number; wi
     }
     if (url.startsWith('/api/boards/ANS/items?')) {
       const params = new URL(url, 'http://x').searchParams;
-      const items = moved && setup.listAfterMove ? setup.listAfterMove : base;
+      const applied = setup.holdList ? committed : moved;
+      const items = applied && setup.listAfterMove ? setup.listAfterMove : base;
       const ids = params.get('column')?.split(',');
       if (ids) {
         wipCalls += 1;
+        if (setup.wipAfter && wipCalls > setup.wipAfter.reads) {
+          if (setup.wipAfter.mode === 'hang') return new Promise<Response>(() => undefined);
+          return Promise.resolve(
+            fakeResponse({ error: { code: 'internal', message: 'Boom' } }, 500),
+          );
+        }
+        if (setup.wipFails)
+          return Promise.resolve(
+            fakeResponse({ error: { code: 'internal', message: 'Boom' } }, 500),
+          );
+        if (setup.wipPages) {
+          const page = setup.wipPages[Math.min(wipCalls, setup.wipPages.length) - 1];
+          return Promise.resolve(fakeResponse(page));
+        }
         const all = [...items, ...(setup.backlog ?? [])];
         return Promise.resolve(
           fakeResponse({ items: all.filter((i) => ids.includes(i.columnId)), nextCursor: null }),
         );
       }
       listCalls += 1;
+      if (setup.hangAfterCommit && committed) return new Promise<Response>(() => undefined);
       return Promise.resolve(fakeResponse({ items, nextCursor: setup.nextCursor ?? null }));
     }
     if (url === '/api/boards/ANS/commands/item.move' && init?.method === 'POST') {
@@ -105,7 +139,14 @@ function install(setup: Setup = {}): { posts: unknown[]; lists: () => number; wi
     }
     return Promise.resolve(fakeResponse({ error: { code: 'not_found', message: 'No' } }, 404));
   }) as unknown as typeof fetch;
-  return { posts, lists: () => listCalls, wips: () => wipCalls };
+  return {
+    posts,
+    lists: () => listCalls,
+    wips: () => wipCalls,
+    commit: () => {
+      committed = true;
+    },
+  };
 }
 
 function Where(): ReactNode {
@@ -440,6 +481,129 @@ describe('board page', () => {
       }),
     );
     await screen.findByText('ANS-1 moved to Done.');
+  });
+
+  it('patches the moved card on success even when a stale refetch put it back in its old column', async () => {
+    let release: (r: Response) => void = () => undefined;
+    const { lists, commit } = install({
+      command: () => new Promise<Response>((resolve) => (release = resolve)),
+      holdList: true,
+      hangAfterCommit: true,
+    });
+    renderBoard();
+    await moveCard('ANS-1', 'Done');
+    const calls = lists();
+    act(() =>
+      FakeEventSource.instances[0]?.emit('board', {
+        id: 1,
+        type: 'item.updated',
+        entityType: 'item',
+        entityId: 'i2',
+        itemId: 'i2',
+        entityVersion: 2,
+        actorType: 'user',
+        actorId: 'other',
+      }),
+    );
+    await waitFor(() => expect(lists()).toBeGreaterThan(calls));
+    await new Promise((r) => setTimeout(r, 20));
+    // The server applies the move only now; the refetch that landed meanwhile showed To Do.
+    commit();
+    release(
+      fakeResponse({
+        status: 'applied',
+        value: { itemId: 'i1', version: 2, columnId: 'c3', rank: 'a1', wipWarning: null },
+      }),
+    );
+    await screen.findByText('ANS-1 moved to Done.');
+    expect(within(column('Done')).getByRole('link', { name: /ANS-1/ })).toBeInTheDocument();
+    expect(within(column('To Do')).queryByRole('link', { name: /ANS-1/ })).not.toBeInTheDocument();
+  });
+
+  it('drops the pending focus target when the moved card is not on the page', async () => {
+    let release: (r: Response) => void = () => undefined;
+    const { commit } = install({
+      command: () => new Promise<Response>((resolve) => (release = resolve)),
+      holdList: true,
+      listAfterMove: [item(2, 'c2'), item(3, 'c2'), item(4, 'c3')],
+    });
+    renderBoard();
+    await moveCard('ANS-1', 'Done');
+    commit();
+    release(
+      fakeResponse({
+        status: 'applied',
+        value: { itemId: 'i1', version: 2, columnId: 'c3', rank: 'a1', wipWarning: null },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('link', { name: /ANS-1/ })).not.toBeInTheDocument(),
+    );
+    const search = screen.getByRole('searchbox', { name: 'Search' });
+    search.focus();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(search).toHaveFocus();
+  });
+
+  it('shows n or more when the WIP count passes the pages read', async () => {
+    const page = (from: number, next: string | null) => ({
+      items: Array.from({ length: 2 }, (_, i) => item(from + i, 'c2')),
+      nextCursor: next,
+    });
+    install({
+      items: [item(1, 'c2')],
+      wipPages: [page(10, 'p2'), page(20, 'p3'), page(30, 'p4'), page(40, null)],
+    });
+    renderBoard();
+    const progress = await screen.findByRole('region', { name: 'In Progress' });
+    expect(await within(progress).findByText(/WIP 6 or more of 2/)).toBeInTheDocument();
+  });
+
+  it('says so when the WIP count cannot be read', async () => {
+    install({ wipFails: true });
+    renderBoard();
+    const progress = await screen.findByRole('region', { name: 'In Progress' });
+    expect(await within(progress).findByText(/WIP count could not be read/)).toBeInTheDocument();
+  });
+
+  it('says the WIP count may be out of date when a refresh fails but old data remains', async () => {
+    install({
+      items: [item(1, 'c1'), item(2, 'c2')],
+      wipAfter: { reads: 1, mode: 'fail' },
+    });
+    renderBoard();
+    const progress = await screen.findByRole('region', { name: 'In Progress' });
+    await within(progress).findByText(/WIP 1 of 2/);
+    await moveCard('ANS-1', 'In Progress');
+    expect(
+      await within(column('In Progress')).findByText(/may be out of date/),
+    ).toBeInTheDocument();
+    expect(within(column('In Progress')).getByText(/WIP 1 of 2/)).toBeInTheDocument();
+  });
+
+  it('shows the move notice after a few seconds even if the WIP refresh hangs', async () => {
+    install({
+      items: [item(1, 'c1'), item(2, 'c2')],
+      wipAfter: { reads: 1, mode: 'hang' },
+    });
+    renderBoard();
+    await within(await screen.findByRole('region', { name: 'In Progress' })).findByText(
+      /WIP 1 of 2/,
+    );
+    await moveCard('ANS-1', 'In Progress');
+    expect(
+      await screen.findByText('ANS-1 moved to In Progress.', {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
+  }, 10000);
+
+  it('refreshes WIP counts only for column-changing frames', () => {
+    expect(invalidationsFor('ANS', 'item.updated')).not.toContainEqual(queryKeys.wip('ANS'));
+    expect(invalidationsFor('ANS', 'item.assigned')).not.toContainEqual(queryKeys.wip('ANS'));
+    for (const type of ['item.moved', 'item.created', 'item.archived', 'item.unarchived']) {
+      expect(invalidationsFor('ANS', type)).toContainEqual(queryKeys.wip('ANS'));
+    }
+    expect(invalidationsFor('ANS', 'board.columnUpdated')).toContainEqual(queryKeys.wip('ANS'));
+    expect(invalidationsFor('ANS', 'resync')).toEqual([queryKeys.boardAll('ANS')]);
   });
 
   it('counts WIP like the server: backlog cards in a column count too', async () => {

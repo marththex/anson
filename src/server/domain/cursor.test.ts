@@ -35,6 +35,14 @@ describe('cursors', () => {
     );
   });
 
+  it('ignores the order, repeats and case of list values and q', () => {
+    const a = filterHash({ type: ['bug', 'story'], label: ['b', 'a'], q: 'Pass ' });
+    expect(a).toBe(filterHash({ type: ['story', 'bug', 'bug'], label: ['a', 'b'], q: 'pass' }));
+    expect(filterHash({ type: 'story,bug' })).toBe(filterHash({ type: ['bug', 'story'] }));
+    expect(filterHash({ type: ['bug'] })).not.toBe(filterHash({ type: ['bug', 'story'] }));
+    expect(filterHash({ label: ['A'] })).not.toBe(filterHash({ label: ['a'] }));
+  });
+
   it.each([
     '',
     'not a cursor!',

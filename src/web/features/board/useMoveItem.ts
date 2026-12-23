@@ -5,6 +5,20 @@ import { queryKeys } from '../live/queryKeys.js';
 import { applyMove } from './boardItems.js';
 import type { BoardItem, ColumnInfo, ItemList, MovePosition } from './boardItems.js';
 
+/** How long the notice waits for the WIP count before it is shown anyway. */
+const WIP_WAIT_MS = 3000;
+
+function withTimeout(promise: Promise<unknown>, ms: number): Promise<unknown> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    const done = (): void => {
+      clearTimeout(timer);
+      resolve(undefined);
+    };
+    promise.then(done, done);
+  });
+}
+
 export interface MoveRequest {
   item: BoardItem;
   columnId: string;
@@ -112,8 +126,12 @@ export function useMoveItem(
       inFlight.current.delete(item.id);
       if (mounted.current) setPending(new Map(inFlight.current));
 
-      // The cached card still shows this move and the version it started from: nothing newer
-      // has landed since (a refetch replaces both).
+      // Nothing newer has landed: the cached card is still at the version this move started from
+      // (a refetch replaces it), whatever column it shows. A stale refetch that put it back in
+      // its old column must not survive the move.
+      const atStart = (): boolean =>
+        read()?.items.find((i) => i.id === item.id)?.version === item.version;
+      // The card still shows this move, for the rollback.
       const unchanged = (): boolean => {
         const cached = read()?.items.find((i) => i.id === item.id);
         return cached?.columnId === columnId && cached.version === item.version;
@@ -121,15 +139,22 @@ export function useMoveItem(
 
       if (result.ok) {
         const value = result.value.value;
-        if (value && unchanged()) {
+        if (value && atStart()) {
           patch((items) =>
-            items.map((i) =>
+            applyMove(items, item.id, target, position).map((i) =>
               i.id === item.id ? { ...i, version: value.version, rank: value.rank } : i,
             ),
           );
         }
         void queryClient.invalidateQueries({ queryKey: queryKeys.items(boardKey) });
         void queryClient.invalidateQueries({ queryKey: queryKeys.sprints(boardKey) });
+        // The column header count and the notice change together: wait for the count.
+        if (item.columnId !== columnId) {
+          await withTimeout(
+            queryClient.invalidateQueries({ queryKey: queryKeys.wip(boardKey) }),
+            WIP_WAIT_MS,
+          );
+        }
         const warning = value?.wipWarning ?? null;
         if (warning) {
           const name =

@@ -7,6 +7,8 @@ export const queryKeys = {
   view: (key: string) => ['board', key, 'view'] as const,
   members: (key: string) => ['board', key, 'members'] as const,
   items: (key: string) => ['board', key, 'items'] as const,
+  /** Per-column card counts for WIP limits. Outside `items`: only column-changing frames refresh it. */
+  wip: (key: string) => ['board', key, 'wip'] as const,
   item: (key: string, itemKey: string) => ['board', key, 'item', itemKey] as const,
   itemDetails: (key: string) => ['board', key, 'item'] as const,
   history: (key: string) => ['board', key, 'history'] as const,

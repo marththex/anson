@@ -16,6 +16,12 @@ export interface ColumnProps {
   total: number;
   /** Every unarchived card of the board in this column (the server's WIP rule); undefined while loading. */
   wipCount: number | undefined;
+  /** The count is a lower bound: more cards exist than were read. */
+  wipMore?: boolean;
+  /** The count could not be read. */
+  wipUnreadable?: boolean;
+  /** A refresh of the count failed; the count shown may be old. */
+  wipStale?: boolean;
   filtered: boolean;
   canMove: boolean;
   pending: ReadonlyMap<string, unknown>;
@@ -30,6 +36,9 @@ export function Column({
   items,
   total,
   wipCount,
+  wipMore = false,
+  wipUnreadable = false,
+  wipStale = false,
   filtered,
   canMove,
   pending,
@@ -51,10 +60,13 @@ export function Column({
           <span>
             {' '}
             {wipCount === undefined
-              ? `WIP limit ${column.wipLimit}`
-              : `WIP ${wipCount} of ${column.wipLimit}`}
+              ? wipUnreadable
+                ? `WIP limit ${column.wipLimit}. The WIP count could not be read.`
+                : `WIP limit ${column.wipLimit}`
+              : `WIP ${wipCount}${wipMore ? ' or more' : ''} of ${column.wipLimit}`}
           </span>
         )}
+        {wipStale ? <span> WIP count may be out of date.</span> : null}
         {over ? <strong className="warning-text"> over limit</strong> : null}
       </p>
       <SortableContext items={items.map((i) => i.id)} strategy={verticalListSortingStrategy}>

@@ -37,7 +37,7 @@ export function BoardSwitcher(): ReactNode {
   if (listed.length === 0) {
     return (
       <p>
-        No boards yet. <Link to="/">Create your first board</Link>
+        No boards yet. <Link to="/boards/new">Create your first board</Link>
       </p>
     );
   }
@@ -62,6 +62,7 @@ export function BoardSwitcher(): ReactNode {
           </option>
         ))}
       </select>
+      <Link to="/boards/new">New board</Link>
     </div>
   );
 }

@@ -53,18 +53,25 @@ function readSprint(value: Record<string, unknown> | null): SprintView | undefin
   };
 }
 
-const WIP_PAGES = 25;
+/** Pages read for the WIP counts; past this the header says "n or more". */
+const WIP_PAGES = 3;
+
+interface WipCounts {
+  counts: Record<string, number>;
+  /** More cards exist than were read, so each count is a lower bound. */
+  more: boolean;
+}
 
 /**
  * Cards per column for the columns with a WIP limit, counted the way the server does: every
- * unarchived item of the board in the column, whatever its sprint (REQ-BRD-05#6). Follows the
- * cursor so more than 200 cards are still counted.
+ * unarchived item of the board in the column, whatever its sprint (REQ-BRD-05#6). Reads at most
+ * WIP_PAGES pages; beyond that the counts are lower bounds (`more`).
  */
 async function loadWipCounts(
   boardKey: string,
   columnIds: readonly string[],
   signal: AbortSignal,
-): Promise<Record<string, number>> {
+): Promise<WipCounts> {
   const counts: Record<string, number> = {};
   let cursor: string | null = null;
   for (let page = 0; page < WIP_PAGES; page += 1) {
@@ -79,7 +86,7 @@ async function loadWipCounts(
     cursor = result.value.nextCursor;
     if (cursor === null) break;
   }
-  return counts;
+  return { counts, more: cursor !== null };
 }
 
 const STATE_TEXT: Record<string, string> = { active: 'Active', planned: 'Planned' };
@@ -172,7 +179,7 @@ export function BoardPage(): ReactNode {
     [columns],
   );
   const wipQuery = useQuery({
-    queryKey: [...queryKeys.items(board.key), 'wip', limited.join(',')],
+    queryKey: [...queryKeys.wip(board.key), limited.join(',')],
     queryFn: ({ signal }) => loadWipCounts(board.key, limited, signal),
     enabled: limited.length > 0,
   });
@@ -213,10 +220,17 @@ export function BoardPage(): ReactNode {
     const select = Array.from(
       document.querySelectorAll<HTMLSelectElement>('select[data-item-id]'),
     ).find((el) => el.dataset.itemId === id);
-    if (!select) return;
+    if (!select) {
+      // The card is not on this page (filtered out, archived, or gone): nothing to focus later.
+      const shown = items?.some(
+        (i) => i.id === id && matchesFilters(i, readFilters(params), myUserId),
+      );
+      if (items !== undefined && !shown) focusItem.current = undefined;
+      return;
+    }
     focusItem.current = undefined;
     if (document.activeElement === null || document.activeElement === document.body) select.focus();
-  }, [items]);
+  }, [items, params, myUserId]);
   const filters = readFilters(params);
   const filtered = hasFilters(filters);
 
@@ -312,8 +326,11 @@ export function BoardPage(): ReactNode {
                 wipCount={
                   column.wipLimit === null
                     ? 0
-                    : (wipQuery.data?.[column.id] ?? (wipQuery.data ? 0 : undefined))
+                    : (wipQuery.data?.counts[column.id] ?? (wipQuery.data ? 0 : undefined))
                 }
+                wipMore={wipQuery.data?.more === true}
+                wipUnreadable={wipQuery.data === undefined && wipQuery.isError}
+                wipStale={wipQuery.data !== undefined && wipQuery.isError}
                 filtered={filtered}
                 canMove={canMove}
                 pending={pending}
