@@ -1620,7 +1620,7 @@
       "verify": [
         "npx jest test/integration/sse"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P2-14",

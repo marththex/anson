@@ -14,6 +14,7 @@ import { registerBoardInviteRoutes } from './api/board-invites.js';
 import { registerInviteRoutes } from './api/invites.js';
 import { registerResetRoutes } from './api/resets.js';
 import { registerSetupRoutes } from './api/setup.js';
+import { registerStreamRoute } from './api/stream.js';
 import type { HealthProbe } from './api/health.js';
 import { registerSessionHook } from './auth/hook.js';
 import type { AuthService } from './auth/hook.js';
@@ -28,6 +29,7 @@ import { applyBaseSecurityHeaders, registerSecurityHeaders } from './security/he
 import { createOriginPolicy, registerHostRule } from './security/origin.js';
 import { registerRateLimit } from './security/rate-limit.js';
 import type { RateLimitOptions } from './security/rate-limit.js';
+import type { SseHub } from './sse/hub.js';
 
 export interface AppDeps {
   version: string;
@@ -55,6 +57,9 @@ export interface AppDeps {
   csrfTokenFor?: CsrfOptions['csrfTokenFor'];
   /** Rate-limit key identity and test overrides. */
   rateLimit?: RateLimitOptions;
+  /** The live-update hub (needs `auth`): serves `GET /api/boards/:key/stream` and ends every
+   * stream when the app closes. main.ts feeds it from the LISTEN bridge. Default: no stream route. */
+  sse?: SseHub;
 }
 
 const DEFAULT_PUBLIC_URL = 'http://localhost:3000';
@@ -122,6 +127,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       : {}),
   });
 
+  if (deps.sse && !deps.auth)
+    throw new Error('buildApp: `sse` needs `auth` (the stream route needs a session)');
   const onRoute = deps.onRoute;
   if (onRoute) app.addHook('onRoute', onRoute);
   app.addHook('onRequest', (request, reply, done) => {
@@ -168,6 +175,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     registerResetRoutes(app, deps.auth, links);
     registerAdminUserRoutes(app, deps.auth);
     registerAccountRoutes(app, deps.auth);
+    if (deps.sse) registerStreamRoute(app, deps.auth, deps.sse);
   }
 
   if (webRoot !== undefined) {

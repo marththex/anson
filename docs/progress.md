@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P2-13 — SSE bridge, board hub, stream endpoint
-- Last updated: 2026-12-23 (tasks done: 40/161)
+- Current task: P2-14 — REST: generic command endpoint, board and member routes, route registry guard
+- Last updated: 2026-12-23 (tasks done: 41/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

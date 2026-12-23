@@ -12,6 +12,8 @@ import { createPool } from './db/pool.js';
 import { runtimeDatabaseUrl } from './db/runtime-url.js';
 import { printSetupCode } from './logging.js';
 import { redactError } from './security/redact.js';
+import { createBridge } from './sse/bridge.js';
+import { createSseHub } from './sse/hub.js';
 import { ensureSecrets } from './security/secrets.js';
 
 type Command = 'serve' | 'migrate' | 'seed-demo';
@@ -68,6 +70,19 @@ async function serve(): Promise<void> {
   const humans = await pool.query("SELECT 1 FROM users WHERE kind = 'human' LIMIT 1");
   const setupCode = createSetupCode(humans.rows.length === 0 ? generateSetupCode() : null);
 
+  // Live updates: one LISTEN connection feeds the hub, which the stream route serves.
+  const warn = (message: string): void => {
+    process.stderr.write(`Live updates: ${message}\n`);
+  };
+  const hub = createSseHub({ pool, clock: systemClock, onProblem: warn });
+  const bridge = createBridge({
+    url,
+    onBoard: (payload) => hub.handleBoard(payload),
+    onControl: (payload) => hub.handleControl(payload),
+    onResync: () => hub.resyncAll(),
+    onProblem: warn,
+  });
+
   const app = buildApp({
     version: packageVersion(),
     health: createHealthProbe(pool, migrationsDir),
@@ -78,16 +93,19 @@ async function serve(): Promise<void> {
     allowedHosts: config.allowedHosts,
     auth: createAuth({ pool, clock: systemClock, cookieSecure: config.cookieSecure }),
     setupCode,
+    sse: hub,
   });
   const stop = (): void => {
     void app
       .close()
+      .then(() => bridge.stop())
       .then(() => pool.end())
       .then(() => process.exit(0))
       .catch(() => process.exit(1));
   };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
+  await bridge.start();
   await app.listen({ host: config.host, port: config.port });
   const printed = setupCode.reveal();
   if (printed !== undefined) printSetupCode(printed);

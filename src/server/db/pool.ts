@@ -10,7 +10,7 @@ export interface PoolOptions {
 }
 
 /** Registers the URL's password (raw and decoded) so `redact` removes it from error text. */
-function registerUrlPassword(url: string): void {
+export function registerUrlPassword(url: string): void {
   try {
     const { password } = new URL(url);
     registerSecret(password);
