@@ -12,7 +12,7 @@ import type { Result } from '../../shared/result.js';
 import type { Tx } from '../db/tx.js';
 import { doneAtChange, validateColumnArchive } from '../domain/rules.js';
 import { defineCommand } from './define.js';
-import { itemSnap } from './snap.js';
+import { doneAtSql, itemMovedPayload } from './snap.js';
 import type { NewEvent, RunContext } from './types.js';
 
 /** Most active columns a board may have: the same bound as `board.create`. */
@@ -339,11 +339,14 @@ export const columnArchive = defineCommand({
       moved = await tx.query<MovedItem>(
         `UPDATE items
             SET column_id = $3,
-                done_at = CASE $5::text WHEN 'set' THEN $4::timestamptz WHEN 'clear' THEN NULL
-                                        ELSE done_at END,
+                done_at = ${doneAtSql('$4', '$5')},
                 updated_at = $4, version = version + 1
           WHERE board_id = $1 AND column_id = $2
-          RETURNING id, version, points::text AS points, sprint_id, archived_at IS NOT NULL AS archived`,
+          RETURNING id, version, points::text AS points,
+                    (SELECT s.id FROM sprints s
+                      WHERE s.board_id = items.board_id AND s.id = items.sprint_id
+                        AND s.archived_at IS NULL) AS sprint_id,
+                    archived_at IS NOT NULL AS archived`,
         [ctx.board.id, target.id, moveTo.id, ctx.now, change],
       );
       moved.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -368,27 +371,23 @@ export const columnArchive = defineCommand({
         extra: { movedItemCount: moved.length, moveItemsTo: moveTo?.id ?? null },
       },
     });
-    for (const item of moved) {
-      events.push({
-        entityType: 'item',
-        entityId: item.id,
-        entityVersion: item.version,
-        type: 'item.moved',
-        // The column it came from is archived, so moving it back is not an undo (design 4.4).
-        undoable: false,
-        payload: {
-          before: { columnId: target.id },
-          after: { columnId: moveTo?.id ?? null },
-          snap: itemSnap({
-            group: moveTo?.statusGroup ?? null,
-            points: item.points,
-            sprintId: item.sprint_id,
-            archived: item.archived,
-            columnId: moveTo?.id ?? null,
+    if (moveTo !== null) {
+      for (const item of moved) {
+        events.push({
+          entityType: 'item',
+          entityId: item.id,
+          entityVersion: item.version,
+          type: 'item.moved',
+          // The column it came from is archived, so moving it back is not an undo (design 4.4).
+          undoable: false,
+          payload: itemMovedPayload({
+            fromColumnId: target.id,
+            to: { columnId: moveTo.id, group: moveTo.statusGroup },
+            item: { points: item.points, sprintId: item.sprint_id, archived: item.archived },
+            extra: { viaColumnArchive: true },
           }),
-          extra: { viaColumnArchive: true },
-        },
-      });
+        });
+      }
     }
     return ok({
       value: { columnId: target.id, version, movedItemCount: moved.length },

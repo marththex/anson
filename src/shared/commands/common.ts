@@ -111,11 +111,13 @@ export const LINK_TYPES = ['blocks', 'relates', 'duplicates'] as const;
 export const LinkType = z.enum(LINK_TYPES);
 export type LinkTypeName = z.infer<typeof LinkType>;
 
-/** Where to place an item: after or before another item (at most one). */
+/** Where to place an item: after or before another item, exactly one of the two (`{}` and both
+ * are refused). To put an item first or last, name the current first item in `beforeItemId` or the
+ * current last item in `afterItemId`. */
 export const Position = z
   .strictObject({ afterItemId: Id.optional(), beforeItemId: Id.optional() })
-  .refine((p) => p.afterItemId === undefined || p.beforeItemId === undefined, {
-    message: 'give afterItemId or beforeItemId, not both',
+  .refine((p) => (p.afterItemId === undefined) !== (p.beforeItemId === undefined), {
+    message: 'give exactly one of afterItemId or beforeItemId',
   });
 
 /** A calendar date `YYYY-MM-DD` that exists. */

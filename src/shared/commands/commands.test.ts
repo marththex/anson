@@ -25,12 +25,15 @@ import {
   memberAddInput,
   multilineText,
   parseInput,
+  rankRebalanceInput,
   sprintCompleteInput,
   sprintCreateInput,
   sprintSetCapacityInput,
   sprintStartInput,
   sprintUpdateInput,
   trimmedMultilineText,
+  undoEventInput,
+  undoRunInput,
 } from './index.js';
 
 const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -70,10 +73,31 @@ describe('common shapes', () => {
     expect(Criterion.safeParse({ text: 'x'.repeat(301) }).success).toBe(false);
   });
 
-  it('rejects both position anchors at once', () => {
+  it('requires exactly one position anchor', () => {
     expect(Position.safeParse({ afterItemId: id(1) }).success).toBe(true);
-    expect(Position.safeParse({}).success).toBe(true);
+    expect(Position.safeParse({ beforeItemId: id(1) }).success).toBe(true);
+    expect(Position.safeParse({}).success).toBe(false);
     expect(Position.safeParse({ afterItemId: id(1), beforeItemId: id(2) }).success).toBe(false);
+    expect(Position.safeParse({ afterItemId: id(1), top: true }).success).toBe(false);
+  });
+
+  it('refuses an empty position in item.rank, item.move and item.create', () => {
+    const ref = { itemId: id(1), expectedVersion: 1 };
+    expect(valid(itemRankInput, { ...ref, position: {} })).toBe(false);
+    expect(valid(itemRankInput, { ...ref, position: { beforeItemId: id(2) } })).toBe(true);
+    expect(valid(itemMoveInput, { ...ref, columnId: id(3), position: {} })).toBe(false);
+    expect(valid(itemCreateInput, { type: 'story', title: 'T', position: {} })).toBe(false);
+  });
+
+  it('validates rank.rebalance, undo.event and undo.run', () => {
+    expect(valid(rankRebalanceInput, {})).toBe(true);
+    expect(valid(rankRebalanceInput, { boardId: id(1) })).toBe(false);
+    expect(valid(undoEventInput, { eventId: 12 })).toBe(true);
+    expect(valid(undoEventInput, { eventId: 0 })).toBe(false);
+    expect(valid(undoEventInput, { eventId: 1.5 })).toBe(false);
+    expect(valid(undoEventInput, {})).toBe(false);
+    expect(valid(undoRunInput, { runId: id(1) })).toBe(true);
+    expect(valid(undoRunInput, { runId: 'x' })).toBe(false);
   });
 });
 

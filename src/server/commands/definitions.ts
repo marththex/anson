@@ -1,7 +1,11 @@
 import { boardArchive, boardCreate, boardRestore, boardUpdate } from './board.js';
 import { columnArchive, columnCreate, columnReorder, columnUpdate } from './columns.js';
+import { itemArchive, itemUnarchive } from './item-archive.js';
+import { itemMove, itemRank, itemSetSprint } from './item-moves.js';
 import { itemAssign, itemCreate, itemToggleCriterion, itemUpdate } from './items.js';
+import { itemLink, itemUnlink } from './links.js';
 import { memberAdd, memberRemove, memberSetRole } from './members.js';
+import { rankRebalance } from './rebalance.js';
 import type { AnyCommandDef } from './types.js';
 
 /**
@@ -25,4 +29,12 @@ export const COMMAND_DEFINITIONS: readonly AnyCommandDef[] = [
   itemUpdate,
   itemToggleCriterion,
   itemAssign,
+  itemMove,
+  itemRank,
+  itemSetSprint,
+  itemArchive,
+  itemUnarchive,
+  itemLink,
+  itemUnlink,
+  rankRebalance,
 ];

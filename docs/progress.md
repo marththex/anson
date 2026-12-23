@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P2-09 — Item commands: move, rank, sprint, archive, links, rank rebalance
-- Last updated: 2026-12-23 (tasks done: 36/161)
+- Current task: P2-10 — Comment commands and sprint planning commands
+- Last updated: 2026-12-23 (tasks done: 37/161)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

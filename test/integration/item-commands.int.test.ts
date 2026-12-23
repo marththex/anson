@@ -437,7 +437,7 @@ describe('item.create', () => {
     expect([beforeA, afterA, beforeB, afterB].every((x) => x.version === 1)).toBe(true);
   });
 
-  it('steps over equal ranks instead of failing', async () => {
+  it('places the item next to its anchor instead of failing when the neighbours have equal ranks', async () => {
     const t = await team();
     const a = await create(t, { title: 'A' });
     const b = await create(t, { title: 'B' });
@@ -447,9 +447,13 @@ describe('item.create', () => {
     );
     const x = await create(t, { title: 'X', position: { afterItemId: a.itemId } });
     const y = await create(t, { title: 'Y', position: { beforeItemId: b.itemId } });
-    const [ra, rb, rx, ry] = await Promise.all([a, b, x, y].map((i) => itemRow(i.itemId)));
-    expect(rx!.rank > ra!.rank && rx!.rank > rb!.rank).toBe(true);
-    expect(ry!.rank < ra!.rank && ry!.rank < rb!.rank).toBe(true);
+    const order = await rows<{ id: string; rank: string }>(
+      'select id, rank from items where board_id = $1 order by rank collate "C", id',
+      [t.id],
+    );
+    const ids = order.map((o) => o.id);
+    expect(ids.indexOf(x.itemId)).toBe(ids.indexOf(a.itemId) + 1);
+    expect(ids.indexOf(y.itemId)).toBe(ids.indexOf(b.itemId) - 1);
   });
 
   it('answers not_found for a position item of another board and refuses both neighbours', async () => {

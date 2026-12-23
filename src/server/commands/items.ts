@@ -9,13 +9,15 @@ import {
 } from '../../shared/commands/items.js';
 import type { ItemCreateInput } from '../../shared/commands/items.js';
 import { commandError } from '../../shared/errors.js';
-import { compareRanked, rankBetween } from '../../shared/rank.js';
+import { compareRanked } from '../../shared/rank.js';
 import { err, ok } from '../../shared/result.js';
 import type { Result } from '../../shared/result.js';
 import type { Tx } from '../db/tx.js';
 import { itemKey } from '../domain/keys.js';
 import { doneAtChange, validateParent } from '../domain/rules.js';
 import { defineCommand } from './define.js';
+import { placeRank, ranksRebalancedEvent } from './rebalance.js';
+import type { PlacedRank, RankTarget } from './rebalance.js';
 import { itemSnap } from './snap.js';
 import type { NewEvent, RunContext } from './types.js';
 
@@ -95,7 +97,9 @@ const toRecord = (r: ItemSqlRow): ItemRecord => ({
 });
 
 /** Loads and locks (`FOR NO KEY UPDATE`, id order, the fixed order of design 4.2) the items of
- * this board with the given ids. An id of another board is simply absent from the result. */
+ * this board with the given ids. An id of another board is simply absent from the result. A sprint
+ * with `archived_at` set counts as no sprint: `sprintId` is null and `sprintState` is null (every
+ * read of an item's sprint must do the same, so an archived sprint never shows up). */
 export async function loadItems(
   tx: Tx,
   boardId: string,
@@ -104,12 +108,15 @@ export async function loadItems(
   const unique = [...new Set(ids)];
   const rows = await tx.query<ItemSqlRow>(
     `SELECT i.id, i.type, i.key, i.title, i.description, i.criteria, i.points::text AS points,
-            i.priority, i.assignee_id, i.labels, i.sprint_id, i.parent_id, i.column_id, i.rank,
+            i.priority, i.assignee_id, i.labels,
+            CASE WHEN s.id IS NULL THEN NULL ELSE i.sprint_id END AS sprint_id,
+            i.parent_id, i.column_id, i.rank,
             i.blocked_reason, i.archived_at IS NOT NULL AS archived, i.version,
             c.status_group, s.state AS sprint_state
        FROM items i
        JOIN columns c ON c.board_id = i.board_id AND c.id = i.column_id
-       LEFT JOIN sprints s ON s.board_id = i.board_id AND s.id = i.sprint_id
+       LEFT JOIN sprints s
+         ON s.board_id = i.board_id AND s.id = i.sprint_id AND s.archived_at IS NULL
       WHERE i.board_id = $1 AND i.id = ANY($2::uuid[])
       ORDER BY i.id
         FOR NO KEY UPDATE OF i`,
@@ -137,14 +144,14 @@ export const itemView = (i: ItemRecord): Record<string, unknown> => ({
   version: i.version,
 });
 
-const itemNotFound = (): Result<never> => err(commandError('not_found', 'Item not found.'));
+export const itemNotFound = (): Result<never> => err(commandError('not_found', 'Item not found.'));
 
-const fieldError = (path: string, message: string): Result<never> =>
+export const fieldError = (path: string, message: string): Result<never> =>
   err(commandError('validation_failed', 'Invalid input.', { fields: [{ path, message }] }));
 
-/** Constraints these commands may hit when a referenced row is not what it seemed. The commands
- * check every reference first, so these are a second line of defence. */
-const constraintErrors = {
+/** Constraints the item commands may hit when a referenced row is not what it seemed. The
+ * commands check every reference first, so these are a second line of defence. */
+export const ITEM_CONSTRAINT_ERRORS = {
   items_parent_fkey: 'invalid_parent',
   items_sprint_fkey: 'invalid_parent',
   items_column_fkey: 'invalid_parent',
@@ -224,39 +231,24 @@ interface CreateState {
   anchor: ItemRecord | null;
 }
 
-/** The rank of a new item: last in the board, or next to `anchor`. Ranks are one board-wide order
- * (design 3.4), so "after X" is between X and the item that follows X in the whole board. Equal
- * ranks (only manual edits make them) are stepped over, never an error: the new key goes after the
- * whole tie group, or before it for `beforeItemId`. A long key is the rebalance job's concern. */
+/** The rank of a new item: last in the board, or next to `anchor`, by the same `placeRank` that
+ * moves use. Ranks are one board-wide order (design 3.4), so "after X" is between X and the item
+ * that follows X in the whole board. If the neighbours hold equal keys, or the new key would pass
+ * 64 characters (400 inserts at one anchor do), the board is renumbered first and the number of
+ * items touched comes back for the `board.ranksRebalanced` event. */
 async function newItemRank(
   tx: Tx,
   boardId: string,
   input: ItemCreateInput,
   anchor: ItemRecord | null,
-): Promise<string> {
-  const pick = async (sql: string, params: unknown[]): Promise<string | null> =>
-    (await tx.query<{ rank: string }>(sql, params))[0]?.rank ?? null;
-  if (anchor === null || input.position === undefined) {
-    const last = await pick(
-      'SELECT rank FROM items WHERE board_id = $1 ORDER BY rank DESC, id DESC LIMIT 1',
-      [boardId],
-    );
-    return rankBetween(last, null);
-  }
-  if (input.position.beforeItemId !== undefined) {
-    const prev = await pick(
-      `SELECT rank FROM items WHERE board_id = $1 AND rank < $2::text COLLATE "C"
-        ORDER BY rank DESC LIMIT 1`,
-      [boardId, anchor.rank],
-    );
-    return rankBetween(prev, anchor.rank);
-  }
-  const next = await pick(
-    `SELECT rank FROM items WHERE board_id = $1 AND rank > $2::text COLLATE "C"
-      ORDER BY rank LIMIT 1`,
-    [boardId, anchor.rank],
-  );
-  return rankBetween(anchor.rank, next);
+): Promise<PlacedRank> {
+  const target: RankTarget =
+    anchor === null || input.position === undefined
+      ? { kind: 'end' }
+      : { kind: input.position.beforeItemId === undefined ? 'after' : 'before', itemId: anchor.id };
+  const placed = await placeRank(tx, boardId, target, null);
+  if (placed === null) throw new Error('a new item cannot already be in place');
+  return placed;
 }
 
 /**
@@ -278,7 +270,7 @@ export const itemCreate = defineCommand({
   ansonAllowed: true,
   versionOf: null,
   lockUserIds: (input) => (input.assigneeId === undefined ? [] : [input.assigneeId]),
-  constraintErrors,
+  constraintErrors: ITEM_CONSTRAINT_ERRORS,
   actionTypes: (input, state: CreateState): AutonomyActionType[] => [
     input.type === 'task' ? 'create_task' : 'draft_story',
     ...(state.sprint?.state === 'active' ? (['change_scope_active'] as const) : []),
@@ -342,7 +334,7 @@ export const itemCreate = defineCommand({
     const criteria = resolveCriteria(input.criteria ?? [], [], 'criteria');
     if (!criteria.ok) return criteria;
 
-    const rank = await newItemRank(tx, boardId, input, state.anchor);
+    const placed = await newItemRank(tx, boardId, input, state.anchor);
     const counter = await tx.query<{ number: number }>(
       `UPDATE board_state SET next_item_number = next_item_number + 1, updated_at = $2
         WHERE board_id = $1 RETURNING next_item_number - 1 AS number`,
@@ -385,7 +377,7 @@ export const itemCreate = defineCommand({
         values.sprintId,
         values.parentId,
         values.columnId,
-        rank,
+        placed.rank,
         doneAtChange('todo', state.column.group) === 'set' ? ctx.now : null,
         ctx.actorUserId,
         ctx.now,
@@ -415,6 +407,7 @@ export const itemCreate = defineCommand({
             }),
           },
         },
+        ...(placed.rebalanced > 0 ? [ranksRebalancedEvent(boardId, placed.rebalanced)] : []),
       ],
     });
   },
@@ -424,25 +417,25 @@ export const itemCreate = defineCommand({
 // item.update, item.toggleCriterion, item.assign
 // ---------------------------------------------------------------------------------------------
 
-interface ItemState {
+export interface ItemState {
   item: ItemRecord;
   parent: ItemRecord | null;
 }
 
-const itemVersion = (input: { expectedVersion: number }, state: ItemState) => ({
+export const itemVersion = (input: { expectedVersion: number }, state: { item: ItemRecord }) => ({
   expected: input.expectedVersion,
   actual: state.item.version,
   current: itemView(state.item),
 });
 
-const archivedItem = (): Result<never> =>
-  err(commandError('invalid_state', 'An archived item cannot be edited. Unarchive it first.'));
+export const archivedItem = (): Result<never> =>
+  err(commandError('invalid_state', 'An archived item cannot be changed. Unarchive it first.'));
 
-const noChange = (item: ItemRecord) =>
+export const noChange = (item: ItemRecord) =>
   ok({ value: { itemId: item.id, version: item.version }, events: [] as NewEvent[] });
 
 /** Bumps the version and `updated_at` of an item and returns the new version. */
-async function touch(
+export async function touch(
   tx: Tx,
   boardId: string,
   item: ItemRecord,
@@ -475,7 +468,7 @@ export const itemUpdate = defineCommand({
   input: itemUpdateInput,
   minRole: 'member',
   ansonAllowed: true,
-  constraintErrors,
+  constraintErrors: ITEM_CONSTRAINT_ERRORS,
   actionTypes: (input, state: ItemState): AutonomyActionType[] => {
     const c = input.changes;
     const out: AutonomyActionType[] = [];
