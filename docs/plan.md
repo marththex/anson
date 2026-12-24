@@ -1049,6 +1049,7 @@ Commands, in order (all must pass):
   - D4-M1 test: the fake server mimics Ollama (`window/2 + 2` when truncating); a fake with a 16,384 window and a setting of 32,768 stores a value between 12,000 and 16,384 (the 50% step), not 8,194; a fake whose window equals the setting passes on the first call (the probe is made at `window - margin`).
   - D4-L3: the margin is `max(256, 3% of the window)` and the pass threshold stays 90%; D4-L1: `usage.input` is used as reported. A passing probe, or a change of provider, model or `context_window`, clears a stale `detected_context`.
   - No call leaves the fake server; nothing logs prompts, secrets or responses (only timings and pass flags).
+  - Carry-over from P3-01 review: the stored `detected_context` is the prompt size actually sent in the first passing step-down probe (the true lower bound), and design 9.7 item 5 and 7.5 say so; `contextProbe` gains `detected?: number` (and the step reached) so the UI shows it; when no step passes the result is `ok:false` with the "under 25% of the setting" warning and an older stored `detected_context` is cleared (or design states why it is kept); the warning text in design 9.7 and this task agree on whether a suggested `context_window` number is shown.
 - Verify: `npm test -- src/server/providers/test-connection src/server/providers/probe`.
 
 ### P3-11 · Provider and tier admin service and API
@@ -2352,6 +2353,7 @@ Commands, in order (all must pass):
   - One spec visits Home (with chat, a chart card, proposals), Board, Backlog (with the planning panel and drawer), Retro (open and closed), Settings (every tab the Admin can see), and the public screens `/setup`, `/login`, invite and reset, in light and dark themes, and runs axe with zero serious or critical violations.
   - A focus helper walks the Tab order on each page and asserts visible focus (computed 2 px outline with at least 3:1 contrast against neighbours) and no keyboard trap; reduced-motion emulation disables transitions; screenshots for every page are saved to `.agents/screenshots/a11y-*.png` for the checking agent to review.
   - Any violation found is fixed in the owning component (or recorded as a new task in the plan) before this task is marked done.
+  - Carry-over from the Phase 2 gate screenshots: column card counts use correct singular and plural text ("1 card", "3 cards"); at 1280 px the Board fits its columns or scrolls horizontally inside a clearly bounded board area (no column cut off by the page edge without a visible scroll affordance); the invite-link dialog shows the whole link (wrapping or a copy button with the link fully readable).
 - Verify: `npm run e2e -- e2e/a11y-all-pages.spec.ts`.
 
 ### P8-10 · Definition-of-done verification run and final progress summary

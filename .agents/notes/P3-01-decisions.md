@@ -1,0 +1,1 @@
+- 2026-12-23: When every step-down size fails, store nothing and warn that the context is under 25% of the setting. The spec only covers a passing step, and a size below 25% gives no lower bound worth storing.
