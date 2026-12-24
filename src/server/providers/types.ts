@@ -1,0 +1,202 @@
+/**
+ * Canonical model interface and provider settings (design 9.1, 9.2, 9.3). Both request formats
+ * (Chat Completions here, Responses in P3-07) map to and from these types; the agent loop, chat
+ * and Test connection see nothing else. No vendor name appears here.
+ */
+import type { Result } from '../../shared/index.js';
+import type { ProviderRequest, ProviderStream } from './client.js';
+import type { ModelError } from './errors.js';
+
+export const REASONING_EFFORTS = ['none', 'low', 'medium', 'high'] as const;
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
+
+export const MODEL_TIERS = ['triage', 'writer', 'planner'] as const;
+export type ModelTier = (typeof MODEL_TIERS)[number];
+
+export type ApiFormat = 'chat_completions' | 'responses';
+export type StreamFormat = 'auto' | 'sse' | 'ndjson' | 'off';
+
+export type JsonSchema = Record<string, unknown>;
+
+export interface CanonicalToolCall {
+  id: string;
+  name: string;
+  /** Parsed JSON, or the raw string when the model sent text that is not valid JSON. */
+  arguments: unknown;
+}
+
+export interface UserMessage {
+  role: 'user';
+  content: string;
+}
+
+export interface AssistantMessage {
+  role: 'assistant';
+  text: string;
+  toolCalls?: CanonicalToolCall[];
+  /** Opaque items from an earlier `ModelResponse.reasoning`, kept in their original position. */
+  reasoning?: unknown[];
+}
+
+export interface ToolMessage {
+  role: 'tool';
+  callId: string;
+  content: string;
+}
+
+export type CanonicalMessage = UserMessage | AssistantMessage | ToolMessage;
+
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  parameters: JsonSchema;
+}
+
+export interface ModelRequest {
+  /** Always non-empty. */
+  system: string;
+  messages: CanonicalMessage[];
+  tools?: ToolDefinition[];
+  responseSchema?: { name: string; schema: JsonSchema };
+  reasoningEffort: ReasoningEffort;
+  maxOutputTokens: number;
+  /** `prompt_cache_key`: used by the Responses format only (design 9.3). */
+  cacheKey?: string;
+  /** Not read by the client: the method called decides. `complete()` never streams; `stream()`
+   * asks for a stream unless the provider's `stream_format` is `off`. */
+  stream?: boolean;
+  signal?: AbortSignal;
+}
+
+export type FinishReason = 'stop' | 'tool_calls' | 'length' | 'filtered' | 'error';
+
+export interface ModelUsage {
+  /** Total prompt tokens exactly as the provider reported them (D4-L1): cached ones are included
+   * and never added again. */
+  input: number;
+  output: number;
+  /** Cached prompt tokens the provider reported. Informational only: it changes no other number. */
+  cached: number;
+  /** True when the provider reported no usage; the numbers are then 0 and the caller estimates. */
+  estimated: boolean;
+}
+
+export interface ModelResponse {
+  text: string;
+  toolCalls: CanonicalToolCall[];
+  /** Opaque items to pass back with the assistant message. */
+  reasoning: unknown[];
+  usage: ModelUsage;
+  finish: FinishReason;
+}
+
+/**
+ * Events of `ModelClient.stream`. The sequence ends with exactly one `done` or one `error`. A
+ * tool call is sent once, complete (argument deltas are buffered by the parser, P3-08).
+ */
+export type ModelStreamEvent =
+  | { type: 'text'; delta: string }
+  | { type: 'tool_call'; call: CanonicalToolCall }
+  | { type: 'done'; response: ModelResponse }
+  | { type: 'error'; error: ModelError; partialText?: string };
+
+/** What `ModelClient.complete` returns. */
+export type ModelResult = Result<ModelResponse, ModelError>;
+
+/**
+ * A provider row in the shape the client uses. Credentials stay encrypted (`bytea` as the driver
+ * returns it, or the ASCII `v1:...` text) until a call needs them; `config.ts` of P3-11 maps the
+ * database row to this.
+ */
+export interface ProviderSettings {
+  apiFormat: ApiFormat;
+  baseUrl: string;
+  /** Appended to `baseUrl`; empty means the format's default path. */
+  path: string;
+  authHeader: string;
+  /** Empty means the raw key is sent without a scheme. */
+  authScheme: string;
+  secretEnc: Uint8Array | string | null;
+  /** Encrypted JSON object of header name to value. */
+  extraHeadersEnc: Uint8Array | string | null;
+  extraBody: Record<string, unknown>;
+  omitFields: readonly string[];
+  streamFormat: StreamFormat;
+  timeoutMs: number;
+  maxRetries: number;
+  /** For example `reasoning`; empty or null means earlier reasoning text is not sent back. */
+  reasoningPassbackField: string | null;
+}
+
+/** Everything one call needs besides the request: the provider row and the tier's model. */
+export interface ModelCallConfig {
+  provider: ProviderSettings;
+  model: string;
+  /** Needed to record `reasoning_effort_supported = false` for this tier (D4-L2). */
+  tier?: ModelTier;
+  /** `model_tiers.reasoning_effort_supported`: false means the field is not sent at all. */
+  reasoningEffortSupported?: boolean | null;
+}
+
+/** Decrypted credentials of one call. They live for the call and are never stored or logged. */
+export interface Credentials {
+  secret: string | undefined;
+  extraHeaders: Record<string, string>;
+}
+
+export interface StreamReaderInput {
+  stream: ProviderStream;
+  /** The request that opened `stream` (secrets, headers). `ModelClient.stream` already holds its
+   * redaction window (`registerRequestSecrets`) around the whole iteration. */
+  request: ProviderRequest;
+  streamFormat: Exclude<StreamFormat, 'off'>;
+  signal?: AbortSignal;
+}
+
+/**
+ * The seam for P3-08: reads a reply stream (SSE or NDJSON, detected per `streamFormat`) and
+ * produces the events. It must end with `done` or `error`, and must not throw.
+ */
+export type StreamReader = (input: StreamReaderInput) => AsyncIterable<ModelStreamEvent>;
+
+export interface BodyOptions {
+  model: string;
+  /** Ask for a stream (`stream: true` plus `stream_options.include_usage`). */
+  stream: boolean;
+  /** False when the tier is known not to support `reasoning_effort`, or after the D4-L2 retry. */
+  sendReasoningEffort: boolean;
+  /** Which key carries `maxOutputTokens`. */
+  tokenLimitField: 'max_tokens' | 'max_completion_tokens';
+  /** Name of the assistant-message field that carries earlier reasoning text; empty or null: none. */
+  reasoningPassbackField: string | null;
+}
+
+/**
+ * A body field a provider may reject with a 4xx, and so be retried without it (the pattern of
+ * D4-L2; the schema-mode fallback of P3-09 reuses it). `buildBody` must leave the field out when its
+ * option (`sendReasoningEffort`) is false.
+ */
+export interface BodyFieldSpec {
+  /** Top-level body key that carries the field (`reasoning_effort`, or `reasoning` when nested). */
+  readonly bodyKey: string;
+  /** Words that, found in the provider's error fields, name the field (lower case). */
+  readonly mentions: readonly string[];
+}
+
+/** One request format: the part of the client that differs between Chat Completions and Responses. */
+export interface FormatAdapter {
+  readonly format: ApiFormat;
+  /** Path used when the provider row has none. */
+  readonly defaultPath: string;
+  /** The reasoning-effort field of this format, for the D4-L2 fallback (REQ-PROV-04#3). */
+  readonly effort: BodyFieldSpec;
+  /** Step 1 of design 9.3: the body for this format, before `extra_body` and `omit_fields`. */
+  buildBody(
+    request: ModelRequest,
+    options: BodyOptions,
+  ): Result<Record<string, unknown>, ModelError>;
+  /** A complete (non-streaming) 2xx reply body. */
+  parseReply(text: string): Result<ModelResponse, ModelError>;
+  /** Streaming reader; absent until the format's parser lands (P3-08). */
+  readStream?: StreamReader;
+}

@@ -27,7 +27,8 @@ export interface ModelError {
   message: string;
   /** HTTP status of the reply that caused the error, when there was one. */
   status?: number;
-  /** Redacted start of the reply body of a non-2xx status, at most `MAX_BODY_PREFIX` characters. */
+  /** Redacted start of the reply body of a non-2xx status, at most `MAX_BODY_PREFIX` characters.
+   * Sensitive: a provider may echo prompt text in its error, so never log it at default levels. */
   bodyPrefix?: string;
   /** Attempts made (1 plus retries used) when the error is final. */
   attempts?: number;
@@ -150,10 +151,84 @@ export function formatDuration(ms: number): string {
   return `${s} s`;
 }
 
-/** Lower-case entries of `needles` that occur in `body` (case-insensitive). */
+/** Longest error text any classifier or mention check looks at. */
+export const MAX_ERROR_TEXT = 4096;
+
+function pushString(parts: string[], value: unknown): void {
+  if (typeof value === 'string' && value !== '') parts.push(value);
+}
+
+/**
+ * The provider's own error fields of a reply body, joined, at most `MAX_ERROR_TEXT` characters:
+ * `error.message`, `error.param`, `error.code`, `error.type` (or `error` as a string), top-level
+ * `message`, `detail` (a string or a validation list), `param`, `code` and `type`, and the
+ * upstream error that a gateway nests in `metadata.raw` (of the body or of `error`): a string is
+ * parsed as JSON and read the same way, one level deep, else used as text; an object is read the
+ * same way. A JSON body with none of them gives '' (so an echoed request never counts); a body
+ * that is not JSON (plain text from a local server, or a body cut at 64 KiB) is used as it is.
+ */
+export function providerErrorText(body: string): string {
+  let json: unknown;
+  try {
+    json = JSON.parse(body);
+  } catch {
+    return body.slice(0, MAX_ERROR_TEXT);
+  }
+  const parts: string[] = [];
+  const fields = (record: Record<string, unknown>): void => {
+    for (const key of ['message', 'param', 'code', 'type', 'detail']) {
+      pushString(parts, record[key]);
+    }
+    if (Array.isArray(record.detail)) {
+      for (const entry of record.detail as unknown[]) {
+        if (typeof entry === 'object' && entry !== null) {
+          const item = entry as Record<string, unknown>;
+          pushString(parts, item.msg);
+          pushString(parts, item.type);
+          if (Array.isArray(item.loc)) parts.push(item.loc.map(String).join('.'));
+        }
+      }
+    }
+  };
+  const isRecord = (v: unknown): v is Record<string, unknown> =>
+    typeof v === 'object' && v !== null && !Array.isArray(v);
+  /** `depth` 0 is the reply itself, 1 the upstream error inside `metadata.raw`. */
+  const read = (value: unknown, depth: number): void => {
+    if (typeof value === 'string') {
+      pushString(parts, value);
+      return;
+    }
+    if (!isRecord(value)) return;
+    fields(value);
+    const nested: unknown[] = [value];
+    if (typeof value.error === 'string') pushString(parts, value.error);
+    else if (isRecord(value.error)) {
+      fields(value.error);
+      nested.push(value.error);
+    }
+    if (depth > 0) return;
+    for (const holder of nested) {
+      const metadata = isRecord(holder) ? holder.metadata : undefined;
+      const raw = isRecord(metadata) ? metadata.raw : undefined;
+      if (typeof raw === 'string') {
+        try {
+          read(JSON.parse(raw) as unknown, depth + 1);
+        } catch {
+          pushString(parts, raw);
+        }
+      } else if (isRecord(raw)) {
+        read(raw, depth + 1);
+      }
+    }
+  };
+  read(json, 0);
+  return parts.join('\n').slice(0, MAX_ERROR_TEXT);
+}
+
+/** Lower-case entries of `needles` that occur in the provider's error fields (case-insensitive). */
 export function findMentions(body: string, needles: readonly string[] | undefined): string[] {
   if (needles === undefined || needles.length === 0) return [];
-  const lower = body.toLowerCase();
+  const lower = providerErrorText(body).toLowerCase();
   return needles.map((n) => n.toLowerCase()).filter((n) => lower.includes(n));
 }
 
@@ -219,6 +294,21 @@ export function classifyNetworkFailure(thrown: unknown): NetworkFailure {
         proxyRefusal === '407'
           ? 'The proxy requires authentication (HTTP 407): check the credentials in HTTPS_PROXY (http://user:password@host:port).'
           : `The proxy refused the connection (HTTP ${proxyRefusal}): check HTTPS_PROXY, HTTP_PROXY and NO_PROXY.`,
+      ),
+    };
+  }
+  // The caller's own abort never gets here (the client checks its signal first), so an
+  // UND_ERR_ABORTED is undici ending the request itself: in practice the proxy refusing the CONNECT
+  // tunnel. This is the fallback if undici rewords "Proxy response (N) !== 200".
+  if (
+    codes.includes('UND_ERR_ABORTED') &&
+    !codes.some((c) => c === 'UND_ERR_DESTROYED' || c === 'UND_ERR_CLOSED')
+  ) {
+    return {
+      retryable: false,
+      error: modelError(
+        'provider_error',
+        'The connection was refused before the provider answered (most likely by the proxy): check HTTPS_PROXY, HTTP_PROXY and NO_PROXY.',
       ),
     };
   }
@@ -292,4 +382,18 @@ export function classifyNetworkFailure(thrown: unknown): NetworkFailure {
     retryable: true,
     error: modelError('provider_error', `Could not reach the provider (${detail}${hint})`),
   };
+}
+
+/** True when the caller's own abort ended the request (a user cancel, a shutdown): not a provider failure. */
+export function isCancelled(error: ModelError): boolean {
+  return error.cancelled === true;
+}
+
+/**
+ * The one way to map a `ModelError` for reporting or counting. A cancel comes out as `'cancelled'`
+ * whatever its `code` (the HTTP layer reports it as `provider_error` with `cancelled: true`), so
+ * it is never shown or counted as a provider failure; check this, not `error.code`, first.
+ */
+export function failureKind(error: ModelError): 'cancelled' | ModelErrorCode {
+  return isCancelled(error) ? 'cancelled' : error.code;
 }

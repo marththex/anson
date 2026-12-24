@@ -1,3 +1,4 @@
+import { Dispatcher } from 'undici';
 import { clearRegisteredSecrets, redact, registerSecret } from '../security/redact.js';
 import {
   contextOverflowReply,
@@ -26,6 +27,9 @@ import type {
 } from './client.js';
 import {
   MAX_BODY_PREFIX,
+  MAX_ERROR_TEXT,
+  findMentions,
+  providerErrorText,
   classifyNetworkFailure,
   formatDuration,
   looksLikeContextOverflow,
@@ -622,6 +626,79 @@ describe('network configuration', () => {
   });
 });
 
+describe('providerErrorText and findMentions', () => {
+  it.each([
+    [
+      'an OpenAI-style error',
+      '{"error":{"message":"M","param":"P","code":"C","type":"T"}}',
+      ['M', 'P', 'C', 'T'],
+    ],
+    ['an error string (Ollama)', '{"error":"model not found"}', ['model not found']],
+    ['top-level fields', '{"message":"msg","detail":"det","code":"cd"}', ['msg', 'det', 'cd']],
+    [
+      'a validation list',
+      '{"detail":[{"loc":["body","reasoning_effort"],"msg":"extra inputs","type":"extra_forbidden"}]}',
+      ['body.reasoning_effort', 'extra inputs', 'extra_forbidden'],
+    ],
+  ])('%s', (_name, body, expected) => {
+    const text = providerErrorText(body);
+    for (const part of expected) expect(text).toContain(part);
+  });
+
+  it('ignores everything outside the error fields, such as an echoed request', () => {
+    const body = JSON.stringify({
+      error: { message: 'bad' },
+      request: { prompt: 'reasoning_effort' },
+    });
+    expect(providerErrorText(body)).toBe('bad');
+    expect(findMentions(body, ['reasoning_effort'])).toEqual([]);
+    expect(findMentions('{"unrelated":"reasoning_effort"}', ['reasoning_effort'])).toEqual([]);
+  });
+
+  describe('metadata.raw of a gateway', () => {
+    const wrap = (raw: unknown, where: 'error' | 'top' = 'error'): string =>
+      JSON.stringify(
+        where === 'error'
+          ? { error: { message: 'Provider returned error', metadata: { raw } } }
+          : { message: 'Provider returned error', metadata: { raw } },
+      );
+
+    it('reads a JSON string one level deep, an object, and plain text', () => {
+      expect(
+        providerErrorText(wrap(JSON.stringify({ error: { message: 'inner one', code: 'c1' } }))),
+      ).toContain('inner one');
+      expect(providerErrorText(wrap({ error: 'inner two' }))).toContain('inner two');
+      expect(providerErrorText(wrap('inner three, plain'))).toContain('inner three, plain');
+      expect(providerErrorText(wrap('inner four', 'top'))).toContain('inner four');
+    });
+
+    it('stops one level down and ignores fields that are not error fields', () => {
+      const deep = JSON.stringify({ message: 'level one', metadata: { raw: 'level two text' } });
+      const text = providerErrorText(wrap(deep));
+      expect(text).toContain('level one');
+      expect(text).not.toContain('level two text');
+      const echo = providerErrorText(
+        wrap(JSON.stringify({ request: 'secret echo', messages: ['x'] })),
+      );
+      expect(echo).toBe('Provider returned error');
+    });
+
+    it('keeps the 4 KiB cap', () => {
+      expect(providerErrorText(wrap('z'.repeat(100_000)))).toHaveLength(MAX_ERROR_TEXT);
+    });
+  });
+
+  it('uses a body that is not JSON as it is, and bounds the text', () => {
+    expect(findMentions('plain: Unknown parameter reasoning_effort', ['reasoning_effort'])).toEqual(
+      ['reasoning_effort'],
+    );
+    expect(providerErrorText('x'.repeat(100_000))).toHaveLength(MAX_ERROR_TEXT);
+    expect(
+      providerErrorText(JSON.stringify({ error: { message: 'y'.repeat(100_000) } })),
+    ).toHaveLength(MAX_ERROR_TEXT);
+  });
+});
+
 describe('classifyNetworkFailure', () => {
   function fetchFailed(code: string, message: string): TypeError {
     const cause = Object.assign(new Error(message), { code });
@@ -639,6 +716,24 @@ describe('classifyNetworkFailure', () => {
     expect(failure.retryable).toBe(false);
     expect(failure.error).toMatchObject({ code: 'provider_error' });
     expect(failure.error.message).toContain('ANSON_CA_BUNDLE');
+  });
+
+  it('treats UND_ERR_ABORTED in the cause chain as a non-retryable proxy refusal, whatever undici says', () => {
+    const inner = Object.assign(new Error('some reworded refusal'), { code: 'UND_ERR_ABORTED' });
+    const outer = new TypeError('fetch failed', { cause: new Error('wrapper', { cause: inner }) });
+    const result = classifyNetworkFailure(outer);
+    expect(result.retryable).toBe(false);
+    expect(result.error.code).toBe('provider_error');
+    expect(result.error.message).toMatch(/HTTPS_PROXY/);
+    expect(result.error.message).not.toMatch(/cancel|abort/i);
+  });
+
+  it('keeps the specific proxy wording when undici still says it', () => {
+    const cause = Object.assign(new Error('Proxy response (407) !== 200 when HTTP Tunneling'), {
+      code: 'UND_ERR_ABORTED',
+    });
+    const result = classifyNetworkFailure(new TypeError('fetch failed', { cause }));
+    expect(result.error.message).toMatch(/407/);
   });
 
   it.each(['ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'UND_ERR_SOCKET', 'ETIMEDOUT'])(
@@ -733,6 +828,8 @@ describe('which header values are registered', () => {
     [{ 'x-session-id': 'short' }, 'short'],
     [{ 'x-vendor-ref': 'long-enough-value-0123' }, 'long-enough-value-0123'],
     [{ 'x-vendor-auth': 'Scheme raw-key-ABCDEF0123' }, 'raw-key-ABCDEF0123'],
+    [{ 'x-vendor-ref': '123456789012' }, '123456789012'],
+    [{ 'x-vendor-ref': '98765432109876543210' }, '98765432109876543210'],
   ])('still masks secrets: %j', async (headers, echo) => {
     const prefix = await bodyPrefixFor(headers, echo);
     expect(prefix).not.toContain(echo);
@@ -1005,6 +1102,66 @@ describe('stream secrets', () => {
     if (!second.ok) throw new Error('stream');
     await drain(second.value);
     expect(redact(KEY)).toContain(KEY);
+  });
+});
+
+describe('UND_ERR_ABORTED through the client', () => {
+  /** A transport whose dispatcher fails every request the way undici does when a tunnel is refused. */
+  function abortingTransport(calls: { count: number }): ProviderTransport {
+    const dispatcher = new Dispatcher();
+    dispatcher.dispatch = (_options, handler) => {
+      calls.count++;
+      const error = Object.assign(new Error('reworded undici text'), { code: 'UND_ERR_ABORTED' });
+      const h = handler as {
+        onError?: (e: Error) => void;
+        onResponseError?: (...a: unknown[]) => void;
+      };
+      queueMicrotask(() => {
+        if (h.onResponseError) h.onResponseError(undefined, error);
+        else h.onError?.(error);
+      });
+      return true;
+    };
+    return { dispatcher, close: () => Promise.resolve() };
+  }
+
+  it('is a non-retryable proxy refusal when the caller did not abort', async () => {
+    const calls = { count: 0 };
+    const client = createProviderHttpClient({
+      transport: abortingTransport(calls),
+      sleep: () => Promise.resolve(),
+    });
+    const error = failure(
+      await client.send(
+        { url: 'http://127.0.0.1:8080/v1/x', headers: { 'content-type': 'application/json' } },
+        policy(3),
+      ),
+    );
+    expect(calls.count).toBe(1);
+    expect(error).toMatchObject({ code: 'provider_error', attempts: 1 });
+    expect(error.cancelled).toBeUndefined();
+    expect(error.message).toMatch(/HTTPS_PROXY/);
+  });
+
+  it('is a cancel when the caller aborted', async () => {
+    const calls = { count: 0 };
+    const client = createProviderHttpClient({
+      transport: abortingTransport(calls),
+      sleep: () => Promise.resolve(),
+    });
+    const controller = new AbortController();
+    controller.abort();
+    const error = failure(
+      await client.send(
+        {
+          url: 'http://127.0.0.1:8080/v1/x',
+          headers: { 'content-type': 'application/json' },
+          signal: controller.signal,
+        },
+        policy(3),
+      ),
+    );
+    expect(error).toMatchObject({ code: 'provider_error', cancelled: true });
   });
 });
 

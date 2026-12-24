@@ -41,6 +41,8 @@ export const MAX_REPLY_BYTES = 32 * 1024 * 1024;
 export const MAX_RETRIES_LIMIT = 10;
 /** Shortest wait before a retry, so `Retry-After: 0` does not become a tight loop. */
 export const MIN_RETRY_DELAY_MS = 100;
+/** Longest per-attempt timeout accepted (the provider row's limit, one hour). */
+export const MAX_TIMEOUT_MS = 3_600_000;
 
 export interface RetryPolicy {
   /** Retries after the first attempt. */
@@ -187,12 +189,13 @@ export const NON_SECRET_HEADERS: ReadonlySet<string> = new Set([
 /** A header named like this carries a secret whatever its value looks like. */
 const AUTH_LIKE_NAME = /auth|key|token|secret|signature|cookie|session|password|credential/i;
 
-/** Values too common to be a secret: flags, numbers, dates and anything under 8 characters. */
+/** Values too common to be a secret: flags, short numbers, dates and anything under 8 characters.
+ * A run of 12 or more digits is not trivial: a numeric key or token is plausible there. */
 function isTrivialValue(value: string): boolean {
   return (
     value.length < 8 ||
     /^(?:true|false|null|none|json|yes|no)$/i.test(value) ||
-    /^[\d.:+/\sTZ-]+$/.test(value)
+    (!/^\d{12,}$/.test(value) && /^[\d.:+/\sTZ-]+$/.test(value))
   );
 }
 
@@ -202,7 +205,7 @@ function shouldRegister(name: string, value: string): boolean {
 }
 
 /** Registers the request's secret values with `redact`; returns the function that unregisters them. */
-function registerRequestSecrets(request: ProviderRequest): () => void {
+export function registerRequestSecrets(request: ProviderRequest): () => void {
   const undo: (() => void)[] = [];
   for (const [name, value] of Object.entries(request.headers)) {
     if (NON_SECRET_HEADERS.has(name.toLowerCase())) continue;

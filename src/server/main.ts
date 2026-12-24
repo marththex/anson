@@ -12,6 +12,8 @@ import { createPool } from './db/pool.js';
 import { runtimeDatabaseUrl } from './db/runtime-url.js';
 import { printSetupCode } from './logging.js';
 import { runSeedDemo } from './seed/cli.js';
+import { networkConfigFromConfig } from './providers/http.js';
+import { createModelRuntime } from './providers/model-client.js';
 import { redactError } from './security/redact.js';
 import { createBridge } from './sse/bridge.js';
 import { createSseHub } from './sse/hub.js';
@@ -52,6 +54,13 @@ async function serve(): Promise<void> {
   const config = loadConfig();
   const secrets = await ensureSecrets(config.dataDir, process.env, systemClock);
   if (!secrets.ok) fatal(secrets.error.message);
+  // The one outbound transport of the process (proxy and CA settings are read now). The provider
+  // services (P3-11) and the agent loop (P3-20) take `models.value.client`; shutdown closes it.
+  const models = createModelRuntime({
+    network: networkConfigFromConfig(config),
+    keys: secrets.value,
+  });
+  if (!models.ok) fatal(models.error.message);
   const url = runtimeDatabaseUrl(
     config.runtimeDatabaseUrl?.reveal(),
     config.databaseUrl?.reveal(),
@@ -97,8 +106,10 @@ async function serve(): Promise<void> {
     sse: hub,
   });
   const stop = (): void => {
-    void app
-      .close()
+    // Models close alongside the app, not after it: they abort model calls in flight, which lets
+    // routes that wait on one finish, so `app.close()` is not held up by a long provider call.
+    // A request that arrives in between gets a plain "closed" error.
+    void Promise.all([app.close(), models.value.close()])
       .then(() => bridge.stop())
       .then(() => pool.end())
       .then(() => process.exit(0))

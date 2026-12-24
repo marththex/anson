@@ -1030,6 +1030,8 @@ Commands, in order (all must pass):
   - Tests: SSE, NDJSON, mid-stream disconnect (error event, no retry after bytes delivered), non-stream JSON reply, for both formats.
   - Carry-over from P3-02 review: the parsers are tested against the fake LLM hostile framing options (`framing.splitWrites` 1 and random-seeded byte splits inside multi-byte UTF-8, `crlf`, `comments`, `multilineData`, `toolCallStyle:'single'`) on all three formats, and against `streamError`; fix the fake so a Chat `streamError` with `include_usage` and a large `afterFrames` also drops the `finish_reason` chunk (an error never follows a normal finish), and the parser treats a mid-stream error as a failure even after a finish chunk.
   - Carry-over from P3-05 review B: a caller cancel from the HTTP layer is `provider_error` with `cancelled: true`; code that maps model errors checks `error.cancelled` before `code`, so a user cancel is never reported or counted as a provider failure (tested). Streaming edge cases from the same review: a 2xx with an empty body is `provider_bad_output` (no text, no finish), and a 200 SSE or JSON body that carries `{"error": …}` is parsed as a provider error, not as data; tested against the fake LLM.
+  - Carry-over from P3-06 review (L-a): hold a registerRequestSecrets window for the whole readStream iteration, so stream errors built after finish() or on abort are still redacted; test with a fake that echoes the key in a mid-stream error event.
+  - Carry-over from P3-06 review B (L4): ModelStreamEvent (or the stream result) reports the stream format actually detected, so P3-10 can record it; StreamReaderInput already carries the request secrets.
 - Verify: `npm test -- src/server/providers/stream`.
 
 ### P3-09 · Strict JSON schemas, structured-output fallback, length retry
@@ -1075,6 +1077,7 @@ Commands, in order (all must pass):
   - Carry-over from P3-04 review round 2: the service parses `base_url` with `new URL()` and rejects a non-empty `username` or `password` (the DB check only catches `@` before the first `/`).
   - Carry-over from P3-04 review B: writes that touch several provider rows (tier PUT, provider updates) lock the provider rows in ascending id order before writing (a cross-provider deadlock 40P01 was reproduced with the tier trigger's FOR SHARE), and AGENTS.md's lock-order list gains this step; `base_url` is normalised before storing (lower-case scheme and host, no trailing slash, per design 9.3).
   - Carry-over from P3-04 review B round 2: the service also parses `path` with `URLSearchParams` and applies the credential-name test to each decoded parameter name (the DB regex is an accident guard, not proof against `%6Bey=` or `;key=`).
+  - Carry-over from P3-06 review B (L-iii): every provider or tier update, and every Admin re-enable of reasoning_effort_supported, calls the ModelClient clearEffortMemory for the affected provider/model/tier (tested), so the in-process D4-L2 memo never outlives an Admin change.
 - Verify: `npx jest test/integration/providers-api`.
 
 ### P3-12 · Migration 0006: Anson tables (runs, calls, conversations, messages, memory, autonomy, proposals)
@@ -1187,6 +1190,7 @@ Commands, in order (all must pass):
   - Silent-truncation rules from P3-03 are applied after every call (a tripped rule is surfaced as `provider_context_overflow` guidance, excluded from calibration); no provider-side state is ever used (full context each call).
   - Driven end to end by the fake LLM server (P3-02): multi-step tool run, retry-then-tier-up, budget stop mid-run keeps committed writes, pause stops at the next step, cancel stops the run.
   - Carry-over from P3-05 review B: a caller cancel from the HTTP layer is `provider_error` with `cancelled: true`; code that maps model errors checks `error.cancelled` before `code`, so a user cancel is never reported or counted as a provider failure (tested).
+  - Carry-over from P3-06 review B (L10): provider error bodyPrefix may contain echoed prompt text; never log it at default levels (debug only, redacted), and test that a default-level log of a failed model call has no bodyPrefix.
 - Verify: `npx jest test/integration/agent-loop`.
 
 ### P3-21 · Prompt assembly: blocks, untrusted data, window fitting, caching
@@ -1275,6 +1279,7 @@ Commands, in order (all must pass):
   - `suggested-prompts.ts` picks up to 4 prompts by rules from board state; conversation reload returns the full thread with tool lines.
   - Integration tests with the fake LLM: streamed deltas, tool lines, reload, cancel, error notice, other-user isolation.
   - Carry-over from P3-05 review B: provider error messages can include the provider host and port; chat replies shown to non-Admin users show a generic provider message ("The model provider could not be reached") while Admins see the full message (and the activity log keeps the code only).
+  - Carry-over from P3-06 review B (L10): never show or log provider error bodyPrefix to non-Admins; Admin views show it only redacted.
 - Verify: `npx jest test/integration/chat`.
 
 ### P3-28 · Drafting tasks: clarifying questions, draft fallback, epic breakdown, text extraction
