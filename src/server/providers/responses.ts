@@ -25,6 +25,7 @@ import {
   type ReducerStep,
   type StreamReducer,
 } from './stream.js';
+import { SCHEMA_MENTIONS } from './schema.js';
 import { MAX_TOOL_CALLS_PER_REPLY, argumentsText, parseToolArguments } from './tool-args.js';
 import type {
   BodyOptions,
@@ -512,6 +513,7 @@ export const responsesAdapter: FormatAdapter = {
   format: 'responses',
   defaultPath: RESPONSES_PATH,
   effort: { bodyKey: 'reasoning', mentions: EFFORT_MENTIONS },
+  schema: { bodyKey: 'text', mentions: [...SCHEMA_MENTIONS, 'text.format'] },
   buildBody: buildResponsesBody,
   parseReply: parseResponsesReply,
   readStream: readResponsesStream,

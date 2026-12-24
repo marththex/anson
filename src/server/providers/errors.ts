@@ -4,6 +4,7 @@
  * the redacted prefix (at most 300 characters) of a non-2xx reply, which design 9.5 asks for.
  */
 import { redact } from '../security/redact.js';
+import type { FinishReason, ModelUsage } from './types.js';
 
 export const MODEL_ERROR_CODES = [
   'provider_timeout',
@@ -37,6 +38,14 @@ export interface ModelError {
   /** The requested `bodyMentions` that occur in the reply body (lower-case). Lets an adapter react
    * to "this field is not supported" without ever seeing the body. */
   mentions?: string[];
+  /**
+   * Usage of the replies this call received and threw away: both cut replies of the length retry,
+   * or the reply of a failed structured-output validation (REQ-PROV-11#3). The money was spent, so
+   * the budgets (P3-20) count it. Never added to a `usage.input` that the overflow rules read.
+   */
+  discardedUsage?: ModelUsage[];
+  /** `length` when the error comes from a reply cut at the output limit. */
+  finish?: FinishReason;
 }
 
 export interface ModelErrorExtra {
@@ -45,6 +54,8 @@ export interface ModelErrorExtra {
   attempts?: number;
   cancelled?: boolean;
   mentions?: string[];
+  discardedUsage?: ModelUsage[];
+  finish?: FinishReason;
 }
 
 /** Builds an error whose message and prefix are redacted and bounded. */
@@ -59,6 +70,10 @@ export function modelError(
   if (extra.attempts !== undefined) error.attempts = extra.attempts;
   if (extra.cancelled === true) error.cancelled = true;
   if (extra.mentions !== undefined && extra.mentions.length > 0) error.mentions = extra.mentions;
+  if (extra.discardedUsage !== undefined && extra.discardedUsage.length > 0) {
+    error.discardedUsage = extra.discardedUsage;
+  }
+  if (extra.finish !== undefined) error.finish = extra.finish;
   return error;
 }
 

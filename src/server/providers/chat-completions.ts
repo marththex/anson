@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { err, ok, type Result } from '../../shared/index.js';
 import { errorInSuccessfulReply, hasErrorPayload, modelError, type ModelError } from './errors.js';
 import { buildChatCompletionsBody } from './request.js';
+import { SCHEMA_MENTIONS } from './schema.js';
 import {
   readFramedStream,
   truncatedStreamError,
@@ -299,6 +300,7 @@ export const chatCompletionsAdapter: FormatAdapter = {
   format: 'chat_completions',
   defaultPath: CHAT_COMPLETIONS_PATH,
   effort: { bodyKey: 'reasoning_effort', mentions: ['reasoning_effort'] },
+  schema: { bodyKey: 'response_format', mentions: SCHEMA_MENTIONS },
   buildBody: buildChatCompletionsBody,
   parseReply: parseChatCompletionsReply,
   readStream: readChatCompletionsStream,

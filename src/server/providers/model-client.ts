@@ -2,8 +2,11 @@
  * `ModelClient` (design 9.1, 9.2): `complete(config, req)` and `stream(config, req)` for any
  * provider row, built on the HTTP layer (`client.ts`: retries, timeouts, redaction) and one
  * `FormatAdapter` per request format. It decrypts the credentials at call time, shapes the request
- * (`request.ts`), applies the D4-L2 fallback (a 4xx that names the effort field is retried once
- * without it, and the tier is recorded as not supporting it), and owns the process's one
+ * (`request.ts`), applies two body-field fallbacks (D4-L2: a 4xx that names the effort field is
+ * retried once without it, and the tier is recorded as not supporting it; REQ-PROV-13: a 4xx that
+ * names the response schema is retried once with the schema in the prompt, and the tier is
+ * recorded as `prompt_only`), retries a reply that used its whole output limit before writing a
+ * word (REQ-PROV-11#3), and owns the process's one
  * `ProviderTransport`: `createModelRuntime` makes it at startup, `close()` ends it at shutdown.
  *
  * Nothing here logs. A cancel (the caller's signal or a shutdown) comes back as a `ModelError` with
@@ -32,6 +35,12 @@ import {
   tokenLimitFieldFor,
 } from './request.js';
 import { responsesAdapter } from './responses.js';
+import {
+  SCHEMA_CONTENT_CUES,
+  SCHEMA_PARAMETER_CUES,
+  assertSchemaName,
+  schemaPromptBlock,
+} from './schema.js';
 import type {
   Credentials,
   FormatAdapter,
@@ -41,13 +50,21 @@ import type {
   ModelResult,
   ModelStreamEvent,
   ModelTier,
+  ModelUsage,
+  JsonSchemaMode,
 } from './types.js';
 
 export interface ModelClient {
+  /**
+   * Never rejects for a provider failure (those are `Result` errors). It does throw, before any
+   * request, for a bug of the caller: a `responseSchema.name` that providers refuse (see
+   * `assertSchemaName`).
+   */
   complete(config: ModelCallConfig, request: ModelRequest): Promise<ModelResult>;
   /**
    * Events end with one `done` or one `error`. A provider whose `stream_format` is `off`, or whose
    * format has no stream reader, is answered with a whole reply sent as events (`streamFormat: 'none'`).
+   * Like `complete`, it throws for an invalid `responseSchema.name` (a caller bug) before any request.
    */
   stream(config: ModelCallConfig, request: ModelRequest): AsyncIterable<ModelStreamEvent>;
   /**
@@ -62,6 +79,11 @@ export interface ModelClient {
    * services (P3-11) call this on every provider or tier update and on every re-enable.
    */
   clearEffortMemory(scope?: EffortMemoryScope): void;
+  /**
+   * The same for what was learned about rejected response schemas (`prompt_only`): P3-11 calls it
+   * when a provider or tier is updated or re-enabled, and when `json_schema_mode` is retested.
+   */
+  clearSchemaMemory(scope?: EffortMemoryScope): void;
 }
 
 /** Which remembered effort outcomes `clearEffortMemory` drops; omitted fields match everything. */
@@ -105,11 +127,19 @@ function normalizePath(path: string, defaultPath: string): string {
  */
 export type ReasoningEffortUnsupportedHandler = (tier: ModelTier) => void | Promise<void>;
 
+/**
+ * The port for the schema fallback: called once, before the retry, with the tier whose provider
+ * rejected the native response schema. P3-11's tier service implements it with `UPDATE model_tiers
+ * SET json_schema_mode = 'prompt_only'`. A throw or rejection is ignored (the retry matters more).
+ */
+export type JsonSchemaUnsupportedHandler = (tier: ModelTier) => void | Promise<void>;
+
 export interface ModelClientDeps {
   transport: ProviderTransport;
   /** The 32-byte key of `secrets.json`; read at each call, never kept. */
   keys: { readonly encryptionKey: Uint8Array };
   onReasoningEffortUnsupported?: ReasoningEffortUnsupportedHandler;
+  onJsonSchemaUnsupported?: JsonSchemaUnsupportedHandler;
   /** Replaces the HTTP layer (tests). */
   http?: ProviderHttpClient;
   /** Sleep, jitter, clock and observer of the HTTP layer (tests, logging of attempt metadata). */
@@ -190,9 +220,107 @@ function effortRejection(
   return WEAK_PARAMETER_CUES.some((cue) => found.includes(cue)) ? 'parameter' : 'value';
 }
 
+/**
+ * Did this error reject the native response schema (REQ-PROV-13#2)? A 4xx other than 401, 403,
+ * 408 and 429 whose error fields name the schema field (`response_format`, `json_schema`,
+ * `text.format`, ... see `SCHEMA_MENTIONS`). Then, in order: (1) wording that says the field is
+ * unknown or unsupported (`SCHEMA_PARAMETER_CUES`) means `parameter`: retry in prompt mode and
+ * record the tier; (2) wording that says this schema was refused (`SCHEMA_CONTENT_CUES`: "Invalid
+ * schema for response_format", its name, a keyword) means `value`: retry in prompt mode, but do
+ * not record the tier or remember anything, because another schema may work; (3) otherwise
+ * `parameter`, since a provider that names the field and gives no reason does not take it.
+ */
+function schemaRejection(error: ModelError, adapter: FormatAdapter): EffortRejection {
+  if (error.cancelled === true) return 'none';
+  const status = error.status;
+  if (status === undefined || status < 400 || status > 499 || NOT_A_FIELD_REJECTION.has(status)) {
+    return 'none';
+  }
+  const found = error.mentions ?? [];
+  if (!adapter.schema.mentions.some((word) => found.includes(word.toLowerCase()))) return 'none';
+  if (SCHEMA_PARAMETER_CUES.some((cue) => found.includes(cue))) return 'parameter';
+  if (SCHEMA_CONTENT_CUES.some((cue) => found.includes(cue))) return 'value';
+  return 'parameter';
+}
+
+/** The request as the prompt-only mode sends it: no `responseSchema`, the schema after the system prompt. */
+function promptOnlyRequest(request: ModelRequest): ModelRequest {
+  const { responseSchema, ...rest } = request;
+  if (responseSchema === undefined) return request;
+  return {
+    ...rest,
+    system: `${request.system}\n\n${schemaPromptBlock(responseSchema.name, responseSchema.schema)}`,
+  };
+}
+
+/** A reply that spent its whole output limit before writing anything (REQ-PROV-11#3). */
+function isEmptyLength(response: ModelResponse): boolean {
+  return (
+    response.finish === 'length' && response.text.trim() === '' && response.toolCalls.length === 0
+  );
+}
+
+const LENGTH_MESSAGE =
+  'The model used its whole output limit without writing a reply (finish: length), even with the limit doubled.';
+
+/** The error of a length retry that ended without a reply, with everything it spent. */
+function lengthError(discarded: ModelUsage[]): ModelError {
+  return modelError('provider_bad_output', LENGTH_MESSAGE, {
+    discardedUsage: discarded,
+    finish: 'length',
+  });
+}
+
+function cancelledError(): ModelError {
+  return modelError('provider_error', 'The request was cancelled', { cancelled: true });
+}
+
+/** The error with the usage of the replies thrown away before it. */
+function withDiscarded(error: ModelError, discarded: ModelUsage[]): ModelError {
+  const all = [...discarded, ...(error.discardedUsage ?? [])];
+  return all.length === 0 ? error : { ...error, discardedUsage: all };
+}
+
+/**
+ * The retry with the doubled limit got a 4xx (the limit is above the model's cap or the context
+ * window): the call's outcome is the cut reply, not that 4xx.
+ */
+function isLimitRejection(error: ModelError): boolean {
+  const status = error.status;
+  return (
+    error.cancelled !== true &&
+    status !== undefined &&
+    status >= 400 &&
+    status <= 499 &&
+    !NOT_A_FIELD_REJECTION.has(status)
+  );
+}
+
+function doubled(request: ModelRequest): ModelRequest {
+  return { ...request, maxOutputTokens: request.maxOutputTokens * 2 };
+}
+
 interface Prepared {
   adapter: FormatAdapter;
   credentials: Credentials;
+}
+
+interface BuiltRequest {
+  request: ProviderRequest;
+  effortSent: boolean;
+  schemaSent: boolean;
+  /** How the schema travels in this request; undefined when the call has no schema. */
+  schemaMode: JsonSchemaMode | undefined;
+}
+
+/** What `exec` is told about the request it sends. */
+interface SendInfo {
+  schemaMode: JsonSchemaMode | undefined;
+}
+
+/** `response` with how its schema travelled, when it had one. */
+function stamped(response: ModelResponse, info: SendInfo): ModelResponse {
+  return info.schemaMode === undefined ? response : { ...response, schemaMode: info.schemaMode };
 }
 
 export function createModelClient(deps: ModelClientDeps): ModelClient {
@@ -207,6 +335,8 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
   // (provider, model, tier), or only this effort value was rejected.
   const effortUnsupported = new Map<string, EffortScope>();
   const effortValueRejected = new Map<string, EffortScope>();
+  // The same for the schema field: this (provider, model, tier) takes the schema in the prompt only.
+  const schemaPromptOnly = new Map<string, EffortScope>();
   const scopeOf = (config: ModelCallConfig, defaultPath: string): EffortScope => ({
     baseUrl: normalizeBaseUrl(config.provider.baseUrl),
     path: normalizePath(config.provider.path, defaultPath),
@@ -216,8 +346,8 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
   });
   const memoKey = (scope: EffortScope): string =>
     `${scope.baseUrl}${scope.path}|${scope.model}|${scope.tier}`;
-  function clearEffortMemory(scope?: EffortMemoryScope): void {
-    for (const memo of [effortUnsupported, effortValueRejected]) {
+  function clearMemos(memos: Map<string, EffortScope>[], scope?: EffortMemoryScope): void {
+    for (const memo of memos) {
       for (const [key, entry] of memo) {
         if (
           scope === undefined ||
@@ -232,6 +362,10 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
       }
     }
   }
+  const clearEffortMemory = (scope?: EffortMemoryScope): void =>
+    clearMemos([effortUnsupported, effortValueRejected], scope);
+  const clearSchemaMemory = (scope?: EffortMemoryScope): void =>
+    clearMemos([schemaPromptOnly], scope);
   let closed = false;
   let inFlight = 0;
   let idle: (() => void)[] = [];
@@ -288,10 +422,11 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
     request: ModelRequest,
     wantStream: boolean,
     sendReasoningEffort: boolean,
-  ): Result<{ request: ProviderRequest; effortSent: boolean }, ModelError> {
+    sendSchema: boolean,
+  ): Result<BuiltRequest, ModelError> {
     const { adapter, credentials } = prepared;
     const provider = config.provider;
-    const built = adapter.buildBody(request, {
+    const built = adapter.buildBody(sendSchema ? request : promptOnlyRequest(request), {
       model: config.model,
       stream: wantStream,
       sendReasoningEffort,
@@ -308,6 +443,12 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
       sendReasoningEffort &&
       key in built.value &&
       !(provider.omitFields.includes(key) || key in provider.extraBody);
+    const schemaKey = adapter.schema.bodyKey;
+    const schemaSent =
+      sendSchema &&
+      request.responseSchema !== undefined &&
+      schemaKey in built.value &&
+      !(provider.omitFields.includes(schemaKey) || schemaKey in provider.extraBody);
     const httpRequest: ProviderRequest = {
       url: buildUrl(provider.baseUrl, provider.path, adapter.defaultPath),
       method: 'POST',
@@ -322,22 +463,32 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
       secrets: credentialSecrets(credentials),
       signal: signalFor(request),
     };
+    const mentions: string[] = [];
     if (effortSent) {
-      httpRequest.bodyMentions = [
+      mentions.push(
         ...adapter.effort.mentions,
         ...STRONG_PARAMETER_CUES,
         ...WEAK_PARAMETER_CUES,
         VALUE_CUE,
         ...effortValueTokens(request.reasoningEffort),
-      ];
+      );
     }
-    return ok({ request: httpRequest, effortSent });
+    if (schemaSent) {
+      mentions.push(...adapter.schema.mentions, ...SCHEMA_PARAMETER_CUES, ...SCHEMA_CONTENT_CUES);
+    }
+    if (mentions.length > 0) httpRequest.bodyMentions = mentions;
+    const schemaMode: JsonSchemaMode | undefined =
+      request.responseSchema === undefined ? undefined : sendSchema ? 'native' : 'prompt_only';
+    return ok({ request: httpRequest, effortSent, schemaSent, schemaMode });
   }
 
-  async function recordUnsupported(tier: ModelTier | undefined): Promise<void> {
-    if (tier === undefined || deps.onReasoningEffortUnsupported === undefined) return;
+  async function recordUnsupported(
+    handler: ((tier: ModelTier) => void | Promise<void>) | undefined,
+    tier: ModelTier | undefined,
+  ): Promise<void> {
+    if (tier === undefined || handler === undefined) return;
     try {
-      await deps.onReasoningEffortUnsupported(tier);
+      await handler(tier);
     } catch {
       // The retry matters more than the bookkeeping. The in-process memory is already set, so a failed
       // handler is not called again until restart (one extra 400 then); the DB flag stays unset.
@@ -345,11 +496,14 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
   }
 
   /**
-   * Runs `exec` once, and a second time without the effort field when the first answer is a 4xx
-   * that names it (D4-L2, REQ-PROV-04#3). The field and its wording come from the adapter, so
-   * every format gets the fallback; P3-09's schema-mode fallback follows the same loop.
+   * Runs `exec`, and again without a body field the provider rejected with a 4xx that names it:
+   * the effort field (D4-L2, REQ-PROV-04#3) and the native response schema (REQ-PROV-13#2, the
+   * schema then goes into the prompt). Each field is dropped at most once, so a call makes at most
+   * three requests (one, then one without whichever field the first 400 named, then one without
+   * the other if the second 400 names it). The fields and their wording come from the adapter, so
+   * every format gets both fallbacks.
    */
-  async function withEffortFallback<T>(
+  async function withFallbacks<T>(
     config: ModelCallConfig,
     request: ModelRequest,
     wantStream: boolean,
@@ -357,9 +511,11 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
       http: ProviderRequest,
       policy: RetryPolicy,
       adapter: FormatAdapter,
+      info: SendInfo,
     ) => Promise<Result<T, ModelError>>,
   ): Promise<Result<T, ModelError>> {
     if (closed) return err(modelError('provider_error', CLOSED_MESSAGE));
+    if (request.responseSchema !== undefined) assertSchemaName(request.responseSchema.name);
     const prepared = prepare(config);
     if (!prepared.ok) return prepared;
     const policy: RetryPolicy = {
@@ -373,48 +529,107 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
       config.reasoningEffortSupported !== false &&
       !effortUnsupported.has(key) &&
       !effortValueRejected.has(valueKey);
-    for (let round = 0; ; round++) {
-      const built = buildRequest(prepared.value, config, request, wantStream, sendReasoningEffort);
-      if (!built.ok) return built;
-      const result = await exec(built.value.request, policy, prepared.value.adapter);
-      if (result.ok || round > 0 || !built.value.effortSent) return result;
-      const rejection = effortRejection(
-        result.error,
-        prepared.value.adapter,
-        request.reasoningEffort,
+    // Settings that decide the schema field (`omit_fields`, an `extra_body` that replaces it) leave
+    // no native field to send, so the schema goes into the prompt from the start. That is
+    // configuration, not something learned: nothing is remembered or recorded.
+    const schemaKey = prepared.value.adapter.schema.bodyKey;
+    const settingsDecide =
+      config.provider.omitFields.includes(schemaKey) || schemaKey in config.provider.extraBody;
+    let sendSchema =
+      !settingsDecide &&
+      (config.forceNativeSchema === true ||
+        (config.jsonSchemaMode !== 'prompt_only' && !schemaPromptOnly.has(key)));
+    for (;;) {
+      const built = buildRequest(
+        prepared.value,
+        config,
+        request,
+        wantStream,
+        sendReasoningEffort,
+        sendSchema,
       );
-      if (rejection === 'none') return result;
-      sendReasoningEffort = false;
-      if (rejection === 'value') {
-        effortValueRejected.set(valueKey, scope);
-      } else if (!effortUnsupported.has(key)) {
-        // Added before the await: parallel calls that fail the same way record the tier once.
-        effortUnsupported.set(key, scope);
-        await recordUnsupported(config.tier);
+      if (!built.ok) return built;
+      const result = await exec(built.value.request, policy, prepared.value.adapter, {
+        schemaMode: built.value.schemaMode,
+      });
+      if (result.ok) return result;
+      const rejection = built.value.effortSent
+        ? effortRejection(result.error, prepared.value.adapter, request.reasoningEffort)
+        : 'none';
+      const schemaOutcome = built.value.schemaSent
+        ? schemaRejection(result.error, prepared.value.adapter)
+        : 'none';
+      if (rejection === 'none' && schemaOutcome === 'none') return result;
+      if (rejection !== 'none') {
+        sendReasoningEffort = false;
+        if (rejection === 'value') {
+          effortValueRejected.set(valueKey, scope);
+        } else if (!effortUnsupported.has(key)) {
+          // Added before the await: parallel calls that fail the same way record the tier once.
+          effortUnsupported.set(key, scope);
+          await recordUnsupported(deps.onReasoningEffortUnsupported, config.tier);
+        }
+      }
+      if (schemaOutcome !== 'none') {
+        sendSchema = false;
+        // A refused schema ('value') is retried in the prompt and forgotten: another may work.
+        if (schemaOutcome === 'parameter' && !schemaPromptOnly.has(key)) {
+          schemaPromptOnly.set(key, scope);
+          await recordUnsupported(deps.onJsonSchemaUnsupported, config.tier);
+        }
       }
     }
   }
 
+  /** One whole-reply call with the field fallbacks. */
+  function completeOnce(config: ModelCallConfig, request: ModelRequest): Promise<ModelResult> {
+    return withFallbacks<ModelResponse>(
+      config,
+      request,
+      false,
+      async (httpRequest, policy, adapter, info) => {
+        const reply = await http.send(httpRequest, policy);
+        if (!reply.ok) return reply;
+        // `send` has released the request's secrets by now; parse inside a new window so an error
+        // body that echoes the key (a 200 with an {error} object) is masked.
+        const unregister = registerRequestSecrets(httpRequest);
+        try {
+          const parsed = adapter.parseReply(reply.value.text);
+          return parsed.ok ? ok(stamped(parsed.value, info)) : parsed;
+        } finally {
+          unregister();
+        }
+      },
+    );
+  }
+
+  /**
+   * A reply with `finish: length`, no text and no tool call (a reasoning model spent its output
+   * tokens thinking) is asked for once more with the limit doubled, then reported as
+   * `provider_bad_output` (REQ-PROV-11#3). The second call goes through the same fallbacks, so what
+   * the first one learned (effort, schema mode) is already in the memory. The usage of the cut
+   * reply is kept in `discardedUsage` of the result or the error, never added to `usage`. A cancel
+   * or shutdown between the two calls ends the call as cancelled; a 4xx to the doubled limit (above
+   * the model's cap) is reported as the cut reply it follows.
+   */
   async function complete(config: ModelCallConfig, request: ModelRequest): Promise<ModelResult> {
     const end = begin();
     try {
-      return await withEffortFallback<ModelResponse>(
-        config,
-        request,
-        false,
-        async (httpRequest, policy, adapter) => {
-          const reply = await http.send(httpRequest, policy);
-          if (!reply.ok) return reply;
-          // `send` has released the request's secrets by now; parse inside a new window so an error
-          // body that echoes the key (a 200 with an {error} object) is masked.
-          const unregister = registerRequestSecrets(httpRequest);
-          try {
-            return adapter.parseReply(reply.value.text);
-          } finally {
-            unregister();
-          }
-        },
-      );
+      const first = await completeOnce(config, request);
+      if (!first.ok || !isEmptyLength(first.value)) return first;
+      const spent = [first.value.usage];
+      if (signalFor(request).aborted) return err(withDiscarded(cancelledError(), spent));
+      const second = await completeOnce(config, doubled(request));
+      if (!second.ok) {
+        return err(
+          isLimitRejection(second.error) ? lengthError(spent) : withDiscarded(second.error, spent),
+        );
+      }
+      if (isEmptyLength(second.value)) return err(lengthError([...spent, second.value.usage]));
+      return ok({
+        ...second.value,
+        discardedUsage: [...spent, ...(second.value.discardedUsage ?? [])],
+      });
     } finally {
       end();
     }
@@ -432,48 +647,122 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
     yield { type: 'done', response, streamFormat: 'none' };
   }
 
+  /** One streamed call with the field fallbacks. */
+  async function* streamOnce(
+    config: ModelCallConfig,
+    request: ModelRequest,
+  ): AsyncGenerator<ModelStreamEvent> {
+    const adapter = adapters.get(config.provider.apiFormat);
+    if (adapter?.readStream === undefined || config.provider.streamFormat === 'off') {
+      yield* eventsOf(await complete(config, request));
+      return;
+    }
+    const readStream = adapter.readStream;
+    const streamFormat = config.provider.streamFormat;
+    const opened = await withFallbacks<{
+      source: ProviderStream;
+      sent: ProviderRequest;
+      info: SendInfo;
+    }>(config, request, true, async (sent, policy, _adapter, info) => {
+      const source = await http.stream(sent, policy);
+      return source.ok ? ok({ source: source.value, sent, info }) : source;
+    });
+    if (!opened.ok) {
+      yield { type: 'error', error: opened.error };
+      return;
+    }
+    const { source, sent, info } = opened.value;
+    // The stream releases its own secrets when it ends; this window covers the whole iteration,
+    // so an error the reader builds from an in-stream event or buffered text is masked too.
+    const unregister = registerRequestSecrets(sent);
+    try {
+      for await (const event of readStream({
+        stream: source,
+        request: sent,
+        streamFormat,
+        signal: signalFor(request),
+        ...(deps.streamTailGraceMs === undefined ? {} : { tailGraceMs: deps.streamTailGraceMs }),
+        ...(deps.streamDrainMs === undefined ? {} : { drainMs: deps.streamDrainMs }),
+      })) {
+        yield event.type === 'done' ? { ...event, response: stamped(event.response, info) } : event;
+      }
+    } finally {
+      unregister();
+      await source.cancel();
+    }
+  }
+
+  /**
+   * The stream counterpart of the length retry. Text that is only whitespace is held back until
+   * real text, a tool call or the end arrives, so a cut reply that sent nothing but whitespace
+   * (a reasoning model right after its thinking) can be repeated with the doubled limit without
+   * the consumer seeing anything twice. Otherwise the events pass through at once.
+   */
   async function* stream(
     config: ModelCallConfig,
     request: ModelRequest,
   ): AsyncGenerator<ModelStreamEvent> {
     const end = begin();
     try {
-      const adapter = adapters.get(config.provider.apiFormat);
-      if (adapter?.readStream === undefined || config.provider.streamFormat === 'off') {
-        yield* eventsOf(await complete(config, request));
-        return;
-      }
-      const readStream = adapter.readStream;
-      const streamFormat = config.provider.streamFormat;
-      const opened = await withEffortFallback<{ source: ProviderStream; sent: ProviderRequest }>(
-        config,
-        request,
-        true,
-        async (sent, policy) => {
-          const source = await http.stream(sent, policy);
-          return source.ok ? ok({ source: source.value, sent }) : source;
-        },
-      );
-      if (!opened.ok) {
-        yield { type: 'error', error: opened.error };
-        return;
-      }
-      const { source, sent } = opened.value;
-      // The stream releases its own secrets when it ends; this window covers the whole iteration,
-      // so an error the reader builds from an in-stream event or buffered text is masked too.
-      const unregister = registerRequestSecrets(sent);
-      try {
-        yield* readStream({
-          stream: source,
-          request: sent,
-          streamFormat,
-          signal: signalFor(request),
-          ...(deps.streamTailGraceMs === undefined ? {} : { tailGraceMs: deps.streamTailGraceMs }),
-          ...(deps.streamDrainMs === undefined ? {} : { drainMs: deps.streamDrainMs }),
-        });
-      } finally {
-        unregister();
-        await source.cancel();
+      let current = request;
+      const spent: ModelUsage[] = [];
+      for (let attempt = 0; ; attempt++) {
+        let again = false;
+        let held: ModelStreamEvent[] = [];
+        let released = false;
+        for await (const event of streamOnce(config, current)) {
+          if (!released && event.type === 'text') {
+            held.push(event);
+            if (event.delta.trim() === '') continue;
+            released = true;
+            yield* held;
+            held = [];
+            continue;
+          }
+          if (!released && event.type === 'done' && isEmptyLength(event.response)) {
+            if (attempt === 0) {
+              spent.push(event.response.usage);
+              again = true;
+              break;
+            }
+            yield {
+              type: 'error',
+              error: lengthError([...spent, event.response.usage]),
+              streamFormat: event.streamFormat,
+            };
+            return;
+          }
+          released = true;
+          yield* held;
+          held = [];
+          if (attempt > 0 && event.type === 'done') {
+            yield {
+              ...event,
+              response: {
+                ...event.response,
+                discardedUsage: [...spent, ...(event.response.discardedUsage ?? [])],
+              },
+            };
+          } else if (attempt > 0 && event.type === 'error') {
+            yield {
+              ...event,
+              error: isLimitRejection(event.error)
+                ? lengthError(spent)
+                : withDiscarded(event.error, spent),
+            };
+          } else {
+            yield event;
+          }
+        }
+        if (!again) {
+          // The stream ended with only held whitespace and no terminal event: nothing to add.
+          return;
+        }
+        if (signalFor(request).aborted) {
+          yield { type: 'error', error: withDiscarded(cancelledError(), spent) };
+          return;
+        }
+        current = doubled(request);
       }
     } finally {
       end();
@@ -493,7 +782,7 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
     clearTimeout(timer);
   }
 
-  return { complete, stream, shutdown, clearEffortMemory };
+  return { complete, stream, shutdown, clearEffortMemory, clearSchemaMemory };
 }
 
 /** The process's model client and the transport it uses. */
@@ -507,6 +796,7 @@ export interface ModelRuntimeOptions {
   network: NetworkConfig;
   keys: ModelClientDeps['keys'];
   onReasoningEffortUnsupported?: ReasoningEffortUnsupportedHandler;
+  onJsonSchemaUnsupported?: JsonSchemaUnsupportedHandler;
   httpDeps?: ModelClientDeps['httpDeps'];
   adapters?: ModelClientDeps['adapters'];
   streamTailGraceMs?: number;
@@ -527,6 +817,9 @@ export function createModelRuntime(options: ModelRuntimeOptions): Result<ModelRu
   const deps: ModelClientDeps = { transport: transport.value, keys: options.keys };
   if (options.onReasoningEffortUnsupported !== undefined) {
     deps.onReasoningEffortUnsupported = options.onReasoningEffortUnsupported;
+  }
+  if (options.onJsonSchemaUnsupported !== undefined) {
+    deps.onJsonSchemaUnsupported = options.onJsonSchemaUnsupported;
   }
   if (options.httpDeps !== undefined) deps.httpDeps = options.httpDeps;
   if (options.adapters !== undefined) deps.adapters = options.adapters;

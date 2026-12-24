@@ -18,6 +18,9 @@ export type StreamFormat = 'auto' | 'sse' | 'ndjson' | 'off';
 
 export type JsonSchema = Record<string, unknown>;
 
+/** `model_tiers.json_schema_mode`: how the tier's provider takes a response schema. */
+export type JsonSchemaMode = 'native' | 'prompt_only';
+
 export interface CanonicalToolCall {
   id: string;
   name: string;
@@ -57,6 +60,13 @@ export interface ModelRequest {
   system: string;
   messages: CanonicalMessage[];
   tools?: ToolDefinition[];
+  /**
+   * Structured output. `schema` must already be strict (`toStrictSchema`). It is sent natively
+   * (`response_format` or `text.format`, `strict: true`) unless the tier is known to need
+   * `prompt_only`; the client then, or after a 400 that names the schema, drops the field and
+   * appends the schema to the system prompt instead (design 9.3). `structured.ts` parses and
+   * validates the reply either way.
+   */
   responseSchema?: { name: string; schema: JsonSchema };
   reasoningEffort: ReasoningEffort;
   maxOutputTokens: number;
@@ -88,6 +98,14 @@ export interface ModelResponse {
   reasoning: unknown[];
   usage: ModelUsage;
   finish: FinishReason;
+  /**
+   * Usage of the replies of this call that were thrown away: the first cut reply of a length retry
+   * (REQ-PROV-11#3). Absent when there are none. `usage` is only the reply returned, so the overflow
+   * rules and the calibration read the right numbers; budgets add `discardedUsage` (P3-20).
+   */
+  discardedUsage?: ModelUsage[];
+  /** How a requested `responseSchema` travelled: absent when the request had none. */
+  schemaMode?: JsonSchemaMode;
 }
 
 /**
@@ -159,6 +177,15 @@ export interface ModelCallConfig {
   tier?: ModelTier;
   /** `model_tiers.reasoning_effort_supported`: false means the field is not sent at all. */
   reasoningEffortSupported?: boolean | null;
+  /** `model_tiers.json_schema_mode`: `prompt_only` means the schema is never sent natively. */
+  jsonSchemaMode?: JsonSchemaMode | null;
+  /**
+   * Send the schema natively whatever `jsonSchemaMode` and this process's memory say (Test
+   * connection retests native mode, design 9.7). A rejection still falls back to the prompt. The
+   * caller records the result and calls `clearSchemaMemory`. Settings that decide the schema field
+   * (`omit_fields`, `extra_body`) still win.
+   */
+  forceNativeSchema?: boolean;
 }
 
 /** Decrypted credentials of one call. They live for the call and are never stored or logged. */
@@ -204,8 +231,9 @@ export interface BodyOptions {
 
 /**
  * A body field a provider may reject with a 4xx, and so be retried without it (the pattern of
- * D4-L2; the schema-mode fallback of P3-09 reuses it). `buildBody` must leave the field out when its
- * option (`sendReasoningEffort`) is false.
+ * D4-L2; the schema-mode fallback of P3-09 reuses it). `buildBody` must leave the effort field out
+ * when `sendReasoningEffort` is false; the schema field is left out when the request carries no
+ * `responseSchema` (the client strips it for the prompt-only retry).
  */
 export interface BodyFieldSpec {
   /** Top-level body key that carries the field (`reasoning_effort`, or `reasoning` when nested). */
@@ -221,6 +249,8 @@ export interface FormatAdapter {
   readonly defaultPath: string;
   /** The reasoning-effort field of this format, for the D4-L2 fallback (REQ-PROV-04#3). */
   readonly effort: BodyFieldSpec;
+  /** The structured-output field of this format, for the schema fallback (REQ-PROV-13#2). */
+  readonly schema: BodyFieldSpec;
   /** Step 1 of design 9.3: the body for this format, before `extra_body` and `omit_fields`. */
   buildBody(
     request: ModelRequest,

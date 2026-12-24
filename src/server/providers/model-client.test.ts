@@ -13,6 +13,7 @@ import { createModelClient, createModelRuntime } from './model-client.js';
 import type { ModelRuntime, ModelRuntimeOptions } from './model-client.js';
 import type { FormatAdapter, ModelStreamEvent, ModelTier } from './types.js';
 import { providerFixtureWithKey } from '../../../test/support/provider-fixtures';
+import { collectEvents, scriptedStream } from '../../../test/support/provider-streams';
 
 const fakes: FakeLlm[] = [];
 const runtimes: ModelRuntime[] = [];
@@ -1197,5 +1198,101 @@ describe('stream readers get the request and a redaction window', () => {
     expect(events).toEqual([{ type: 'text', delta: 'provider said [redacted]' }]);
     // Released afterwards.
     expect(redact(KEY)).toBe(KEY);
+  });
+});
+
+describe('a cancel or a shutdown between the two length attempts', () => {
+  const CUT = JSON.stringify({
+    choices: [{ message: { content: '' }, finish_reason: 'length' }],
+    usage: { prompt_tokens: 100, completion_tokens: 300 },
+  });
+
+  /** A client whose first reply is cut; `onFirstDone` runs when that first attempt is over. */
+  function stubbed(onFirstDone: (client: ReturnType<typeof createModelClient>) => void): {
+    client: ReturnType<typeof createModelClient>;
+    fx: ReturnType<typeof providerFixture>;
+    sends: () => number;
+  } {
+    const fx = providerFixture('http://127.0.0.1:8080/v1');
+    let sends = 0;
+    // eslint-disable-next-line prefer-const -- the stub below needs the client it is passed to
+    let client: ReturnType<typeof createModelClient>;
+    const http: ProviderHttpClient = {
+      send: () => {
+        sends++;
+        if (sends === 1) onFirstDone(client);
+        return Promise.resolve(ok({ status: 200, headers: new Headers(), attempts: 1, text: CUT }));
+      },
+      stream: () => {
+        sends++;
+        const inner = scriptedStream([CUT], 'application/json');
+        // The reader is done with the body when the client cancels it: the first attempt is over.
+        return Promise.resolve(
+          ok({
+            ...inner,
+            read: () => inner.read(),
+            cancel: () => {
+              if (sends === 1) onFirstDone(client);
+              return inner.cancel();
+            },
+          }),
+        );
+      },
+    };
+    client = createModelClient({
+      transport: { dispatcher: undefined as never, close: () => Promise.resolve() },
+      keys: { encryptionKey: fx.key },
+      http,
+    });
+    return { client, fx, sends: () => sends };
+  }
+
+  const request = (extra: Partial<ReturnType<typeof modelRequest>> = {}) =>
+    modelRequest({ maxOutputTokens: 300, ...extra });
+
+  it('ends complete() as cancelled when the caller aborts, with the usage already spent', async () => {
+    const controller = new AbortController();
+    const { client, fx, sends } = stubbed(() => controller.abort());
+    const error = failed(await client.complete(fx.config, request({ signal: controller.signal })));
+    expect(error).toMatchObject({ cancelled: true, discardedUsage: [{ input: 100, output: 300 }] });
+    expect(failureKind(error)).toBe('cancelled');
+    expect(sends()).toBe(1);
+  });
+
+  it('ends complete() as cancelled when shutdown() runs, and shutdown still returns', async () => {
+    let closing: Promise<void> | undefined;
+    const { client, fx, sends } = stubbed((c) => {
+      closing = c.shutdown();
+    });
+    const error = failed(await client.complete(fx.config, request()));
+    expect(error).toMatchObject({ cancelled: true, discardedUsage: [{ output: 300 }] });
+    expect(failureKind(error)).toBe('cancelled');
+    expect(sends()).toBe(1);
+    await closing;
+  });
+
+  it('ends stream() as one cancelled error when the caller aborts', async () => {
+    const controller = new AbortController();
+    const { client, fx, sends } = stubbed(() => controller.abort());
+    const events = await collectEvents(
+      client.stream(fx.config, request({ signal: controller.signal })),
+    );
+    expect(events.map((e) => e.type)).toEqual(['error']);
+    expect(events[0]).toMatchObject({
+      error: { cancelled: true, discardedUsage: [{ output: 300 }] },
+    });
+    expect(sends()).toBe(1);
+  });
+
+  it('ends stream() as one cancelled error when shutdown() runs', async () => {
+    let closing: Promise<void> | undefined;
+    const { client, fx, sends } = stubbed((c) => {
+      closing = c.shutdown();
+    });
+    const events = await collectEvents(client.stream(fx.config, request()));
+    expect(events.map((e) => e.type)).toEqual(['error']);
+    expect(events[0]).toMatchObject({ error: { cancelled: true } });
+    expect(sends()).toBe(1);
+    await closing;
   });
 });

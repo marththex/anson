@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-09 — Strict JSON schemas, structured-output fallback, length retry
-- Last updated: 2026-12-24 (tasks done: 63/162)
+- Current task: P3-10 — Test connection and context probe (probeContext)
+- Last updated: 2026-12-24 (tasks done: 64/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

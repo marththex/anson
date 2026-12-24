@@ -1061,6 +1061,7 @@ Commands, in order (all must pass):
   - No call leaves the fake server; nothing logs prompts, secrets or responses (only timings and pass flags).
   - Carry-over from P3-01 review: the stored `detected_context` is the prompt size actually sent in the first passing step-down probe (the true lower bound), and design 9.7 item 5 and 7.5 say so; `contextProbe` gains `detected?: number` (and the step reached) so the UI shows it; when no step passes the result is `ok:false` with the "under 25% of the setting" warning and an older stored `detected_context` is cleared (or design states why it is kept); the warning text in design 9.7 and this task agree on whether a suggested `context_window` number is shown.
   - Carry-over from P3-07 review B (L3): the Responses adapter clamps max_output_tokens to at least 16 (the API minimum); the context probe and Test connection must not rely on a smaller output limit for Responses-format providers.
+  - Carry-over from P3-09 review B (L10): Test connection reports ModelResponse.schemaMode and retests native structured output with ModelCallConfig.forceNativeSchema, so an Admin can see and reset a tier that fell back to prompt_only.
 - Verify: `npm test -- src/server/providers/test-connection src/server/providers/probe`.
 
 ### P3-11 · Provider and tier admin service and API
@@ -1080,6 +1081,7 @@ Commands, in order (all must pass):
   - Carry-over from P3-04 review B: writes that touch several provider rows (tier PUT, provider updates) lock the provider rows in ascending id order before writing (a cross-provider deadlock 40P01 was reproduced with the tier trigger's FOR SHARE), and AGENTS.md's lock-order list gains this step; `base_url` is normalised before storing (lower-case scheme and host, no trailing slash, per design 9.3).
   - Carry-over from P3-04 review B round 2: the service also parses `path` with `URLSearchParams` and applies the credential-name test to each decoded parameter name (the DB regex is an accident guard, not proof against `%6Bey=` or `;key=`).
   - Carry-over from P3-06 review B (L-iii): every provider or tier update, and every Admin re-enable of reasoning_effort_supported, calls the ModelClient clearEffortMemory for the affected provider/model/tier (tested), so the in-process D4-L2 memo never outlives an Admin change.
+  - Carry-over from P3-09: implement the ModelClient onJsonSchemaUnsupported(tier) port as an update of model_tiers.json_schema_mode to prompt_only (and onReasoningEffortUnsupported as reasoning_effort_supported=false), pass jsonSchemaMode and reasoningEffortSupported in ModelCallConfig from the tier row, and call clearSchemaMemory as well as clearEffortMemory on every provider or tier update and Admin re-enable (tested).
 - Verify: `npx jest test/integration/providers-api`.
 
 ### P3-12 · Migration 0006: Anson tables (runs, calls, conversations, messages, memory, autonomy, proposals)
@@ -1197,6 +1199,7 @@ Commands, in order (all must pass):
   - Carry-over from P3-07 review B (L8): history trimming never keeps a function_call_output (or Chat tool message) whose matching function_call / assistant tool_calls turn was trimmed; tool-call arguments from the model are treated as untrusted (own __proto__/constructor keys ignored before Zod validation); a Responses status:'failed' with a transient code (server_error, rate_limit) is retried by the agent loop at most once, a cancel never.
   - Carry-over from P3-08 review B (L4): provider keep-alive comments and heartbeats reset the HTTP idle timer, so each model call in a run also has a wall-clock limit (named constant, configurable) that aborts the stream and reports provider_timeout; tested with a fake that sends only heartbeats.
   - Carry-over from P3-08 review B2 (L1): consumers act on the ModelStreamEvent done event (finish the step or message, release the user) without waiting for the stream iterator to finish; the up-to-250 ms keep-alive drain after done must never delay what the user sees.
+  - Carry-over from P3-09 review B (M2): run and step budgets count ModelResponse.discardedUsage and the usage carried on provider_bad_output errors and stream error events (length retries, fallback retries, failed structured parses), not only the final reply usage; tested.
 - Verify: `npx jest test/integration/agent-loop`.
 
 ### P3-21 · Prompt assembly: blocks, untrusted data, window fitting, caching
@@ -1223,6 +1226,7 @@ Commands, in order (all must pass):
   - Chat starts with `read`, `metrics` and `request_tools({groups})`; calling a tool from an ungranted group auto-grants it (cap of 3 requests, size rule applies); `pregrant.ts` grants groups by deterministic whole-word, case-insensitive keywords on the user message (item key, move, assign, rank, archive, comment, link, estimate, sprint words, retro, report, remember ...).
   - Serialized tool definitions per task are at most 4,000 estimated tokens (6,000 for a chat that requested every group, else the request is refused), asserted for every task and the largest chat set; every tool result is capped at 25 rows and 4,000 estimated tokens with `truncated:true` and a narrowing hint.
   - `execTool` parses arguments with the tool schema, returns `validation_failed` fields to the model, wraps untrusted strings, records every result in the `ToolResultLog`.
+  - Carry-over from P3-09 review B (L11): tool parameter and structured-output schemas are static code; no board-derived or user text in enum or description (the schema is copied into the system prompt in prompt_only mode); a test walks every registered schema and fails on a non-literal enum or description source.
 - Verify: `npm test -- src/server/anson/tools`.
 
 ### P3-23 · Write tools wrapping commands (items, sprints, memory) with reasons and approval quotes

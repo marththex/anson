@@ -34,6 +34,8 @@ export interface FormatContract {
   wirePath: string;
   /** What a server says when it does not know the effort field. */
   effortRejection: string;
+  /** What a server says when it does not take the native response schema. */
+  schemaRejection: string;
   hasEffort(body: Body): boolean;
   /** The system prompt as the format carries it. */
   systemText(body: Body): unknown;
@@ -41,6 +43,10 @@ export interface FormatContract {
   tokenLimit(body: Body): unknown;
   /** `{ name, strict, schema }` of the structured-output request, if there is one. */
   schemaFormat(body: Body): Body | undefined;
+  /** The top-level body key that carries the response schema (`omit_fields` can remove it). */
+  schemaField: string;
+  /** A value `extra_body` can give the schema field that is not a schema (it replaces ours). */
+  schemaOverride: unknown;
   /** A good reply (text `fine`, with usage) as the format writes it, plus the given `error` field. */
   goodReply(error: unknown): Body;
   /** The tool results the body carries, in order. */
@@ -52,6 +58,8 @@ interface Setup {
   client: ModelRuntime['client'];
   server: FakeLlm;
   unsupported: ModelTier[];
+  /** Tiers recorded as `prompt_only` through the schema handler. */
+  schemaModes: ModelTier[];
 }
 
 function isRecord(value: unknown): value is Body {
@@ -67,9 +75,12 @@ export const chatCompletionsContract: FormatContract = {
   settings: { apiFormat: 'chat_completions', path: '/chat/completions' },
   wirePath: '/v1/chat/completions',
   effortRejection: 'Unrecognized request argument supplied: reasoning_effort',
+  schemaRejection: "Invalid parameter: 'response_format' of type 'json_schema' is not supported.",
   hasEffort: (body) => body.reasoning_effort !== undefined,
   systemText: (body) => records(body.messages)[0]?.content,
   tokenLimit: (body) => body.max_tokens,
+  schemaField: 'response_format',
+  schemaOverride: { type: 'text' },
   schemaFormat: (body) => {
     const format = isRecord(body.response_format) ? body.response_format : undefined;
     return isRecord(format?.json_schema) ? format.json_schema : undefined;
@@ -90,9 +101,12 @@ export const responsesContract: FormatContract = {
   settings: { apiFormat: 'responses', path: '/responses' },
   wirePath: '/v1/responses',
   effortRejection: "Unknown parameter: 'reasoning.effort'.",
+  schemaRejection: "Unknown parameter: 'text.format'.",
   hasEffort: (body) => isRecord(body.reasoning) && body.reasoning.effort !== undefined,
   systemText: (body) => body.instructions,
   tokenLimit: (body) => body.max_output_tokens,
+  schemaField: 'text',
+  schemaOverride: { verbosity: 'low' },
   schemaFormat: (body) => {
     const text = isRecord(body.text) ? body.text : undefined;
     return isRecord(text?.format) ? text.format : undefined;
@@ -140,17 +154,21 @@ export function defineFormatContract(format: FormatContract): void {
       settings: { ...format.settings, ...options.settings },
     });
     const unsupported: ModelTier[] = [];
+    const schemaModes: ModelTier[] = [];
     const created = createModelRuntime({
       network: { caBundlePaths: [] },
       keys: { encryptionKey: fx.key },
       onReasoningEffortUnsupported: (tier) => {
         unsupported.push(tier);
       },
+      onJsonSchemaUnsupported: (tier) => {
+        schemaModes.push(tier);
+      },
       httpDeps: { sleep: () => Promise.resolve() },
     });
     if (!created.ok) throw new Error(created.error.message);
     runtimes.push(created.value);
-    return { fx, client: created.value.client, server, unsupported };
+    return { fx, client: created.value.client, server, unsupported, schemaModes };
   }
 
   async function arrived(server: FakeLlm): Promise<void> {
@@ -460,6 +478,813 @@ export function defineFormatContract(format: FormatContract): void {
         // The row holds only ciphertext.
         expect(JSON.stringify(fx.config.provider)).not.toContain('org-7f3a9c21');
         expect(JSON.stringify(fx.config.provider)).not.toContain(KEY);
+      });
+    });
+  });
+
+  describe(`${format.name}: structured output and length retry (REQ-PROV-13, REQ-PROV-11#3)`, () => {
+    const SCHEMA = {
+      name: 'out',
+      schema: {
+        type: 'object',
+        properties: { title: { type: ['string', 'null'] } },
+        required: ['title'],
+        additionalProperties: false,
+      },
+    };
+    const hasSchema = (body: Body): boolean => format.schemaFormat(body) !== undefined;
+    const sawSchema = (r: { body: unknown }): boolean => hasSchema(r.body as Body);
+    const withSchema = (extra: Partial<ModelRequest> = {}): ModelRequest =>
+      modelRequest({ responseSchema: SCHEMA, ...extra });
+    const inPrompt = (body: Body): void => {
+      expect(hasSchema(body)).toBe(false);
+      const system = String(format.systemText(body));
+      expect(system.startsWith('You are a test assistant.')).toBe(true);
+      expect(system).toContain('OUTPUT FORMAT');
+      expect(system).toContain(JSON.stringify(SCHEMA.schema));
+    };
+
+    describe('the schema fallback', () => {
+      it('sends the strict schema natively and leaves the system prompt alone', async () => {
+        const { client, fx, server, schemaModes } = await setup([
+          { reply: jsonReply({ title: 'T' }) },
+        ]);
+        const result = await client.complete(fx.config, withSchema());
+        expect(result).toMatchObject({ ok: true });
+        expect(format.schemaFormat(sentBody(server))).toMatchObject({
+          name: 'out',
+          strict: true,
+          schema: SCHEMA.schema,
+        });
+        expect(format.systemText(sentBody(server))).toBe('You are a test assistant.');
+        expect(schemaModes).toEqual([]);
+      });
+
+      it('retries once with the schema in the prompt after a 400 that names it, and records the tier', async () => {
+        const { client, fx, server, schemaModes, unsupported } = await setup(
+          [
+            {
+              match: { where: sawSchema },
+              reply: errorReply(400, { message: format.schemaRejection }),
+            },
+            { reply: jsonReply({ title: 'T' }) },
+          ],
+          { config: { tier: 'writer' } },
+        );
+        const result = await client.complete(fx.config, withSchema());
+        expect(result).toMatchObject({ ok: true, value: { text: '{"title":"T"}' } });
+        expect(server.requests).toHaveLength(2);
+        expect(hasSchema(sentBody(server, 0))).toBe(true);
+        inPrompt(sentBody(server, 1));
+        expect(schemaModes).toEqual(['writer']);
+        expect(unsupported).toEqual([]);
+        // The retry keeps everything else: limit, effort, the user message.
+        expect(format.tokenLimit(sentBody(server, 1))).toBe(256);
+        expect(format.hasEffort(sentBody(server, 1))).toBe(true);
+        expect(server.requests[1]?.lastUser).toBe('hello there');
+      });
+
+      it('remembers the outcome: the next call goes straight to the prompt and the handler is not called again', async () => {
+        const { client, fx, server, schemaModes } = await setup(
+          [
+            {
+              match: { where: sawSchema },
+              reply: errorReply(400, { message: format.schemaRejection }),
+            },
+            { reply: jsonReply({ title: 'T' }) },
+          ],
+          { config: { tier: 'writer' } },
+        );
+        await client.complete(fx.config, withSchema());
+        const second = await client.complete(fx.config, withSchema());
+        expect(second.ok).toBe(true);
+        expect(server.requests).toHaveLength(3);
+        inPrompt(sentBody(server, 2));
+        expect(schemaModes).toEqual(['writer']);
+        // A different tier of the same provider has its own memory.
+        const other = await client.complete({ ...fx.config, tier: 'planner' }, withSchema());
+        expect(other.ok).toBe(true);
+        expect(hasSchema(sentBody(server, 3))).toBe(true);
+      });
+
+      it('forgets the outcome on clearSchemaMemory', async () => {
+        const { client, fx, server } = await setup(
+          [
+            {
+              match: { where: sawSchema },
+              reply: errorReply(400, { message: format.schemaRejection }),
+              times: 1,
+            },
+            { reply: jsonReply({ title: 'T' }) },
+          ],
+          { config: { tier: 'writer' } },
+        );
+        await client.complete(fx.config, withSchema());
+        client.clearSchemaMemory({ baseUrl: fx.config.provider.baseUrl });
+        await client.complete(fx.config, withSchema());
+        expect(server.requests).toHaveLength(3);
+        expect(hasSchema(sentBody(server, 2))).toBe(true);
+      });
+
+      it('never sends the schema natively when the tier is stored as prompt_only', async () => {
+        const { client, fx, server, schemaModes } = await setup(
+          [{ reply: jsonReply({ title: 'T' }) }],
+          { config: { tier: 'writer', jsonSchemaMode: 'prompt_only' } },
+        );
+        const result = await client.complete(fx.config, withSchema());
+        expect(result.ok).toBe(true);
+        expect(server.requests).toHaveLength(1);
+        inPrompt(sentBody(server));
+        expect(schemaModes).toEqual([]);
+      });
+
+      it('does not fall back for a 400 that is about something else', async () => {
+        const { client, fx, server, schemaModes } = await setup(
+          [{ reply: errorReply(400, { message: 'Invalid value for temperature' }) }],
+          { config: { tier: 'writer' } },
+        );
+        const result = await client.complete(fx.config, withSchema());
+        expect(result).toMatchObject({ ok: false, error: { code: 'provider_error', status: 400 } });
+        expect(server.requests).toHaveLength(1);
+        expect(schemaModes).toEqual([]);
+      });
+
+      it('does not fall back for a 400 that names the schema only in the echoed request', async () => {
+        const { client, fx, server, schemaModes } = await setup(
+          [
+            {
+              reply: errorReply(400, {
+                body: {
+                  error: {
+                    message: 'Invalid value for temperature',
+                    type: 'invalid_request_error',
+                  },
+                  request: { response_format: { type: 'json_schema' } },
+                },
+              }),
+            },
+          ],
+          { config: { tier: 'writer' } },
+        );
+        const result = await client.complete(fx.config, withSchema());
+        expect(result.ok).toBe(false);
+        expect(server.requests).toHaveLength(1);
+        expect(schemaModes).toEqual([]);
+      });
+
+      it.each([401, 403, 429])(
+        'does not fall back for a %i whose text names the schema',
+        async (status) => {
+          const { client, fx, server, schemaModes } = await setup(
+            [{ reply: errorReply(status, { message: format.schemaRejection }) }],
+            { config: { tier: 'writer' } },
+          );
+          const result = await client.complete(fx.config, withSchema());
+          expect(result.ok).toBe(false);
+          expect(server.requests).toHaveLength(1);
+          expect(schemaModes).toEqual([]);
+        },
+      );
+
+      describe.each([
+        [
+          'omit_fields lists it',
+          (): Partial<ProviderSettings> => ({ omitFields: [format.schemaField] }),
+        ],
+        [
+          'extra_body replaces it',
+          (): Partial<ProviderSettings> => ({
+            extraBody: { [format.schemaField]: format.schemaOverride },
+          }),
+        ],
+      ])('when %s', (_name, settingsOf) => {
+        it('puts the schema in the prompt from the start, and remembers nothing', async () => {
+          const { client, fx, server, schemaModes } = await setup(
+            [{ reply: jsonReply({ title: 'T' }) }],
+            { config: { tier: 'writer' }, settings: settingsOf() },
+          );
+          for (let call = 1; call <= 2; call++) {
+            const result = await client.complete(fx.config, withSchema());
+            expect(result).toMatchObject({ ok: true, value: { schemaMode: 'prompt_only' } });
+            expect(server.requests).toHaveLength(call);
+            inPrompt(sentBody(server, call - 1));
+          }
+          expect(schemaModes).toEqual([]);
+        });
+
+        it('does not retry or record a 400 that names the schema', async () => {
+          const { client, fx, server, schemaModes } = await setup(
+            [{ reply: errorReply(400, { message: format.schemaRejection }) }],
+            { config: { tier: 'writer' }, settings: settingsOf() },
+          );
+          const result = await client.complete(fx.config, withSchema());
+          expect(result.ok).toBe(false);
+          expect(server.requests).toHaveLength(1);
+          expect(schemaModes).toEqual([]);
+        });
+      });
+
+      it('sends no schema block for a call that has none, whatever the settings', async () => {
+        const { client, fx, server } = await setup([{ reply: textReply('ok') }], {
+          settings: { omitFields: [format.schemaField] },
+        });
+        await client.complete(fx.config, modelRequest());
+        expect(String(format.systemText(sentBody(server)))).toBe('You are a test assistant.');
+      });
+
+      it('does not fall back for a request that has no schema', async () => {
+        const { client, fx, server, schemaModes } = await setup(
+          [{ reply: errorReply(400, { message: format.schemaRejection }) }],
+          { config: { tier: 'writer' } },
+        );
+        const result = await client.complete(fx.config, modelRequest());
+        expect(result.ok).toBe(false);
+        expect(server.requests).toHaveLength(1);
+        expect(schemaModes).toEqual([]);
+      });
+
+      it('returns the second 400 when the prompt-only retry fails too, with no third request', async () => {
+        const { client, fx, server } = await setup(
+          [{ reply: errorReply(400, { message: format.schemaRejection }) }],
+          { config: { tier: 'writer' } },
+        );
+        const result = await client.complete(fx.config, withSchema());
+        expect(result).toMatchObject({ ok: false, error: { status: 400 } });
+        expect(server.requests).toHaveLength(2);
+      });
+
+      it('survives a handler that throws', async () => {
+        const server = await startFakeLlm({
+          scripts: [
+            {
+              match: { where: sawSchema },
+              reply: errorReply(400, { message: format.schemaRejection }),
+            },
+            { reply: jsonReply({ title: 'T' }) },
+          ],
+        });
+        fakes.push(server);
+        const fx = providerFixture(server.baseUrl, {
+          settings: format.settings,
+          config: { tier: 'writer' },
+        });
+        const created = createModelRuntime({
+          network: { caBundlePaths: [] },
+          keys: { encryptionKey: fx.key },
+          onJsonSchemaUnsupported: () => {
+            throw new Error('database is down');
+          },
+          httpDeps: { sleep: () => Promise.resolve() },
+        });
+        if (!created.ok) throw new Error(created.error.message);
+        runtimes.push(created.value);
+        const result = await created.value.client.complete(fx.config, withSchema());
+        expect(result.ok).toBe(true);
+        expect(server.requests).toHaveLength(2);
+      });
+
+      it('does not mistake the effort rejection for a schema rejection, and the reverse', async () => {
+        const { client, fx, server, schemaModes, unsupported } = await setup(
+          [
+            {
+              match: { where: (r) => format.hasEffort(r.body as Body) },
+              reply: errorReply(400, { message: format.effortRejection }),
+            },
+            { reply: jsonReply({ title: 'T' }) },
+          ],
+          { config: { tier: 'writer' } },
+        );
+        const result = await client.complete(fx.config, withSchema({ reasoningEffort: 'high' }));
+        expect(result.ok).toBe(true);
+        expect(server.requests).toHaveLength(2);
+        expect(hasSchema(sentBody(server, 1))).toBe(true);
+        expect(format.hasEffort(sentBody(server, 1))).toBe(false);
+        expect(unsupported).toEqual(['writer']);
+        expect(schemaModes).toEqual([]);
+      });
+
+      it('drops both fields at once when one 400 names both', async () => {
+        const { client, fx, server, schemaModes, unsupported } = await setup(
+          [
+            {
+              match: { where: (r) => format.hasEffort(r.body as Body) && sawSchema(r) },
+              reply: errorReply(400, {
+                message: `${format.effortRejection} ${format.schemaRejection}`,
+              }),
+            },
+            { reply: jsonReply({ title: 'T' }) },
+          ],
+          { config: { tier: 'writer' } },
+        );
+        const result = await client.complete(fx.config, withSchema({ reasoningEffort: 'high' }));
+        expect(result.ok).toBe(true);
+        expect(server.requests).toHaveLength(2);
+        expect(format.hasEffort(sentBody(server, 1))).toBe(false);
+        inPrompt(sentBody(server, 1));
+        expect(unsupported).toEqual(['writer']);
+        expect(schemaModes).toEqual(['writer']);
+      });
+
+      it('runs the two fallbacks one after the other: three requests at most', async () => {
+        const { client, fx, server, schemaModes, unsupported } = await setup(
+          [
+            {
+              match: { where: (r) => format.hasEffort(r.body as Body) },
+              reply: errorReply(400, { message: format.effortRejection }),
+            },
+            {
+              match: { where: sawSchema },
+              reply: errorReply(400, { message: format.schemaRejection }),
+            },
+            { reply: jsonReply({ title: 'T' }) },
+          ],
+          { config: { tier: 'writer' } },
+        );
+        const result = await client.complete(fx.config, withSchema({ reasoningEffort: 'high' }));
+        expect(result.ok).toBe(true);
+        expect(server.requests).toHaveLength(3);
+        expect(format.hasEffort(sentBody(server, 1))).toBe(false);
+        expect(hasSchema(sentBody(server, 1))).toBe(true);
+        expect(format.hasEffort(sentBody(server, 2))).toBe(false);
+        inPrompt(sentBody(server, 2));
+        expect(unsupported).toEqual(['writer']);
+        expect(schemaModes).toEqual(['writer']);
+      });
+
+      it('stops after three requests when a provider keeps refusing', async () => {
+        const { client, fx, server } = await setup(
+          [
+            {
+              reply: errorReply(400, {
+                message: `${format.effortRejection} ${format.schemaRejection}`,
+              }),
+            },
+          ],
+          { config: { tier: 'writer' } },
+        );
+        const result = await client.complete(fx.config, withSchema({ reasoningEffort: 'high' }));
+        expect(result.ok).toBe(false);
+        expect(server.requests.length).toBeLessThanOrEqual(3);
+      });
+
+      it('falls back in stream mode too', async () => {
+        const { client, fx, server, schemaModes } = await setup(
+          [
+            {
+              match: { where: sawSchema },
+              reply: errorReply(400, { message: format.schemaRejection }),
+            },
+            { reply: jsonReply({ title: 'S' }) },
+          ],
+          { config: { tier: 'writer' } },
+        );
+        const events = await collectEvents(client.stream(fx.config, withSchema()));
+        expect(events.at(-1)).toMatchObject({ type: 'done', response: { text: '{"title":"S"}' } });
+        expect(server.requests).toHaveLength(2);
+        expect(sentBody(server, 1).stream).toBe(true);
+        inPrompt(sentBody(server, 1));
+        expect(schemaModes).toEqual(['writer']);
+      });
+    });
+
+    describe('how the schema travelled, and the wording of a rejection', () => {
+      it('says so on the response: native, prompt_only, or nothing without a schema', async () => {
+        const { client, fx } = await setup(
+          [
+            {
+              match: { where: sawSchema },
+              reply: errorReply(400, { message: format.schemaRejection }),
+              times: 1,
+            },
+            { reply: jsonReply({ title: 'T' }) },
+          ],
+          { config: { tier: 'writer' } },
+        );
+        const fallback = await client.complete(fx.config, withSchema());
+        expect(fallback).toMatchObject({ ok: true, value: { schemaMode: 'prompt_only' } });
+        const plain = await client.complete(fx.config, modelRequest());
+        expect(plain.ok && plain.value.schemaMode).toBeUndefined();
+        const native = await client.complete({ ...fx.config, tier: 'planner' }, withSchema());
+        expect(native).toMatchObject({ ok: true, value: { schemaMode: 'native' } });
+      });
+
+      it('says so in stream mode too', async () => {
+        const { client, fx } = await setup([{ reply: jsonReply({ title: 'T' }) }]);
+        const events = await collectEvents(client.stream(fx.config, withSchema()));
+        expect(events.at(-1)).toMatchObject({ type: 'done', response: { schemaMode: 'native' } });
+      });
+
+      it('forceNativeSchema sends the schema natively whatever is stored or remembered', async () => {
+        const { client, fx, server, schemaModes } = await setup(
+          [{ reply: jsonReply({ title: 'T' }) }],
+          { config: { tier: 'writer', jsonSchemaMode: 'prompt_only' } },
+        );
+        const forced = { ...fx.config, forceNativeSchema: true };
+        const first = await client.complete(forced, withSchema());
+        expect(first).toMatchObject({ ok: true, value: { schemaMode: 'native' } });
+        expect(hasSchema(sentBody(server, 0))).toBe(true);
+        // The plain config still honours the stored mode.
+        await client.complete(fx.config, withSchema());
+        inPrompt(sentBody(server, 1));
+        expect(schemaModes).toEqual([]);
+      });
+
+      it('forceNativeSchema ignores the memory of an earlier rejection, and still falls back', async () => {
+        const { client, fx, server } = await setup(
+          [
+            {
+              reply: errorReply(400, { message: format.schemaRejection }),
+              match: { where: sawSchema },
+            },
+            { reply: jsonReply({ title: 'T' }) },
+          ],
+          { config: { tier: 'writer' } },
+        );
+        await client.complete(fx.config, withSchema());
+        expect(server.requests).toHaveLength(2);
+        const forced = await client.complete(
+          { ...fx.config, forceNativeSchema: true },
+          withSchema(),
+        );
+        expect(forced).toMatchObject({ ok: true, value: { schemaMode: 'prompt_only' } });
+        expect(server.requests).toHaveLength(4);
+        expect(hasSchema(sentBody(server, 2))).toBe(true);
+        inPrompt(sentBody(server, 3));
+      });
+
+      it('throws for a schema name providers refuse (a bug of the caller)', async () => {
+        const { client, fx, server } = await setup([{ reply: jsonReply({ title: 'T' }) }]);
+        for (const name of ['', 'has space', 'x'.repeat(65), 'dot.name']) {
+          await expect(
+            client.complete(fx.config, modelRequest({ responseSchema: { ...SCHEMA, name } })),
+          ).rejects.toThrow(/schema name/);
+        }
+        expect(server.requests).toHaveLength(0);
+      });
+
+      it('retries a refused schema in the prompt but records and remembers nothing', async () => {
+        const { client, fx, server, schemaModes } = await setup(
+          [
+            {
+              match: { where: sawSchema },
+              reply: errorReply(400, {
+                message:
+                  "Invalid schema for response_format 'out': In context=(), 'additionalProperties' is required to be supplied and to be false.",
+              }),
+            },
+            { reply: jsonReply({ title: 'T' }) },
+          ],
+          { config: { tier: 'writer' } },
+        );
+        const first = await client.complete(fx.config, withSchema());
+        expect(first).toMatchObject({ ok: true, value: { schemaMode: 'prompt_only' } });
+        inPrompt(sentBody(server, 1));
+        // Nothing was remembered: the next call tries the native mode again.
+        await client.complete(fx.config, withSchema());
+        expect(server.requests).toHaveLength(4);
+        expect(hasSchema(sentBody(server, 2))).toBe(true);
+        expect(schemaModes).toEqual([]);
+      });
+
+      const REFUSED = 'retry only';
+      const UNSUPPORTED = 'retry and record';
+      it.each([
+        [
+          'OpenAI: the schema name',
+          "Invalid 'response_format.json_schema.name': string does not match pattern.",
+          REFUSED,
+        ],
+        ['Ollama: its grammar conversion failed', 'invalid JSON schema in format', REFUSED],
+        [
+          'llama.cpp: conversion failed',
+          'JSON schema conversion failed: Unrecognized schema: {"type":"foo"}',
+          REFUSED,
+        ],
+        [
+          'vLLM: xgrammar features',
+          'The provided JSON schema contains features not supported by xgrammar.',
+          REFUSED,
+        ],
+        ['vLLM: guided decoding', 'Guided decoding is not supported by this backend', UNSUPPORTED],
+        [
+          'a parameter the schema field contains',
+          "Unknown parameter: 'response_format.json_schema.schema.additionalProperties'.",
+          UNSUPPORTED,
+        ],
+        ['LM Studio', "'response_format.type' must be 'json_schema' or 'text'", UNSUPPORTED],
+      ])('%s', async (_name, message, outcome) => {
+        const { client, fx, server, schemaModes } = await setup(
+          [
+            { match: { where: sawSchema }, reply: errorReply(400, { message }) },
+            { reply: jsonReply({ title: 'T' }) },
+          ],
+          { config: { tier: 'writer' } },
+        );
+        const result = await client.complete(fx.config, withSchema());
+        expect(result).toMatchObject({ ok: true, value: { schemaMode: 'prompt_only' } });
+        expect(server.requests).toHaveLength(2);
+        expect(schemaModes).toEqual(outcome === UNSUPPORTED ? ['writer'] : []);
+      });
+
+      it.each([
+        [
+          'OpenAI tool schema',
+          "Invalid schema for function 'get_item': In context=(), 'additionalProperties' is required to be supplied and to be false.",
+        ],
+        ['tool parameters', 'tools[0].function.parameters is not valid JSON Schema'],
+        ['tool parameters, plain', 'Invalid tool parameters: the schema must be an object'],
+      ])('is not a schema rejection: %s', async (_name, message) => {
+        const { client, fx, server, schemaModes } = await setup(
+          [{ reply: errorReply(400, { message }) }],
+          { config: { tier: 'writer' } },
+        );
+        const result = await client.complete(
+          fx.config,
+          withSchema({
+            tools: [{ name: 'get_item', description: 'd', parameters: { type: 'object' } }],
+          }),
+        );
+        expect(result).toMatchObject({ ok: false, error: { status: 400 } });
+        expect(server.requests).toHaveLength(1);
+        expect(schemaModes).toEqual([]);
+      });
+    });
+
+    describe('the length retry', () => {
+      const cut = (): FakeLlmReply => textReply('', { finish: 'length' });
+
+      it('asks again with the limit doubled when the reply is empty and cut by the limit', async () => {
+        const { client, fx, server } = await setup([
+          { reply: cut(), times: 1 },
+          { reply: textReply('the answer') },
+        ]);
+        const result = await client.complete(fx.config, modelRequest({ maxOutputTokens: 300 }));
+        expect(result).toMatchObject({ ok: true, value: { text: 'the answer', finish: 'stop' } });
+        expect(server.requests).toHaveLength(2);
+        expect(format.tokenLimit(sentBody(server, 0))).toBe(300);
+        expect(format.tokenLimit(sentBody(server, 1))).toBe(600);
+      });
+
+      it('doubles the limit of a reasoning model that spent it all thinking', async () => {
+        const { client, fx, server } = await setup([
+          {
+            reply: { reasoning: [{ text: 'hmm' }], text: '', finish: 'length' },
+            times: 1,
+          },
+          { reply: textReply('done') },
+        ]);
+        const result = await client.complete(fx.config, modelRequest({ maxOutputTokens: 300 }));
+        expect(result).toMatchObject({ ok: true, value: { text: 'done' } });
+        expect(format.tokenLimit(sentBody(server, 1))).toBe(600);
+      });
+
+      it('reports provider_bad_output when the second reply is empty and cut too', async () => {
+        const { client, fx, server } = await setup([{ reply: cut() }]);
+        const result = await client.complete(fx.config, modelRequest({ maxOutputTokens: 300 }));
+        expect(result).toMatchObject({ ok: false, error: { code: 'provider_bad_output' } });
+        expect(server.requests).toHaveLength(2);
+        expect(format.tokenLimit(sentBody(server, 1))).toBe(600);
+      });
+
+      it('does not retry a cut reply that has text', async () => {
+        const { client, fx, server } = await setup([
+          { reply: textReply('part', { finish: 'length' }) },
+        ]);
+        const result = await client.complete(fx.config, modelRequest());
+        expect(result).toMatchObject({ ok: true, value: { text: 'part', finish: 'length' } });
+        expect(server.requests).toHaveLength(1);
+      });
+
+      it('does not retry an empty reply that finished normally', async () => {
+        const { client, fx, server } = await setup([{ reply: textReply('', { finish: 'stop' }) }]);
+        await client.complete(fx.config, modelRequest());
+        expect(server.requests).toHaveLength(1);
+      });
+
+      it('does not retry a cut reply that carries a tool call', async () => {
+        const { client, fx, server } = await setup([
+          {
+            reply: {
+              text: '',
+              toolCalls: [{ name: 'get_item', arguments: { key: 'X' } }],
+              finish: 'length',
+            },
+          },
+        ]);
+        const result = await client.complete(
+          fx.config,
+          modelRequest({
+            tools: [{ name: 'get_item', description: 'd', parameters: { type: 'object' } }],
+          }),
+        );
+        expect(result).toMatchObject({ ok: true, value: { finish: 'length' } });
+        expect(server.requests).toHaveLength(1);
+      });
+
+      it('keeps the schema fallback in the second round: the prompt-only mode learned stays on', async () => {
+        const { client, fx, server, schemaModes } = await setup(
+          [
+            {
+              match: { where: sawSchema },
+              reply: errorReply(400, { message: format.schemaRejection }),
+            },
+            { reply: cut(), times: 1 },
+            { reply: jsonReply({ title: 'T' }) },
+          ],
+          { config: { tier: 'writer' } },
+        );
+        const result = await client.complete(fx.config, withSchema({ maxOutputTokens: 300 }));
+        expect(result.ok).toBe(true);
+        expect(server.requests).toHaveLength(3);
+        inPrompt(sentBody(server, 2));
+        expect(format.tokenLimit(sentBody(server, 2))).toBe(600);
+        expect(schemaModes).toEqual(['writer']);
+      });
+
+      it('retries in stream mode too, and the consumer sees one reply', async () => {
+        const { client, fx, server } = await setup([
+          { reply: cut(), times: 1 },
+          { reply: textReply('after the retry') },
+        ]);
+        const events = await collectEvents(
+          client.stream(fx.config, modelRequest({ maxOutputTokens: 300 })),
+        );
+        expect(textOf(events)).toBe('after the retry');
+        expect(events.filter((e) => e.type === 'done')).toHaveLength(1);
+        expect(events.at(-1)).toMatchObject({ type: 'done', response: { finish: 'stop' } });
+        expect(server.requests).toHaveLength(2);
+        expect(format.tokenLimit(sentBody(server, 1))).toBe(600);
+        expect(sentBody(server, 1).stream).toBe(true);
+      });
+
+      it('ends a stream as provider_bad_output when the retry is cut too', async () => {
+        const { client, fx, server } = await setup([{ reply: cut() }]);
+        const events = await collectEvents(
+          client.stream(fx.config, modelRequest({ maxOutputTokens: 300 })),
+        );
+        expect(events.map((e) => e.type)).toEqual(['error']);
+        expect(events[0]).toMatchObject({ error: { code: 'provider_bad_output' } });
+        expect(server.requests).toHaveLength(2);
+      });
+
+      describe('the usage of the replies it threw away', () => {
+        const cutWithUsage = (promptTokens: number, completionTokens: number): FakeLlmReply =>
+          textReply('', { finish: 'length', usage: { promptTokens, completionTokens } });
+
+        it('keeps the cut reply usage beside the result, never inside usage', async () => {
+          const { client, fx } = await setup([
+            { reply: cutWithUsage(100, 300), times: 1 },
+            { reply: textReply('ok', { usage: { promptTokens: 120, completionTokens: 7 } }) },
+          ]);
+          const result = await client.complete(fx.config, modelRequest({ maxOutputTokens: 300 }));
+          if (!result.ok) throw failure(result);
+          expect(result.value.usage).toEqual({
+            input: 120,
+            output: 7,
+            cached: 0,
+            estimated: false,
+          });
+          expect(result.value.discardedUsage).toEqual([
+            { input: 100, output: 300, cached: 0, estimated: false },
+          ]);
+        });
+
+        it('has no discardedUsage when nothing was discarded', async () => {
+          const { client, fx } = await setup([{ reply: textReply('ok') }]);
+          const result = await client.complete(fx.config, modelRequest());
+          expect(result.ok && 'discardedUsage' in result.value).toBe(false);
+        });
+
+        it('puts both cut replies on the provider_bad_output error', async () => {
+          const { client, fx } = await setup([
+            { reply: cutWithUsage(100, 300), times: 1 },
+            { reply: cutWithUsage(100, 600) },
+          ]);
+          const result = await client.complete(fx.config, modelRequest({ maxOutputTokens: 300 }));
+          expect(result).toMatchObject({
+            ok: false,
+            error: {
+              code: 'provider_bad_output',
+              finish: 'length',
+              discardedUsage: [
+                { input: 100, output: 300 },
+                { input: 100, output: 600 },
+              ],
+            },
+          });
+        });
+
+        it('reports the cut reply, not a 4xx, when the doubled limit is refused', async () => {
+          const { client, fx, server } = await setup([
+            { reply: cutWithUsage(100, 300), times: 1 },
+            {
+              reply: errorReply(400, {
+                message: 'max_tokens is too large: 600 > 512 for this model',
+              }),
+            },
+          ]);
+          const result = await client.complete(fx.config, modelRequest({ maxOutputTokens: 300 }));
+          expect(result).toMatchObject({
+            ok: false,
+            error: {
+              code: 'provider_bad_output',
+              finish: 'length',
+              discardedUsage: [{ input: 100, output: 300 }],
+            },
+          });
+          expect(server.requests).toHaveLength(2);
+        });
+
+        it('keeps another failure of the retry as it is, with the usage spent', async () => {
+          const { client, fx } = await setup([
+            { reply: cutWithUsage(100, 300), times: 1 },
+            { reply: errorReply(401) },
+          ]);
+          const result = await client.complete(fx.config, modelRequest({ maxOutputTokens: 300 }));
+          expect(result).toMatchObject({
+            ok: false,
+            error: { code: 'provider_auth', discardedUsage: [{ input: 100, output: 300 }] },
+          });
+        });
+
+        it('does the same in stream mode: done carries it, the error carries it', async () => {
+          const ok = await setup([
+            { reply: cutWithUsage(100, 300), times: 1 },
+            { reply: textReply('ok', { usage: { promptTokens: 120, completionTokens: 7 } }) },
+          ]);
+          const done = await collectEvents(
+            ok.client.stream(ok.fx.config, modelRequest({ maxOutputTokens: 300 })),
+          );
+          expect(done.at(-1)).toMatchObject({
+            type: 'done',
+            response: {
+              usage: { input: 120, output: 7 },
+              discardedUsage: [{ input: 100, output: 300 }],
+            },
+          });
+          const cut = await setup([
+            { reply: cutWithUsage(100, 300), times: 1 },
+            { reply: cutWithUsage(100, 600) },
+          ]);
+          const failed = await collectEvents(
+            cut.client.stream(cut.fx.config, modelRequest({ maxOutputTokens: 300 })),
+          );
+          expect(failed.map((e) => e.type)).toEqual(['error']);
+          expect(failed[0]).toMatchObject({
+            error: {
+              code: 'provider_bad_output',
+              finish: 'length',
+              discardedUsage: [{ output: 300 }, { output: 600 }],
+            },
+          });
+          const refused = await setup([
+            { reply: cutWithUsage(100, 300), times: 1 },
+            { reply: errorReply(400, { message: 'max_tokens is too large' }) },
+          ]);
+          const events = await collectEvents(
+            refused.client.stream(refused.fx.config, modelRequest({ maxOutputTokens: 300 })),
+          );
+          expect(events).toMatchObject([
+            {
+              type: 'error',
+              error: { code: 'provider_bad_output', discardedUsage: [{ output: 300 }] },
+            },
+          ]);
+        });
+      });
+
+      describe('whitespace before the cut in a stream', () => {
+        it('is not shown twice: a reply of only whitespace that is cut is retried silently', async () => {
+          const { client, fx, server } = await setup([
+            { reply: textReply('\n\n', { finish: 'length', chunkSize: 1 }), times: 1 },
+            { reply: textReply('the answer') },
+          ]);
+          const events = await collectEvents(
+            client.stream(fx.config, modelRequest({ maxOutputTokens: 300 })),
+          );
+          expect(textOf(events)).toBe('the answer');
+          expect(events.at(-1)).toMatchObject({ type: 'done', response: { text: 'the answer' } });
+          expect(server.requests).toHaveLength(2);
+        });
+
+        it('passes leading whitespace through, in order, once real text follows', async () => {
+          const { client, fx } = await setup([
+            { reply: textReply('\n\nhello there', { chunkSize: 1 }) },
+          ]);
+          const events = await collectEvents(client.stream(fx.config, modelRequest()));
+          expect(textOf(events)).toBe('\n\nhello there');
+          expect(events.at(-1)).toMatchObject({
+            type: 'done',
+            response: { text: '\n\nhello there' },
+          });
+        });
+
+        it('passes whitespace through when the reply ends normally with nothing else', async () => {
+          const { client, fx } = await setup([{ reply: textReply('\n', { chunkSize: 1 }) }]);
+          const events = await collectEvents(client.stream(fx.config, modelRequest()));
+          expect(textOf(events)).toBe('\n');
+          expect(events.at(-1)).toMatchObject({ type: 'done', response: { finish: 'stop' } });
+        });
       });
     });
   });
