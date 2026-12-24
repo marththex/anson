@@ -561,7 +561,7 @@ describe('step 2: autonomy outcomes', () => {
     ).toMatchObject({ ok: true, value: { status: 'proposed' } });
   });
 
-  it('uses the default seams until P3-15 and P3-16: nothing confirmed, and a proposal is an internal error that rolls back', async () => {
+  it('uses the default seams: the production approval check confirms nothing without a quote, and the stub proposals module (until P3-16) is an internal error that rolls back', async () => {
     const t = await teamBoard();
     const item = await newItem(t);
     const before = await trailCount(t.id);

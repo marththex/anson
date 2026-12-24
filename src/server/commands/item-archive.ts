@@ -167,6 +167,12 @@ export const itemArchive = defineCommand({
       ? (['change_scope_active'] as const)
       : []),
   ],
+  // A quote must name every item the call archives (the children too, with archiveChildren).
+  approvalTarget: (input, state: ArchiveState) => ({
+    kind: 'items',
+    keys: affected(state, input.archiveChildren === true, true).map((i) => i.key),
+    keywords: ['archive', 'remove', 'close'],
+  }),
   load: (tx, ctx, input) => loadFamily(tx, ctx.board.id, input.itemId),
   versionOf: itemVersion,
   async run(tx, ctx, input, state) {
@@ -226,6 +232,8 @@ export const itemUnarchive = defineCommand({
       ? (['change_scope_active'] as const)
       : []),
   ],
+  // No quote path: none of the keywords means "bring back" (the scope keywords would approve it
+  // as "add DEMO-4"), so an unarchive that asks (an item of the active sprint) is a proposal.
   load: (tx, ctx, input) => loadFamily(tx, ctx.board.id, input.itemId),
   versionOf: itemVersion,
   async run(tx, ctx, input, state) {

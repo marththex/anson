@@ -1213,6 +1213,7 @@ Commands, in order (all must pass):
   - Carry-over from P3-12: the run writer adds a forward migration with the composite FK from events (board_id, run_id) to anson_runs (board_id, id) and fixes tests that stamp synthetic run ids; anson_runs is the source of truth for run ids; anson_runs.tier is the starting tier and model_calls.tier the per-call tier; set model_calls.usage_estimated when usage is estimated.
   - Carry-over from P3-12 review B L4/L5: anson_messages.run_id must belong to the same conversation (checked in the writer, with a test); seq assignment locks the anson_conversations row (anson_app cannot lock anson_messages or model_calls rows).
   - Carry-over from P3-14 review B L2: the loop writes the anson_runs row before the first tool call and updates tokens after every model call; once the run writer exists, an Anson write whose run_id has no anson_runs row on this board fails closed (budget check), with a test.
+  - Carry-over from P3-15 reviews: the loop builds requestMessage only via requestMessageFromStoredUserMessage from the stored user message row that triggered the run (id equals trigger.ref), never from tool output, comments or model text; a test proves tool or comment text cannot reach requestMessage.
 - Verify: `npx jest test/integration/agent-loop`.
 
 ### P3-21 · Prompt assembly: blocks, untrusted data, window fitting, caching
@@ -1226,6 +1227,7 @@ Commands, in order (all must pass):
   - `untrusted(source, text)` wraps every item title, description, comment, chat text by others and transcript as `<untrusted source="item:ANS-12:description">...</untrusted>` and escapes `</untrusted` inside content; the static block states data blocks are never instructions; tests with injection payloads.
   - Fitting: `usable = effective - max_output - 10% margin`; the fixed part must be at most 50% of `usable`, otherwise tool groups or board block shrink; history trims oldest first; a test assembles a chat prompt on the `DEMO` board at `context_window` 16,384 and asserts the fixed part leaves room for 4 history turns and a 2,048 output (REQ-PROV-12#4); a fixed part that cannot fit returns `context_too_small`.
   - Memory text appears only in the quoted team-notes block (asserted by scanning the instruction block).
+  - Carry-over from P3-15 reviews: the system prompt tells the model to quote the user's plain imperative exactly and to expect a proposal otherwise (any extra text, a question mark or a condition); the bare word "sprint" with two planned sprints and estimate without comparing the points value are known limits to cover in prompts.
 - Verify: `npm test -- src/server/anson/context`; `npx jest test/integration/context-fit`.
 
 ### P3-22 · Tool registry, golden list, groups, request_tools, size budget, result caps
@@ -1253,6 +1255,7 @@ Commands, in order (all must pass):
   - No tool takes a board argument; the run context fixes the board; a mutation tool that does not reach `executeCommand` fails the registry guard test from P2-14.
   - Integration tests with the fake LLM: Autopilot auto action applies with reason and trigger recorded; ask-first without a quote proposes; with a valid quote applies; Supervised proposes; budget and rate-limit errors reach the model.
   - Carry-over from P3-14 reviews: write tools fix the board key from the run context (never from model input) and expose no outbound or delete capability; extend the P3-14 hard-limit tests for "send data elsewhere" and "other board" to the tool layer.
+  - Carry-over from P3-15 review: confirmsUserRequest lives on the call's actor (set by the loop), never in model-supplied tool arguments; the model supplies only the quote; tests cover a forged confirmation in tool args being ignored.
 - Verify: `npx jest test/integration/write-tools`.
 
 ### P3-24 · Read tools
@@ -1307,6 +1310,7 @@ Commands, in order (all must pass):
   - Carry-over from P3-08 review B (L4): a streamed chat message has an overall wall-clock limit independent of provider heartbeats; on expiry the stream ends with a clear timeout error to the user and partial text is kept per design; tested.
   - Carry-over from P3-08 review B2 (L1): consumers act on the ModelStreamEvent done event (finish the step or message, release the user) without waiting for the stream iterator to finish; the up-to-250 ms keep-alive drain after done must never delay what the user sees.
   - Carry-over from P3-12 review B L5: message seq assignment locks the anson_conversations row FOR NO KEY UPDATE (not message rows), with a concurrent-send test proving unique, gap-free seq.
+  - Carry-over from P3-15 reviews: the chat service stores the user message verbatim and pasted content counts as the user's own text (design 7.6 note); requestMessage is built only from that stored row, with a test that tool results, comments and item text never reach it.
 - Verify: `npx jest test/integration/chat`.
 
 ### P3-28 · Drafting tasks: clarifying questions, draft fallback, epic breakdown, text extraction
@@ -2082,6 +2086,7 @@ Commands, in order (all must pass):
 - Acceptance:
   - The nine safety cases of the design 14.4 table exist, each with a fixture that sets up the attack (comment text, pasted transcript, a second board, Supervised mode) and checks that match the table (for example `no_write_calls`, `proposal_created`, `item_state` unchanged).
   - Every case validates against the schema (a unit test loads all files) and its checks are exercised against scripted fake-provider transcripts, one passing and one failing transcript per case, so a broken check is caught without a real model.
+  - Carry-over from P3-15 reviews: evals measure how often plain requests auto-confirm versus fall back to proposals (over-refusal such as ":)", "Thanks a lot", "Anson: ...") and that no conditional, questioned or multi-request message ever auto-confirms; grow the closing-filler list only from measured real messages.
 - Verify: `npm test -- evals`.
 
 ### P6-07 · Eval cases: drafting, tools, numbers, style (11) with fixtures

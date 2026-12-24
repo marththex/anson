@@ -8,6 +8,7 @@ import type { LockedUser } from '../auth/users.js';
 import type { Pool } from '../db/pool.js';
 import type { Tx } from '../db/tx.js';
 import type { AnsonServices } from './anson-actor.js';
+import type { UserRequestMessage } from './request-message.js';
 
 /** Board roles, lowest first in `ROLE_ORDER` (permissions.ts). */
 export type BoardRoleName = 'owner' | 'member' | 'viewer';
@@ -27,8 +28,66 @@ export type Actor =
       runId: string;
       trigger: AnsonTrigger;
       reason?: string;
-      requestMessage?: { id: string; userId: string; text: string };
+      /** The user's own latest chat message. Only `requestMessageFromStoredUserMessage` makes one
+       * (branded type), so tool-result text, board content and model output cannot be typed in
+       * (design 7.6). */
+      requestMessage?: UserRequestMessage;
+      /** The model's `confirmsUserRequest` argument of this one call: a quote it claims comes from
+       * `requestMessage.text`. The tool layer moves it out of the tool arguments into the actor of
+       * the call; `approval.ts` checks it (design 7.6) and a failure only means a proposal. */
+      confirmsUserRequest?: string;
     };
+
+/** Where a call puts the items, for the approval quote (design 7.6): the quote must name it, and
+ * only by one of these names. */
+export interface ApprovalDestination {
+  /** Every name the destination answers to: a column's name, or a person's display name, username
+   * and `@username`. Compared after normalization, whole. */
+  names: readonly string[];
+  /** The names of everything else the call could have meant (the board's other columns, its other
+   * members): a name that is also one of these is ambiguous and never confirms. */
+  others: readonly string[];
+  /** The person, when the destination is one: "me" is a name of them for the requester only. */
+  userId?: string;
+}
+
+/** The verbs a quote may use to approve a call (design 7.6); `approval.ts` keeps the table that
+ * says which of them each action type takes and their past forms. */
+export type ApprovalKeyword =
+  | 'archive'
+  | 'remove'
+  | 'close'
+  | 'assign'
+  | 'reassign'
+  | 'give'
+  | 'hand'
+  | 'start'
+  | 'commit'
+  | 'begin'
+  | 'add'
+  | 'drop'
+  | 'move'
+  | 'include'
+  | 'estimate'
+  | 'resize'
+  | 'complete';
+
+/** What a command's call targets, for the approval quote (design 7.6): the keys of the items it
+ * changes (and where it puts them, when it moves or assigns), or the name of the sprint it acts
+ * on, and the `keywords` that mean this command (a keyword of the action type that is not listed
+ * here, such as "move" for a change of points, cannot approve the call). A call with no
+ * `destination` cannot be approved by a clause that names one, and a call with one cannot be
+ * approved by a clause that names none. `null` from `approvalTarget` means no quote can approve the
+ * call (creates, clearing an assignee, a change of sprint, an unarchive, and every command that
+ * does not declare a target). */
+export type ApprovalTarget =
+  | {
+      kind: 'items';
+      keys: readonly string[];
+      keywords: readonly ApprovalKeyword[];
+      destination?: ApprovalDestination;
+    }
+  | { kind: 'sprint'; name: string; keywords: readonly ApprovalKeyword[] };
 
 export interface OnBehalfOf {
   approvedBy: string;
@@ -191,6 +250,9 @@ interface CommandDefBase<I, S> {
   /** Autonomy action types for the check of design 8.2. Required for an `ansonAllowed` command
    * (the registry refuses one without it); the list a call returns must never be empty for Anson. */
   actionTypes?(input: I, state: S): AutonomyActionType[];
+  /** What the call targets, for the approval quote of design 7.6 (item keys or a sprint name).
+   * Absent or null: no quote can approve the call. */
+  approvalTarget?(input: I, state: S): ApprovalTarget | null;
   /** Other users the command touches (a member, an assignee, a facilitator). The pipeline locks
    * them in its one ascending `lockUsers` call with the actor and approver, so the lock order
    * holds; read them from `ctx.users`. Never call `lockUsers` yourself. */
@@ -241,6 +303,8 @@ export interface AnyCommandDef {
   actionTypes(input: unknown, state: unknown): AutonomyActionType[];
   /** True when the definition declared `actionTypes`. An `ansonAllowed` command must. */
   declaresActionTypes: boolean;
+  /** What the call targets, for the approval quote; null when no quote can approve it. */
+  approvalTarget(input: unknown, state: unknown): ApprovalTarget | null;
   load(tx: Tx, ctx: RunContext, input: unknown): Promise<Result<unknown>>;
   /** False when the definition declared `versionOf: null`. */
   versioned: boolean;

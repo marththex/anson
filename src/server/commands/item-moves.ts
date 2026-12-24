@@ -73,7 +73,15 @@ export interface WipWarning {
 interface MoveState {
   item: ItemRecord;
   anchor: ItemRecord | null;
-  target: { id: string; group: StatusGroupName; wipLimit: number | null };
+  target: {
+    id: string;
+    name: string;
+    group: StatusGroupName;
+    wipLimit: number | null;
+    /** The names of the board's other active columns, read for an Anson call only (the approval
+     * quote must not name a column that shares its name with another). */
+    otherNames: string[];
+  };
 }
 
 /** The soft WIP limit (REQ-BRD-05#6): set when the column holds more unarchived items than its
@@ -128,14 +136,22 @@ export const itemMove = defineCommand({
       ? (['change_scope_active'] as const)
       : []),
   ],
+  // The quote must name the column the item goes to ("move DEMO-4 to In Progress").
+  approvalTarget: (_input, state: MoveState) => ({
+    kind: 'items',
+    keys: [state.item.key],
+    keywords: ['move'],
+    destination: { names: [state.target.name], others: state.target.otherNames },
+  }),
   async load(tx, ctx, input): Promise<Result<MoveState>> {
     const boardId = ctx.board.id;
     const columns = await tx.query<{
       id: string;
+      name: string;
       status_group: StatusGroupName;
       wip_limit: number | null;
     }>(
-      `SELECT id, status_group, wip_limit FROM columns
+      `SELECT id, name, status_group, wip_limit FROM columns
         WHERE board_id = $1 AND id = $2 AND archived_at IS NULL FOR NO KEY UPDATE`,
       [boardId, input.columnId],
     );
@@ -143,9 +159,22 @@ export const itemMove = defineCommand({
     if (column === undefined) return err(commandError('not_found', 'Column not found.'));
     const loaded = await loadWithAnchor(tx, boardId, input.itemId, input.position);
     if (!loaded.ok) return loaded;
+    const others =
+      ctx.actor.type === 'anson'
+        ? await tx.query<{ name: string }>(
+            `SELECT name FROM columns WHERE board_id = $1 AND archived_at IS NULL AND id <> $2`,
+            [boardId, column.id],
+          )
+        : [];
     return ok({
       ...loaded.value,
-      target: { id: column.id, group: column.status_group, wipLimit: column.wip_limit },
+      target: {
+        id: column.id,
+        name: column.name,
+        group: column.status_group,
+        wipLimit: column.wip_limit,
+        otherNames: others.map((o) => o.name),
+      },
     });
   },
   versionOf: itemVersion,
@@ -334,6 +363,8 @@ export const itemSetSprint = defineCommand({
       ? 'change_scope_active'
       : 'plan_sprint',
   ],
+  // No quote path: the keywords ("add DEMO-9") never name which sprint the item goes to, and a
+  // sprint is not a place the grammar can verify, so a change of sprint is always a proposal.
   async load(tx, ctx, input): Promise<Result<SprintState>> {
     const boardId = ctx.board.id;
     // The sprint first, then the item (design 4.2).

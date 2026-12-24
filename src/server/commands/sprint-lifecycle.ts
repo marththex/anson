@@ -98,6 +98,11 @@ export const sprintStart = defineCommand({
   ansonAllowed: true,
   constraintErrors: LIFECYCLE_CONSTRAINT_ERRORS,
   actionTypes: (): AutonomyActionType[] => ['commit_sprint'],
+  approvalTarget: (_input, state: StartState) => ({
+    kind: 'sprint',
+    name: state.sprint.name,
+    keywords: ['start', 'commit', 'begin'],
+  }),
   async load(tx, ctx, input): Promise<Result<StartState>> {
     const boardId = ctx.board.id;
     const sprint = await loadSprint(tx, boardId, input.sprintId);
@@ -259,6 +264,11 @@ export const sprintComplete = defineCommand({
   ansonAllowed: true,
   constraintErrors: LIFECYCLE_CONSTRAINT_ERRORS,
   actionTypes: (): AutonomyActionType[] => ['complete_sprint'],
+  approvalTarget: (_input, state: CompleteState) => ({
+    kind: 'sprint',
+    name: state.sprint.name,
+    keywords: ['complete'],
+  }),
   async load(tx, ctx, input): Promise<Result<CompleteState>> {
     const boardId = ctx.board.id;
     const sprint = await loadSprint(tx, boardId, input.sprintId);

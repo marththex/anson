@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-15 — Approval quote check (confirmsUserRequest)
-- Last updated: 2026-12-24 (tasks done: 69/162)
+- Current task: P3-16 — Proposals: create, accept, reject, batch, conflicts, expiry
+- Last updated: 2026-12-24 (tasks done: 70/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

@@ -3,6 +3,7 @@ import { commandError } from '../../shared/errors.js';
 import { err, ok } from '../../shared/result.js';
 import type { Result } from '../../shared/result.js';
 import type { Tx } from '../db/tx.js';
+import { confirmsUserRequest } from './approval.js';
 import { effectiveLevel, resolveAutonomy } from './autonomy.js';
 import { loadAutonomyState } from './autonomy-commands.js';
 import type { AutonomyState } from './autonomy-commands.js';
@@ -28,12 +29,13 @@ export function isAnsonRun(ctx: RunContext): ctx is AnsonRunContext {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Seam for P3-15: the approval quote.
+// The approval quote (approval.ts, P3-15).
 // ---------------------------------------------------------------------------------------------
 
-/** Everything the request-approval rule (design 7.6) may look at. P3-15 reads the quote from the
- * actor's `requestMessage` and the call's target keys, and checks the requester's board role
- * inside the step (it gets the transaction for that). */
+/** Everything the request-approval rule (design 7.6) may look at. `approval.ts` reads the quote
+ * from the actor's `confirmsUserRequest` and the message from `requestMessage`, the call's target
+ * from `def.approvalTarget`, and checks the requester's board role inside the step (it gets the
+ * transaction for that). */
 export interface ApprovalCall {
   tx: Tx;
   ctx: AnsonRunContext;
@@ -47,12 +49,9 @@ export interface ApprovalCall {
 /**
  * Returns the action types the user's own words confirmed, per type (design 7.6). An `ask` can
  * become `apply` only for types in this set. P3-15 supplies the real check through
- * `AnsonServices.approvedTypes`.
+ * `AnsonServices.approvedTypes`; the default is `confirmsUserRequest` of `approval.ts`.
  */
 export type ApprovedTypesCheck = (call: ApprovalCall) => Promise<ReadonlySet<AutonomyActionType>>;
-
-/** The default until P3-15: nothing is ever confirmed, so every `ask` becomes a proposal. */
-export const noApprovedTypes: ApprovedTypesCheck = () => Promise.resolve(new Set());
 
 // ---------------------------------------------------------------------------------------------
 // Seam for P3-16: the proposals module.
@@ -115,7 +114,7 @@ export function ansonServices(ctx: Pick<CommandContext, 'anson'>): ResolvedAnson
   return {
     writeLimiter: ctx.anson?.writeLimiter ?? sharedWriteLimiter,
     proposals: ctx.anson?.proposals ?? unimplementedProposals,
-    approvedTypes: ctx.anson?.approvedTypes ?? noApprovedTypes,
+    approvedTypes: ctx.anson?.approvedTypes ?? confirmsUserRequest,
   };
 }
 

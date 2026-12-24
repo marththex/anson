@@ -19,7 +19,7 @@ import { defineCommand } from './define.js';
 import { placeRank, ranksRebalancedEvent } from './rebalance.js';
 import type { PlacedRank, RankTarget } from './rebalance.js';
 import { itemSnap } from './snap.js';
-import type { NewEvent, RunContext } from './types.js';
+import type { ApprovalDestination, NewEvent, RunContext } from './types.js';
 
 /** An acceptance criterion as stored in `items.criteria`. */
 export interface StoredCriterion {
@@ -186,6 +186,38 @@ async function checkAssignee(
   return rows.length === 0
     ? fieldError(path, 'must be an active member of this board')
     : ok(undefined);
+}
+
+/**
+ * The names the approval quote may call the new assignee (display name, username, `@username`),
+ * and those of the board's other members, so a name two people share can never confirm (the
+ * assignee's user row is already locked by the pipeline). Null when the user is no active human
+ * member of the board: such a call is refused later and has no quote path.
+ */
+async function assigneeNames(
+  tx: Tx,
+  boardId: string,
+  assigneeId: string,
+): Promise<ApprovalDestination | null> {
+  const rows = await tx.query<{ id: string; username: string; display_name: string }>(
+    `SELECT u.id::text AS id, u.username, u.display_name
+       FROM users u JOIN board_members m ON m.user_id = u.id
+      WHERE m.board_id = $1 AND m.removed_at IS NULL AND m.role IN ('owner', 'member')
+        AND u.kind = 'human' AND u.is_active`,
+    [boardId],
+  );
+  const assignee = rows.find((r) => r.id === assigneeId);
+  if (assignee === undefined) return null;
+  const namesOf = (r: { username: string; display_name: string }): string[] => [
+    r.display_name,
+    r.username,
+    `@${r.username}`,
+  ];
+  return {
+    names: namesOf(assignee),
+    others: rows.filter((r) => r.id !== assigneeId).flatMap(namesOf),
+    userId: assigneeId,
+  };
 }
 
 /** Keeps the first of each label: labels are a set. */
@@ -427,6 +459,11 @@ export interface ItemState {
   parent: ItemRecord | null;
 }
 
+interface AssignState extends ItemState {
+  /** The new assignee's names, for the approval quote of an Anson call (null otherwise). */
+  destination: ApprovalDestination | null;
+}
+
 export const itemVersion = (input: { expectedVersion: number }, state: { item: ItemRecord }) => ({
   expected: input.expectedVersion,
   actual: state.item.version,
@@ -496,6 +533,13 @@ export const itemUpdate = defineCommand({
     }
     return out;
   },
+  // Only the change of points of an active-sprint item asks (`change_scope_active`), and only
+  // "estimate" and "resize" mean that: "move DEMO-4" and "remove DEMO-4" do not.
+  approvalTarget: (_input, state: ItemState) => ({
+    kind: 'items',
+    keys: [state.item.key],
+    keywords: ['estimate', 'resize'],
+  }),
   async load(tx, ctx, input): Promise<Result<ItemState>> {
     const parentId = input.changes.parentId;
     const ids =
@@ -689,9 +733,25 @@ export const itemAssign = defineCommand({
       ? 'reassign_in_progress'
       : 'assign',
   ],
-  async load(tx, ctx, input): Promise<Result<ItemState>> {
+  // The quote must name the new assignee ("assign DEMO-9 to Ana"). Clearing the assignee has no
+  // quote path: none of the keywords (assign, reassign, give, hand) asks for that.
+  approvalTarget: (_input, state: AssignState) =>
+    state.destination === null
+      ? null
+      : {
+          kind: 'items',
+          keys: [state.item.key],
+          keywords: ['assign', 'reassign', 'give', 'hand'],
+          destination: state.destination,
+        },
+  async load(tx, ctx, input): Promise<Result<AssignState>> {
     const item = (await loadItems(tx, ctx.board.id, [input.itemId])).get(input.itemId);
-    return item === undefined ? itemNotFound() : ok({ item, parent: null });
+    if (item === undefined) return itemNotFound();
+    const destination =
+      ctx.actor.type === 'anson' && input.assigneeId !== null
+        ? await assigneeNames(tx, ctx.board.id, input.assigneeId)
+        : null;
+    return ok({ item, parent: null, destination });
   },
   versionOf: itemVersion,
   async run(tx, ctx, input, { item }) {

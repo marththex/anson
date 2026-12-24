@@ -26,6 +26,7 @@ export function defineCommand<I, O, S = undefined>(def: BoardCommandDef<I, O, S>
     allowsArchivedBoard: def.allowsArchivedBoard ?? false,
     actionTypes: (input, state) => def.actionTypes?.(input as I, state as S) ?? [],
     declaresActionTypes: def.actionTypes !== undefined,
+    approvalTarget: (input, state) => def.approvalTarget?.(input as I, state as S) ?? null,
     load: (tx, ctx, input) =>
       def.load === undefined ? Promise.resolve(ok(undefined)) : def.load(tx, ctx, input as I),
     lockUserIds: (input) => def.lockUserIds?.(input as I) ?? [],
@@ -52,6 +53,7 @@ export function defineNewBoardCommand<I, O>(def: NewBoardCommandDef<I, O>): AnyC
     allowsArchivedBoard: false,
     actionTypes: (input) => def.actionTypes?.(input as I, undefined) ?? [],
     declaresActionTypes: def.actionTypes !== undefined,
+    approvalTarget: () => null,
     load: () => Promise.resolve(ok(undefined)),
     lockUserIds: (input) => def.lockUserIds?.(input as I) ?? [],
     lockUserIdsFrom: () => Promise.resolve([]),
