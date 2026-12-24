@@ -2631,7 +2631,7 @@
       "verify": [
         "npx jest test/integration/migration-0006 test/integration/grants"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P3-13",
@@ -2773,7 +2773,8 @@
         "`proposal.create` (system) stores command name, input, `action_types`, `deciding_action_type`, `base_version`, `base_event_id`, summary, reason, preview `[{field, from, to}]`, trigger, run id; a newer pending proposal on the same item and overlapping fields marks the older one `superseded`; pending proposals expire after 14 days through `proposal.expire` (system).",
         "`proposal.accept` re-validates stored input plus `edits`, supports `fields` (partial acceptance) and `overwrite`, and runs the stored command through the approved path of design 4.2 (autonomy resolver, pause, budget and write limits skipped, reason copied, approver checked against the stored command's `minRole`, version check kept); `proposal.reject` stores a reason up to 300 chars and never runs again; `acceptBatch`/`rejectBatch` run one transaction each in creation order with per-proposal results (success, conflict or failure).",
         "Conflict computation: when the item version differs from `base_version`, `GET proposals` adds `conflict` listing fields changed since `base_event_id` with proposed value, current value and who changed it; accept applies only unchanged fields unless `overwrite`.",
-        "Draft creates keep the original and the final edited text for the learning loop (data stored in the proposal row for P6); integration tests cover accept, partial, edit, reject, conflict, batch, supersede and expiry."
+        "Draft creates keep the original and the final edited text for the learning loop (data stored in the proposal row for P6); integration tests cover accept, partial, edit, reject, conflict, batch, supersede and expiry.",
+        "Carry-over from P3-12 review B L2: the proposal commands enforce the state machine (only pending moves to accepted, rejected, expired or superseded; a decided proposal is never reopened or re-decided, also under concurrent accept/reject), with integration tests; 0006 has no DB-level guard."
       ],
       "verify": [
         "npm test -- src/server/commands/proposals",
@@ -2873,7 +2874,8 @@
       "acceptance": [
         "`editRatio(original, final)` is the Levenshtein distance over title, description and criteria text divided by the longer length, computed in code; warm-up clears (and `draft_story` becomes auto) when at least 20 story-type drafts were accepted and the median ratio of the latest 20 is 0.15 or less, with a \"What Anson did\" entry announcing it; an explicit Owner set clears it too.",
         "After each decided proposal the app computes the approval rate for its `deciding_action_type` over the latest 50 decided proposals (accepted in full, in part or after edit count as approved; rejected does not; superseded and expired are ignored; warm-up asks count to `draft_story`); at 50 decisions and 95% or higher one open suggestion is created for Owners; `suggestion.decide` accepting sets the level to auto, dismissing snoozes 30 days.",
-        "`GET /api/boards/:key/suggestions` (Owner); unit tests for the ratio and the rate computation with fixed histories; integration test for the full flow."
+        "`GET /api/boards/:key/suggestions` (Owner); unit tests for the ratio and the rate computation with fixed histories; integration test for the full flow.",
+        "Carry-over from P3-12 review B L1: dismiss sets status dismissed with snooze_until on that row; \"no snooze active\" is read from dismissed rows; only one open suggestion per (board, action_type) exists (partial unique index autonomy_suggestions_open_key), so inserts handle 23505 as \"already open\"."
       ],
       "verify": [
         "npm test -- src/shared/editRatio",
@@ -2925,7 +2927,9 @@
         "Carry-over from P3-07 review B (L8): history trimming never keeps a function_call_output (or Chat tool message) whose matching function_call / assistant tool_calls turn was trimmed; tool-call arguments from the model are treated as untrusted (own __proto__/constructor keys ignored before Zod validation); a Responses status:'failed' with a transient code (server_error, rate_limit) is retried by the agent loop at most once, a cancel never.",
         "Carry-over from P3-08 review B (L4): provider keep-alive comments and heartbeats reset the HTTP idle timer, so each model call in a run also has a wall-clock limit (named constant, configurable) that aborts the stream and reports provider_timeout; tested with a fake that sends only heartbeats.",
         "Carry-over from P3-08 review B2 (L1): consumers act on the ModelStreamEvent done event (finish the step or message, release the user) without waiting for the stream iterator to finish; the up-to-250 ms keep-alive drain after done must never delay what the user sees.",
-        "Carry-over from P3-09 review B (M2): run and step budgets count ModelResponse.discardedUsage and the usage carried on provider_bad_output errors and stream error events (length retries, fallback retries, failed structured parses), not only the final reply usage; tested."
+        "Carry-over from P3-09 review B (M2): run and step budgets count ModelResponse.discardedUsage and the usage carried on provider_bad_output errors and stream error events (length retries, fallback retries, failed structured parses), not only the final reply usage; tested.",
+        "Carry-over from P3-12: the run writer adds a forward migration with the composite FK from events (board_id, run_id) to anson_runs (board_id, id) and fixes tests that stamp synthetic run ids; anson_runs is the source of truth for run ids; anson_runs.tier is the starting tier and model_calls.tier the per-call tier; set model_calls.usage_estimated when usage is estimated.",
+        "Carry-over from P3-12 review B L4/L5: anson_messages.run_id must belong to the same conversation (checked in the writer, with a test); seq assignment locks the anson_conversations row (anson_app cannot lock anson_messages or model_calls rows)."
       ],
       "verify": [
         "npx jest test/integration/agent-loop"
@@ -3186,7 +3190,8 @@
         "Carry-over from P3-05 review B: provider error messages can include the provider host and port; chat replies shown to non-Admin users show a generic provider message (\"The model provider could not be reached\") while Admins see the full message (and the activity log keeps the code only).",
         "Carry-over from P3-06 review B (L10): never show or log provider error bodyPrefix to non-Admins; Admin views show it only redacted.",
         "Carry-over from P3-08 review B (L4): a streamed chat message has an overall wall-clock limit independent of provider heartbeats; on expiry the stream ends with a clear timeout error to the user and partial text is kept per design; tested.",
-        "Carry-over from P3-08 review B2 (L1): consumers act on the ModelStreamEvent done event (finish the step or message, release the user) without waiting for the stream iterator to finish; the up-to-250 ms keep-alive drain after done must never delay what the user sees."
+        "Carry-over from P3-08 review B2 (L1): consumers act on the ModelStreamEvent done event (finish the step or message, release the user) without waiting for the stream iterator to finish; the up-to-250 ms keep-alive drain after done must never delay what the user sees.",
+        "Carry-over from P3-12 review B L5: message seq assignment locks the anson_conversations row FOR NO KEY UPDATE (not message rows), with a concurrent-send test proving unique, gap-free seq."
       ],
       "verify": [
         "npx jest test/integration/chat"
