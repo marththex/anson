@@ -1,3 +1,10 @@
+import {
+  ansonPause,
+  ansonResume,
+  autonomySetLevel,
+  autonomySetMode,
+  budgetSet,
+} from './autonomy-commands.js';
 import { boardArchive, boardCreate, boardRestore, boardUpdate } from './board.js';
 import { commentAdd, commentArchive, commentEdit } from './comments.js';
 import { columnArchive, columnCreate, columnReorder, columnUpdate } from './columns.js';
@@ -49,6 +56,11 @@ export const COMMAND_DEFINITIONS: readonly AnyCommandDef[] = [
   sprintSetCapacity,
   sprintStart,
   sprintComplete,
+  autonomySetMode,
+  autonomySetLevel,
+  budgetSet,
+  ansonPause,
+  ansonResume,
   undoEvent,
   undoRun,
 ];

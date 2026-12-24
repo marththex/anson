@@ -1,3 +1,4 @@
+export * from './autonomy.js';
 export * from './boards.js';
 export * from './common.js';
 export * from './items.js';

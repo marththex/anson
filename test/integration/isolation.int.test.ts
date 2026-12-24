@@ -223,6 +223,11 @@ const INPUTS: Record<string, (a: BoardA) => unknown> = {
   }),
   'sprint.start': (a) => ({ sprintId: a.sprintId, expectedVersion: 1, allowEmpty: true }),
   'sprint.complete': (a) => ({ sprintId: a.sprintId, expectedVersion: 1 }),
+  'autonomy.setMode': () => ({ mode: 'supervised' }),
+  'autonomy.setLevel': () => ({ actionType: 'comment', level: 'never' }),
+  'budget.set': () => ({ runTokens: 5000, dayTokens: 50_000 }),
+  'anson.pause': () => ({}),
+  'anson.resume': () => ({}),
   'undo.event': (a) => ({ eventId: a.eventId }),
   'undo.run': () => ({ runId: randomUUID() }),
 };
@@ -237,6 +242,11 @@ const NAMES_A_ENTITY = Object.keys(INPUTS).filter(
       'column.create',
       'sprint.create',
       'member.add',
+      'autonomy.setMode',
+      'autonomy.setLevel',
+      'budget.set',
+      'anson.pause',
+      'anson.resume',
     ].includes(n),
 );
 

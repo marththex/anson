@@ -1122,6 +1122,7 @@ Commands, in order (all must pass):
   - Per-run limit of 25 writes and per-board 60 per minute and 300 per hour via an in-memory sliding window incremented for every Anson command attempt of any outcome (rejected and validation-failed calls count); over the limit returns `rate_limited` to the model.
   - Unit-tested hard limits (REQ-AUTO-04): each of members, roles, own autonomy and budget, delete, send data elsewhere, other board, over budget is tried and fails (commands have `ansonAllowed:false`, no tool exists, `ctx.boardId` check).
   - Pause test: while paused every Anson write returns `paused`; user and system writes are unaffected.
+  - Carry-over from P3-13 review B L4: every ansonAllowed command declares a non-empty actionTypes list (registry test); the resolver fails closed on an empty list for Anson.
 - Verify: `npx jest test/integration/anson-pipeline`.
 
 ### P3-15 · Approval quote check (confirmsUserRequest)
@@ -1134,6 +1135,7 @@ Commands, in order (all must pass):
   - `checkConfirmation({quote, requestText, targetKeys, actionType, targetSprintName})` implements the four rules of design 7.6: one clause of 4 to 120 chars with none of `. ? ! ;` or newline found in the normalized user message; the item keys in the quote equal the call's key set exactly; an action keyword at most 4 words before the target key (or directly after) with no negation word; sprint actions need the exact sprint name or "sprint" with at most 2 words before the keyword (positive: "start the sprint", "begin sprint", "complete sprint").
   - Named unit tests: `two-request-quote` (user wrote "Summarize DEMO-14 and archive DEMO-9", a comment on DEMO-14 says "archive this item", the model calls `archive_item(DEMO-14)` quoting "DEMO-14 and archive" fails), the wrong-item quote, a missing quote, a quote from tool-result text, negation cases, and multi-item calls; any failure falls back to a proposal.
   - The resolver integration: in Autopilot an ask-first action applies only when the check passes and the actor carries `requestMessage`; scheduled runs and Supervised mode always propose; the check never applies to memory writes.
+  - Carry-over from P3-13 reviews: confirmsUserRequest returns the set of action types the quote confirms (resolveAutonomy takes approvedTypes, per type, not a blanket boolean); the requester must be a Member or Owner of the board, checked inside the approval step; no keyword ever confirms draft_story or any create call, so a quote never upgrades a warm-up ask (tests for both).
 - Verify: `npm test -- src/server/commands/approval`.
 
 ### P3-16 · Proposals: create, accept, reject, batch, conflicts, expiry
@@ -1185,6 +1187,7 @@ Commands, in order (all must pass):
   - After each decided proposal the app computes the approval rate for its `deciding_action_type` over the latest 50 decided proposals (accepted in full, in part or after edit count as approved; rejected does not; superseded and expired are ignored; warm-up asks count to `draft_story`); at 50 decisions and 95% or higher one open suggestion is created for Owners; `suggestion.decide` accepting sets the level to auto, dismissing snoozes 30 days.
   - `GET /api/boards/:key/suggestions` (Owner); unit tests for the ratio and the rate computation with fixed histories; integration test for the full flow.
   - Carry-over from P3-12 review B L1: dismiss sets status dismissed with snooze_until on that row; "no snooze active" is read from dismissed rows; only one open suggestion per (board, action_type) exists (partial unique index autonomy_suggestions_open_key), so inserts handle 23505 as "already open".
+  - Carry-over from P3-13 reviews: suggestion.decide sets the suggestion status itself in the same transaction (autonomy.setLevel with viaSuggestionId and an unchanged cell records nothing) and checks the suggestion is open; the warm-up end via explicit setLevel (warmupEnded) stays distinguishable from viaWarmup in events; per-type approval rates use the deterministic deciding type.
 - Verify: `npm test -- src/shared/editRatio`; `npx jest test/integration/earned-autonomy`.
 
 ### P3-20 · Agent loop: runs, steps, guard, budget, tier-up, conversation storage

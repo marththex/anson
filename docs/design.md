@@ -840,12 +840,12 @@ Metric and read tools return numbers as JSON numbers. The run keeps a `ToolResul
 | `pin_chart`, `create_report` | non-board-data helpers | auto | auto |
 | `remember` | create or forget a memory entry | **ask** (cannot be set to auto) | ask |
 
-Rows in bold are the brief's ask-first set (plus `update_style_guide` and `remember`). Owners can set any row to auto, ask, or never (`never` blocks it for Anson); `remember` accepts only ask or never, because memory persists into every later prompt. Hard limits in 8.4 are not rows. `autonomy.setMode` rewrites all rows to the preset; later single changes set `boards.autonomy_custom = true`. New boards get rows written at creation. Presets live in `src/shared/autonomy.ts`.
+Rows in bold are the brief's ask-first set (plus `update_style_guide` and `remember`). Owners can set any row to auto, ask, or never (`never` blocks it for Anson); `remember` accepts only ask or never, because memory persists into every later prompt. Hard limits in 8.4 are not rows. `autonomy.setMode` rewrites all rows to the preset; later single changes set `boards.autonomy_custom = true`. New boards get rows written at creation. Presets live in `src/shared/autonomy.ts`. Autopilot's `draft_story` row holds `ask` until warm-up is done and `auto` after.
 
 ### 8.2 Resolver (`commands/autonomy.ts`, pure and unit-tested)
 
 ```ts
-resolveAutonomy({ actor, board, settings, actionTypes, approval }): 'apply' | 'propose' | 'block'
+resolveAutonomy({ actor, onBehalfOf?, board, settings, actionTypes, approvedTypes }): { outcome: 'apply' } | { outcome: 'propose', decidingActionType, cause: 'level' | 'warmup' } | { outcome: 'block', code: 'paused' | 'autonomy_blocked', actionType? }
 ```
 
 1. Actor is a user, or `system`, or the call carries `onBehalfOf` (the approved path in 4.2): `apply`.

@@ -1,4 +1,5 @@
 import { ANSON_USER_ID } from '../../shared/anson.js';
+import { autonomyPreset } from '../../shared/autonomy.js';
 import {
   boardArchiveInput,
   boardCreateInput,
@@ -10,6 +11,7 @@ import { rankBetweenMany } from '../../shared/rank.js';
 import { err, ok } from '../../shared/result.js';
 import type { Result } from '../../shared/result.js';
 import type { Tx } from '../db/tx.js';
+import { writeAutonomyPreset } from './autonomy-commands.js';
 import { lockBoard } from './context.js';
 import { defineCommand, defineNewBoardCommand } from './define.js';
 import type { NewEvent, RunContext } from './types.js';
@@ -97,8 +99,8 @@ const sameDays = (a: readonly number[], b: readonly number[]): boolean =>
  * other write (AGENTS.md lock order). A taken key is `key_taken` (409), through the default
  * `boards_key_unique` mapping.
  *
- * Not created here, because the tables arrive with later phases: per-action autonomy rows and the
- * default job schedules (design 4.3). `board.autonomy_mode` holds the chosen mode meanwhile.
+ * The per-action autonomy rows are written from the chosen mode's preset (design 8.1). Not created
+ * here, because the table arrives with a later phase: the default job schedules (design 4.3).
  */
 export const boardCreate = defineNewBoardCommand({
   name: 'board.create',
@@ -136,6 +138,15 @@ export const boardCreate = defineNewBoardCommand({
       `INSERT INTO board_members (board_id, user_id, role, added_by, created_at)
        VALUES ($1, $2, 'owner', $2, $3), ($1, $4, 'member', $2, $3)`,
       [boardId, ctx.actorUserId, ctx.now, ANSON_USER_ID],
+    );
+
+    // The matrix of the chosen mode (design 8.1). Warm-up has just started (`drafting_warmup`
+    // defaults to true), so Autopilot's `draft_story` row starts at `ask`.
+    await writeAutonomyPreset(
+      tx,
+      boardId,
+      autonomyPreset(input.autonomyMode, { warmupDone: false }),
+      ctx.now,
     );
 
     const ranks = rankBetweenMany(null, null, input.columns.length);
