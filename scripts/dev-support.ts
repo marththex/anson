@@ -75,7 +75,7 @@ export interface E2eArgs {
   build: boolean;
   /** Fixed server port; default a free one. */
   port: number | undefined;
-  /** Port for the fake model server (Phase 3 hook); undefined means a free one when it exists. */
+  /** Port for the fake model server. A fake exists only when a port is given; undefined means none is started. */
   fakeLlmPort: number | undefined;
   /** File the setup code is written to (`ANSON_SETUP_CODE_FILE`). */
   setupCodeFile: string | undefined;

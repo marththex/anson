@@ -18,7 +18,7 @@ export default async function globalSetup(): Promise<void> {
     const fresh = await startE2eServer({
       seedDemo: false,
       port: undefined,
-      fakeLlmPort: undefined,
+      fakeLlmPort: undefined, // intentional: no spec here needs a fake model server (one starts only when a port is given)
     });
     started.push(fresh);
     process.env.ANSON_E2E_BASE_URL = fresh.baseUrl;
@@ -30,7 +30,7 @@ export default async function globalSetup(): Promise<void> {
       seedDemo: true,
       label: 'seeded',
       port: undefined,
-      fakeLlmPort: undefined,
+      fakeLlmPort: undefined, // intentional, as above
       setupCodeFile: undefined,
     });
     started.push(seeded);

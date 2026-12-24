@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-02 — Fake LLM server for tests: both formats, scripted, Ollama-style truncation
-- Last updated: 2026-12-24 (tasks done: 56/162)
+- Current task: P3-03 — Token estimator and per-tier calibration
+- Last updated: 2026-12-24 (tasks done: 57/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

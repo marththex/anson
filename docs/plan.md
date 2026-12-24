@@ -1023,6 +1023,7 @@ Commands, in order (all must pass):
   - With `stream_format: auto` the body has `stream:true` and the parser decides from content type (`event-stream` SSE, `ndjson` or `jsonl` NDJSON, plain JSON a non-stream reply) and, when unhelpful, from the first bytes; `sse`, `ndjson` and `off` are honoured; detected format is reported for Test connection.
   - Parses text deltas, tool-call argument deltas (buffered, not surfaced), reasoning items, and the final usage for both request formats; `AsyncIterable<ModelStreamEvent>` ends with `done` or a final `error`.
   - Tests: SSE, NDJSON, mid-stream disconnect (error event, no retry after bytes delivered), non-stream JSON reply, for both formats.
+  - Carry-over from P3-02 review: the parsers are tested against the fake LLM hostile framing options (`framing.splitWrites` 1 and random-seeded byte splits inside multi-byte UTF-8, `crlf`, `comments`, `multilineData`, `toolCallStyle:'single'`) on all three formats, and against `streamError`; fix the fake so a Chat `streamError` with `include_usage` and a large `afterFrames` also drops the `finish_reason` chunk (an error never follows a normal finish), and the parser treats a mid-stream error as a failure even after a finish chunk.
 - Verify: `npm test -- src/server/providers/stream`.
 
 ### P3-09 · Strict JSON schemas, structured-output fallback, length retry

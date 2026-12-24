@@ -2,6 +2,8 @@
 // `.anson-dev/` (never the persistent `pg` dev data), migrations, and the built app on a free
 // loopback port. Prints one machine-readable line once ready:
 //   ANSON_E2E_READY {"baseUrl":"http://127.0.0.1:PORT","port":PORT,"setupCodeFile":"...","fakeLlmUrl":null}
+// "fakeLlmUrl" is the fake model server's provider base URL (ends in /v1), or null: a fake starts only
+// with --fake-llm-port.
 // The setup code goes to the file named by ANSON_SETUP_CODE_FILE (default: inside the data dir).
 // SIGINT, SIGTERM and process exit stop the server, Postgres and delete both dirs; leftovers from a
 // hard kill are removed by the next start and reported by `npm run check:test-leftovers`.
@@ -24,6 +26,7 @@ import {
   waitForHttp,
   type E2eArgs,
 } from './dev-support.js';
+import { startFakeLlm } from '../test/support/fake-llm.js';
 import { devRoot, freePort, startEmbeddedPg } from './embedded-pg.js';
 
 export const E2E_DIR_PREFIX = 'e2e-';
@@ -32,12 +35,17 @@ export const E2E_DEMO_OWNER = 'demo-alex';
 const MAIN = path.join('dist', 'server', 'main.js');
 const WEB_INDEX = path.join('dist', 'web', 'index.html');
 
-/** Placeholder for the fake model server (Phase 3 fills it in): returns its base URL, or undefined. */
-export function startFakeLlm(
+/** Starts the fake model server on `port` (when given) with a catch-all text reply, so the app can reach a
+ * provider URL (`url` + `/v1`). Specs that need scripted behaviour use `startFakeLlm` in-process. */
+export async function startE2eFakeLlm(
   port: number | undefined,
 ): Promise<{ url: string; stop(): Promise<void> } | undefined> {
-  void port; // Phase 3: bind the fake model server here
-  return Promise.resolve(undefined);
+  if (port === undefined) return undefined;
+  const fake = await startFakeLlm({
+    port,
+    scripts: [{ name: 'e2e-default', reply: { text: 'Fake model reply.' } }],
+  });
+  return { url: fake.baseUrl, stop: () => fake.stop() };
 }
 
 export interface E2eServer {
@@ -47,6 +55,8 @@ export interface E2eServer {
   setupCodeFile: string;
   dataDir: string;
   pgDir: string;
+  /** The fake model server's provider base URL (`FakeLlm.baseUrl`, ending in `/v1`), or undefined when no
+   * fake was requested: a fake starts only when `fakeLlmPort` is given. */
   fakeLlmUrl: string | undefined;
   /** True when the DEMO board was seeded (sign in as `E2E_DEMO_OWNER`, no setup code is needed). */
   seeded: boolean;
@@ -123,7 +133,7 @@ export async function startE2eServer(
     pgStop = () => pg.stop();
     pgDir = pg.dir;
 
-    const fake = await startFakeLlm(args.fakeLlmPort);
+    const fake = await startE2eFakeLlm(args.fakeLlmPort);
     if (fake) fakeStop = () => fake.stop();
 
     const port = args.port ?? (await freePort());
