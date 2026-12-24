@@ -1000,6 +1000,10 @@ Commands, in order (all must pass):
   - Table-driven auth tests: `Bearer`, custom scheme, empty scheme (raw key), custom header name such as `api-key`; extra headers decrypted at call time.
   - Parses text, tool calls (arguments parsed JSON or raw string if invalid), finish reasons and usage; for this format `usage.input = prompt_tokens` unchanged and `usage.cached` informational only (D4-L1), asserted with a fake reporting `cached_tokens` equal to most of the prompt.
   - A 4xx whose body names `reasoning_effort` is retried once without it and the tier's `reasoning_effort_supported` is set false (D4-L2); `reasoning_passback_field` copies earlier reasoning text onto assistant messages when set, empty by default; no `previous_response_id` or conversation id is ever sent.
+  - Carry-over from P3-05 review: `providers/client.ts` is the HTTP layer (send/stream with retries); the `ModelClient` of design 9.1 is a separate module built on it, and design 9.1 is updated to name both files.
+  - Carry-over from P3-05 review: the adapter passes the decrypted API key and every decrypted extra-header value in `ProviderRequest.secrets`, so they are redacted whatever the header is called; the HTTP layer treats digits-only header values of 12 or more characters as secrets (not trivial).
+  - Carry-over from P3-05 review B: a caller cancel from the HTTP layer is `provider_error` with `cancelled: true`; code that maps model errors checks `error.cancelled` before `code`, so a user cancel is never reported or counted as a provider failure (tested). This task also owns the provider transport lifecycle: one transport per process, created at startup and closed on shutdown.
+  - Carry-over from P3-05 review B round 2: in the HTTP layer, `UND_ERR_ABORTED` anywhere in the cause chain while the caller's signal did not abort is a non-retryable proxy refusal with a generic message (fallback if undici rewords "Proxy response (N) !== 200"); unit test.
 - Verify: `npm test -- src/server/providers/chat-completions src/server/providers/request`.
 
 ### P3-07 · Responses adapter with encrypted reasoning pass-back
@@ -1025,6 +1029,7 @@ Commands, in order (all must pass):
   - Parses text deltas, tool-call argument deltas (buffered, not surfaced), reasoning items, and the final usage for both request formats; `AsyncIterable<ModelStreamEvent>` ends with `done` or a final `error`.
   - Tests: SSE, NDJSON, mid-stream disconnect (error event, no retry after bytes delivered), non-stream JSON reply, for both formats.
   - Carry-over from P3-02 review: the parsers are tested against the fake LLM hostile framing options (`framing.splitWrites` 1 and random-seeded byte splits inside multi-byte UTF-8, `crlf`, `comments`, `multilineData`, `toolCallStyle:'single'`) on all three formats, and against `streamError`; fix the fake so a Chat `streamError` with `include_usage` and a large `afterFrames` also drops the `finish_reason` chunk (an error never follows a normal finish), and the parser treats a mid-stream error as a failure even after a finish chunk.
+  - Carry-over from P3-05 review B: a caller cancel from the HTTP layer is `provider_error` with `cancelled: true`; code that maps model errors checks `error.cancelled` before `code`, so a user cancel is never reported or counted as a provider failure (tested). Streaming edge cases from the same review: a 2xx with an empty body is `provider_bad_output` (no text, no finish), and a 200 SSE or JSON body that carries `{"error": …}` is parsed as a provider error, not as data; tested against the fake LLM.
 - Verify: `npm test -- src/server/providers/stream`.
 
 ### P3-09 · Strict JSON schemas, structured-output fallback, length retry
@@ -1181,6 +1186,7 @@ Commands, in order (all must pass):
   - Max steps 10 for planner chat and planner tasks, 3 writer, 2 triage; structured output and tool arguments are Zod-validated, a failure is sent back and retried once on the same tier, then the task moves up one tier (triage to writer to planner); a failing planner ends the run as failed with a visible notice and no partial writes beyond committed commands.
   - Silent-truncation rules from P3-03 are applied after every call (a tripped rule is surfaced as `provider_context_overflow` guidance, excluded from calibration); no provider-side state is ever used (full context each call).
   - Driven end to end by the fake LLM server (P3-02): multi-step tool run, retry-then-tier-up, budget stop mid-run keeps committed writes, pause stops at the next step, cancel stops the run.
+  - Carry-over from P3-05 review B: a caller cancel from the HTTP layer is `provider_error` with `cancelled: true`; code that maps model errors checks `error.cancelled` before `code`, so a user cancel is never reported or counted as a provider failure (tested).
 - Verify: `npx jest test/integration/agent-loop`.
 
 ### P3-21 · Prompt assembly: blocks, untrusted data, window fitting, caching
@@ -1268,6 +1274,7 @@ Commands, in order (all must pass):
   - Local replies with no model call: "Anson is paused" when paused, a "connect a model" notice linking to Settings when no usable planner model exists; provider errors, timeouts and budget stops arrive as a clear notice with the cause; Anson messages are rate limited to 20 per minute per user.
   - `suggested-prompts.ts` picks up to 4 prompts by rules from board state; conversation reload returns the full thread with tool lines.
   - Integration tests with the fake LLM: streamed deltas, tool lines, reload, cancel, error notice, other-user isolation.
+  - Carry-over from P3-05 review B: provider error messages can include the provider host and port; chat replies shown to non-Admin users show a generic provider message ("The model provider could not be reached") while Admins see the full message (and the activity log keeps the code only).
 - Verify: `npx jest test/integration/chat`.
 
 ### P3-28 · Drafting tasks: clarifying questions, draft fallback, epic breakdown, text extraction
@@ -1305,6 +1312,8 @@ Commands, in order (all must pass):
   - A scan test asserts the only module in `src/server` that performs outbound HTTP is the provider client (and Chromium to itself in P4): no other `fetch`, `undici`, `http.request` or `net.connect` outside an allow-list; provider URLs are settable by Admins only (tested).
   - A full chat run through the fake LLM with secrets in the provider config is executed with default log level and the captured logs, responses and audit rows are grepped: no prompt text, model response, request body, password or secret value appears; request logs hold only method, route pattern, status, duration and request id.
   - The injection test corpus (item text, comment, transcript) never reaches the instruction block (scan of the assembled `system` text).
+  - Carry-over from P3-05 review: tests that need no database (for example `test/integration/provider-http.int.test.ts`) run in a Jest project without the embedded-Postgres globalSetup (a `network` project, or a globalSetup that skips the DB when no selected test needs it), so they can run alongside DB suites; `npm run verify` and coverage still include them.
+  - Carry-over from P3-05 review: the outbound-HTTP AST guard (`src/server/providers/outbound-guard.test.ts`) also catches aliased `node:net` default or namespace imports used to connect (`import n from 'node:net'; n.connect()`), and scans `.mts`, `.cts`, `.js` and `.mjs` files under `src/server`; `typeof fetch` in type positions is not flagged.
 - Verify: `npx jest test/integration/outbound test/integration/log-privacy`; `npm test -- scripts/check-outbound`.
 
 ### P3-31 · Settings: Models tab (providers, tiers, presets, Test connection)
