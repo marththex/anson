@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-03 — Token estimator and per-tier calibration
-- Last updated: 2026-12-24 (tasks done: 57/162)
+- Current task: P3-04 — Migration 0004: model providers and tiers
+- Last updated: 2026-12-24 (tasks done: 58/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 
