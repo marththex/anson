@@ -883,7 +883,7 @@ Commands, in order (all must pass):
 | P3-01 | mechanical | Docs: apply open design findings D4-M1 and D4-L1 to D4-L3 to design and requirements | - |
 | P3-02 | standard | Fake LLM server for tests: both formats, scripted, Ollama-style truncation | P2-27 |
 | P3-03 | standard | Token estimator and per-tier calibration | P3-02 |
-| P3-04 | complex | Migration 0004: model providers and tiers | P3-03 |
+| P3-04 | complex | Migration 0005: model providers and tiers | P3-03 |
 | P3-05 | complex | Provider HTTP client: proxy, CA, timeouts, retries, error codes | P3-04, P1-11 |
 | P3-06 | complex | Chat Completions adapter and request shaping | P3-05, P3-02 |
 | P3-07 | complex | Responses adapter with encrypted reasoning pass-back | P3-06 |
@@ -891,7 +891,7 @@ Commands, in order (all must pass):
 | P3-09 | complex | Strict JSON schemas, structured-output fallback, length retry | P3-08 |
 | P3-10 | complex | Test connection and context probe (probeContext) | P3-09, P3-03 |
 | P3-11 | complex | Provider and tier admin service and API | P3-10 |
-| P3-12 | complex | Migration 0005: Anson tables (runs, calls, conversations, messages, memory, autonomy, proposals) | P3-11 |
+| P3-12 | complex | Migration 0006: Anson tables (runs, calls, conversations, messages, memory, autonomy, proposals) | P3-11 |
 | P3-13 | complex | Autonomy resolver, presets, matrix commands, pause and budget commands | P3-12 |
 | P3-14 | complex | Pipeline: Anson actor handling, allow-list, reason, trigger, write limits, hard limits | P3-13 |
 | P3-15 | complex | Approval quote check (confirmsUserRequest) | P3-14 |
@@ -963,17 +963,18 @@ Commands, in order (all must pass):
   - `effectiveWindow = min(context_window, detected_context ?? Infinity)` and `usable = effective - max_output_tokens - 10% margin` helpers with tests.
 - Verify: `npm test -- src/server/providers/estimate`.
 
-### P3-04 · Migration 0004: model providers and tiers
+### P3-04 · Migration 0005: model providers and tiers
 
 - Tier: complex. Depends on: P3-03.
 - Requirements: REQ-PROV-01, REQ-PROV-04, REQ-PROV-10, REQ-CMD-12, REQ-CMD-11.
 - Design: design.md §3.2, design.md §9.7.
-- Files: `migrations/0004_providers.sql`, `test/integration/migration-0004.int.test.ts`.
+- Files: `migrations/0005_providers.sql`, `test/integration/migration-0005.int.test.ts`.
 - Acceptance:
   - Creates `model_providers` (all columns of design 3.2: format, base URL, path, auth header and scheme, `secret_enc` bytea, `extra_headers_enc`, `extra_body`, `omit_fields`, `stream_format`, `timeout_ms`, `max_retries`, `reasoning_passback_field`, `capabilities` jsonb, `kind` llm or transcription) and `model_tiers` (`tier` PK, `provider_id`, `model`, `reasoning_effort`, `max_output_tokens`, `context_window` default 32768, `json_schema_mode`, `detected_context`, and `reasoning_effort_supported bool null` per D4-L2).
   - Grants are SELECT, INSERT, UPDATE; no DELETE; secrets columns are bytea only (no plaintext secret column exists, asserted by a schema test).
   - Grants test and migration checksum test still pass.
-- Verify: `npx jest test/integration/migration-0004 test/integration/grants`.
+  - Renumbered by the orchestrator on 2026-12-23: 0004 was already used by `0004_events_actor_indexes.sql` (P2-15), so this migration is 0005 and the later migrations shift by one (P3-12 0006, P4-08 0007, P5-01 0008, P6-01 0009).
+- Verify: `npx jest test/integration/migration-0005 test/integration/grants`.
 
 ### P3-05 · Provider HTTP client: proxy, CA, timeouts, retries, error codes
 
@@ -1064,19 +1065,24 @@ Commands, in order (all must pass):
   - URL validation: base URL must be http or https with a host; Admin-only guards provider URL changes (REQ-SEC-07#2); no secret appears in logs, errors, audit rows or test results (a test greps full server output and every response against the secret value).
   - Defaults on create: header `Authorization`, scheme `Bearer`, path `/responses` or `/chat/completions`, timeout 120 s, retries 2, streaming `auto`; no vendor name appears in code (a lint-style scan test for a short deny-list of vendor names in `src/`).
   - The Ollama preset is data in the shared package (`base_url http://localhost:11434/v1`, `chat_completions`, reasoning effort `none` for all tiers, `context_window` 32768) and a one-call helper maps all three tiers to one model.
+  - Carry-over from P3-04 review: `modelConnected` means all three tier rows (triage, writer, planner) exist and point at non-archived `llm` providers; a missing row means "not connected" (escalation chain and local replies treat it as such, never an error); the tier PUT upserts all three tiers in one transaction; record this definition in docs/decisions.md.
+  - Carry-over from P3-04 review: provider create/update rejects credentials outside the encrypted columns: userinfo in `base_url`, a credential-looking query parameter in `path` (a plain `?api-version=` for Azure OpenAI stays allowed), and `extra_body` keys that look like credentials (api_key, key, token, secret, password, authorization, bearer; case-insensitive, nested) with a field error pointing to the encrypted Extra headers or API key field; the form says `extra_body` is not secret; a duplicate provider `name` (unique across archived providers too, SQLSTATE 23505) maps to 409 with a field error; archiving a provider used by a tier and mapping a tier to an archived or transcription provider map the DB `check_violation` to 409 with a clear message.
+  - Carry-over from P3-04 review round 2: the service parses `base_url` with `new URL()` and rejects a non-empty `username` or `password` (the DB check only catches `@` before the first `/`).
+  - Carry-over from P3-04 review B: writes that touch several provider rows (tier PUT, provider updates) lock the provider rows in ascending id order before writing (a cross-provider deadlock 40P01 was reproduced with the tier trigger's FOR SHARE), and AGENTS.md's lock-order list gains this step; `base_url` is normalised before storing (lower-case scheme and host, no trailing slash, per design 9.3).
+  - Carry-over from P3-04 review B round 2: the service also parses `path` with `URLSearchParams` and applies the credential-name test to each decoded parameter name (the DB regex is an accident guard, not proof against `%6Bey=` or `;key=`).
 - Verify: `npx jest test/integration/providers-api`.
 
-### P3-12 · Migration 0005: Anson tables (runs, calls, conversations, messages, memory, autonomy, proposals)
+### P3-12 · Migration 0006: Anson tables (runs, calls, conversations, messages, memory, autonomy, proposals)
 
 - Tier: complex. Depends on: P3-11.
 - Requirements: REQ-BRD-07, REQ-CMD-11, REQ-CMD-12, REQ-CHAT-02, REQ-AUTO-02.
 - Design: design.md §3.2.
-- Files: `migrations/0005_anson.sql`, `test/integration/migration-0005.int.test.ts`.
+- Files: `migrations/0006_anson.sql`, `test/integration/migration-0006.int.test.ts`.
 - Acceptance:
   - Creates `autonomy_settings`, `autonomy_suggestions`, `proposals` (with `deciding_action_type`, `base_version`, `base_event_id`, `batch_id`, `preview`), `anson_runs`, `model_calls` (append-only), `anson_conversations`, `anson_messages` (append-only, `unique(conversation_id, seq)`), `anson_memory` (CHECK text length, partial index on active), all with board_id and composite FKs; grants and triggers per design 3.5.
   - Adds `last_anson_event_id` linkage if not present and seeds nothing (autonomy presets are applied by `board.create`, extended in P3-13).
   - Grants test, append-only test and board-scoped test pass.
-- Verify: `npx jest test/integration/migration-0005 test/integration/grants`.
+- Verify: `npx jest test/integration/migration-0006 test/integration/grants`.
 
 ### P3-13 · Autonomy resolver, presets, matrix commands, pause and budget commands
 
@@ -1474,7 +1480,7 @@ Commands, in order (all must pass):
 | P4-05 | standard | Completion forecast (seeded Monte Carlo) | P4-04 |
 | P4-06 | standard | ChartSpec builders and the metrics API, with seed integration tests | P4-03, P4-05 |
 | P4-07 | standard | Number check | P4-06 |
-| P4-08 | complex | Migration 0006: notices, pins, reports, report files, jobs, schedules | P4-07 |
+| P4-08 | complex | Migration 0007: notices, pins, reports, report files, jobs, schedules | P4-07 |
 | P4-09 | complex | Commands: pins, reports, notices, schedules, default schedules on board create | P4-08 |
 | P4-10 | complex | Print page security and PDF generation through headless Chromium | P4-09 |
 | P4-11 | complex | Number check in the agent loop: regenerate once, flag, retract, store outcome | P4-07, P3-27 |
@@ -1577,16 +1583,16 @@ Commands, in order (all must pass):
   - Pure module with no database or model dependency.
 - Verify: `npm test -- src/server/anson/numbercheck`.
 
-### P4-08 · Migration 0006: notices, pins, reports, report files, jobs, schedules
+### P4-08 · Migration 0007: notices, pins, reports, report files, jobs, schedules
 
 - Tier: complex. Depends on: P4-07.
 - Requirements: REQ-CMD-11, REQ-CMD-12, REQ-JOB-01, REQ-RPT-04, REQ-JOB-07.
 - Design: design.md §3.2, design.md §12.1.
-- Files: `migrations/0006_jobs_reports.sql`, `test/integration/migration-0006.int.test.ts`.
+- Files: `migrations/0007_jobs_reports.sql`, `test/integration/migration-0007.int.test.ts`.
 - Acceptance:
   - Creates `notices` (partial unique `(board_id, fingerprint)` where open), `pinned_charts`, `reports`, `report_files` (append-only, `ON CONFLICT DO NOTHING` friendly), `jobs` (bigint identity, status enumeration, `dedupe_key` partial unique, index (status, run_at)), `job_schedules` (partial unique `(board_id, kind)` where kind <> report); `housekeeping` jobs have a null board id by design.
   - Grants and triggers follow design 3.5; the grants, append-only and board-scoped tests pass (the jobs table is on the nullable-board list).
-- Verify: `npx jest test/integration/migration-0006 test/integration/grants`.
+- Verify: `npx jest test/integration/migration-0007 test/integration/grants`.
 
 ### P4-09 · Commands: pins, reports, notices, schedules, default schedules on board create
 
@@ -1801,7 +1807,7 @@ Commands, in order (all must pass):
 
 | Id | Tier | Title | Depends on |
 | --- | --- | --- | --- |
-| P5-01 | complex | Migration 0007: retros and anonymous retro items | P4-24 |
+| P5-01 | complex | Migration 0008: retros and anonymous retro items | P4-24 |
 | P5-02 | complex | Retro commands: open, facilitator, add item, archive column | P5-01 |
 | P5-03 | complex | Retro commands: edit, focus, discuss, create task, close, summary | P5-02 |
 | P5-04 | complex | Retro anonymity integration test and SECURITY.md limitation | P5-03 |
@@ -1812,16 +1818,16 @@ Commands, in order (all must pass):
 | P5-09 | standard | End-of-sprint routine opens the retro; standups mention open retro tasks | P5-08, P4-16 |
 | P5-10 | standard | E2E: retro anonymity, facilitator flow, live highlight, accessibility | P5-09 |
 
-### P5-01 · Migration 0007: retros and anonymous retro items
+### P5-01 · Migration 0008: retros and anonymous retro items
 
 - Tier: complex. Depends on: P4-24.
 - Requirements: REQ-RETRO-02, REQ-RETRO-01, REQ-CMD-11, REQ-CMD-12.
 - Design: design.md §3.2, design.md §13.
-- Files: `migrations/0007_retro.sql`, `test/integration/migration-0007.int.test.ts`.
+- Files: `migrations/0008_retro.sql`, `test/integration/migration-0008.int.test.ts`.
 - Acceptance:
   - Creates `retros` (state open|discussing|closed, `facilitator_id` not null FK users, `current_item_id`, `summary_md`, `closed_at`, version, `unique(board_id,id)`) and `retro_items` with random v4 id default, `column_key` went_well|improve|action, `text` (max 500), `rank` (random key at insert), `discussed`, `task_item_id`, `archived_at` and **no author column, no `created_at`, no `updated_at`, no foreign key to users or sessions**; composite FK to retros; index (retro_id, column_key, rank).
   - A schema test reads `information_schema` and asserts `retro_items` has exactly those columns, no timestamp column except `archived_at`, and no FK path to any user table; `retro_items` is added to the board-scoped list; grants are SELECT, INSERT, UPDATE.
-- Verify: `npx jest test/integration/migration-0007 test/integration/grants`.
+- Verify: `npx jest test/integration/migration-0008 test/integration/grants`.
 
 ### P5-02 · Retro commands: open, facilitator, add item, archive column
 
@@ -1947,7 +1953,7 @@ Commands, in order (all must pass):
 
 | Id | Tier | Title | Depends on |
 | --- | --- | --- | --- |
-| P6-01 | complex | Migration 0008: style guides, draft feedback, eval runs | P5-10 |
+| P6-01 | complex | Migration 0009: style guides, draft feedback, eval runs | P5-10 |
 | P6-02 | complex | Style guide commands: propose, activate, reject, rollback, autoActivate | P6-01 |
 | P6-03 | complex | Edits as feedback: draft_feedback capture | P6-02, P3-16 |
 | P6-04 | standard | Similar stories (Postgres full-text) and find_similar_stories tool | P6-03 |
@@ -1961,16 +1967,16 @@ Commands, in order (all must pass):
 | P6-12 | standard | E2E: style guide flow and feedback capture with the fake model | P6-11 |
 | P6-13 | standard | Baseline eval run against local Ollama and prompt fixes | P6-12 |
 
-### P6-01 · Migration 0008: style guides, draft feedback, eval runs
+### P6-01 · Migration 0009: style guides, draft feedback, eval runs
 
 - Tier: complex. Depends on: P5-10.
 - Requirements: REQ-LEARN-01, REQ-LEARN-03, REQ-LEARN-05, REQ-CMD-11, REQ-CMD-12.
 - Design: design.md §3.2, design.md §14.
-- Files: `migrations/0008_learning.sql`, `test/integration/migration-0008.int.test.ts`.
+- Files: `migrations/0009_learning.sql`, `test/integration/migration-0009.int.test.ts`.
 - Acceptance:
   - Creates `style_guides` (version_no, status proposed|eval_failed|ready|active|superseded|rejected, `content` jsonb, source, change_note, `supporting_feedback_ids` uuid[], `eval_run_id`, `created_by` null for Anson, `activated_at`; unique `(board_id, version_no)`; partial unique `(board_id)` where status=active), `draft_feedback` (kind edit|reject, `diff` jsonb, `reason`, `edit_ratio`, `user_id`) and `eval_runs`; all board-scoped with composite FKs and grants per design 3.5.
   - `draft_feedback` never references retro tables (schema test); the grants, append-only and board-scoped tests pass.
-- Verify: `npx jest test/integration/migration-0008 test/integration/grants`.
+- Verify: `npx jest test/integration/migration-0009 test/integration/grants`.
 
 ### P6-02 · Style guide commands: propose, activate, reject, rollback, autoActivate
 

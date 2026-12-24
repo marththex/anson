@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-04 — Migration 0004: model providers and tiers
-- Last updated: 2026-12-24 (tasks done: 58/162)
+- Current task: P3-05 — Provider HTTP client: proxy, CA, timeouts, retries, error codes
+- Last updated: 2026-12-24 (tasks done: 59/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

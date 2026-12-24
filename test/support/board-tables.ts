@@ -4,14 +4,16 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-/** Instance-level tables: accounts, sessions, invites, reset links, settings and the audit log.
- * They hold no board data; their writers are the auth services and `audit/audit.ts`. */
+/** Instance-level tables: accounts, sessions, invites, reset links, settings, model providers and
+ * tiers, and the audit log. They hold no board data; their writers are the auth services and `audit/audit.ts`. */
 export const INSTANCE_TABLES: readonly string[] = [
   'users',
   'sessions',
   'invites',
   'password_resets',
   'instance_settings',
+  'model_providers',
+  'model_tiers',
   'audit_log',
 ];
 
