@@ -6,6 +6,7 @@ import type { ProviderFixtureOptions } from '../../../test/support/provider-fixt
 import { clearRegisteredSecrets } from '../security/redact.js';
 import { createModelRuntime } from './model-client.js';
 import type { ModelRuntime } from './model-client.js';
+import { collectEvents } from '../../../test/support/provider-streams';
 import { WORD_END } from './errors.js';
 import {
   EFFORT_MENTIONS,
@@ -621,6 +622,22 @@ describe('parseResponsesReply', () => {
     expect(r).toMatchObject({ text: 'fine', finish: 'stop' });
   });
 
+  it('accepts 128 output items in a whole reply and fails 129 as provider_bad_output', () => {
+    const items = (count: number): unknown[] =>
+      Array.from({ length: count }, (_, i) => ({
+        type: 'function_call',
+        call_id: `c${i}`,
+        name: 'f',
+        arguments: '{}',
+      }));
+    const ok = parseResponsesReply(JSON.stringify({ status: 'completed', output: items(128) }));
+    expect(ok).toMatchObject({ ok: true });
+    const tooMany = parseResponsesReply(
+      JSON.stringify({ status: 'completed', output: items(129) }),
+    );
+    expect(tooMany).toMatchObject({ ok: false, error: { code: 'provider_bad_output' } });
+  });
+
   it('parses an already-decoded response object (for a final stream event)', () => {
     const object = { status: 'completed', output: [message('hi')], usage: { input_tokens: 9 } };
     expect(parseResponsesObject(object, '')).toEqual(parseResponsesReply(JSON.stringify(object)));
@@ -672,7 +689,7 @@ describe('responsesAdapter', () => {
     expect(responsesAdapter.defaultPath).toBe('/responses');
     expect(responsesAdapter.effort.bodyKey).toBe('reasoning');
     expect(responsesAdapter.effort.mentions).toEqual(expect.arrayContaining(['reasoning.effort']));
-    expect(responsesAdapter.readStream).toBeUndefined();
+    expect(responsesAdapter.readStream).toBeInstanceOf(Function);
   });
 });
 
@@ -1193,7 +1210,7 @@ describe('Responses against the fake server', () => {
     expect(length).toMatchObject({ ok: true, value: { text: 'cut', finish: 'length' } });
   });
 
-  describe('stream() until the stream reader lands (P3-08)', () => {
+  describe('stream() with stream_format off', () => {
     async function collect(iterable: AsyncIterable<ModelStreamEvent>): Promise<ModelStreamEvent[]> {
       const events: ModelStreamEvent[] = [];
       for await (const event of iterable) events.push(event);
@@ -1205,14 +1222,88 @@ describe('Responses against the fake server', () => {
         client,
         fx,
         fake: server,
-      } = await setup([
-        { reply: { text: 'hi', toolCalls: [{ id: 'c1', name: 't', arguments: {} }] } },
-      ]);
+      } = await setup(
+        [{ reply: { text: 'hi', toolCalls: [{ id: 'c1', name: 't', arguments: {} }] } }],
+        { settings: { streamFormat: 'off' } },
+      );
       const events = await collect(client.stream(fx.config, modelRequest()));
       expect(events.map((e) => e.type)).toEqual(['text', 'tool_call', 'done']);
+      expect(events.at(-1)).toMatchObject({ type: 'done', streamFormat: 'none' });
       expect(sentBody(server)).not.toHaveProperty('stream');
       expect(server.requests[0]?.headers.accept).toBe('application/json');
     });
+  });
+});
+
+describe('Responses streams against the fake server', () => {
+  it('asks for encrypted reasoning, keeps each reasoning item exactly as received and sends it back', async () => {
+    const OPAQUE = 'enc_Zm9v+/YmFy==_opaque';
+    const {
+      client,
+      fx,
+      fake: server,
+    } = await setup([
+      {
+        match: { hasToolResults: false },
+        reply: {
+          reasoning: [{ id: 'rs_keep', text: 'thinking', encryptedContent: OPAQUE }],
+          toolCalls: [{ id: 'call_1', name: 'get_item', arguments: { key: 'X-1' } }],
+          chunkSize: 3,
+        },
+      },
+      { match: { hasToolResults: true }, reply: textReply('done') },
+    ]);
+    const events = await collectEvents(client.stream(fx.config, modelRequest()));
+    expect(sentBody(server)).toMatchObject({
+      stream: true,
+      include: ['reasoning.encrypted_content'],
+    });
+    const final = events.at(-1);
+    if (final?.type !== 'done') throw new Error('no done');
+    expect(final.response.reasoning).toEqual([
+      expect.objectContaining({ type: 'reasoning', id: 'rs_keep', encrypted_content: OPAQUE }),
+    ]);
+    const call = final.response.toolCalls[0];
+    if (call === undefined) throw new Error('no call');
+    const next = await collectEvents(
+      client.stream(
+        fx.config,
+        modelRequest({
+          messages: [
+            { role: 'user', content: 'hello there' },
+            {
+              role: 'assistant',
+              text: '',
+              toolCalls: final.response.toolCalls,
+              reasoning: final.response.reasoning,
+            },
+            { role: 'tool', callId: call.id, content: 'status: Review' },
+          ],
+        }),
+      ),
+    );
+    expect(next.at(-1)).toMatchObject({ type: 'done', response: { text: 'done' } });
+    const input = (sentBody(server, 1).input as Record<string, unknown>[]) ?? [];
+    expect(input.find((item) => item.type === 'reasoning')).toMatchObject({
+      id: 'rs_keep',
+      encrypted_content: OPAQUE,
+    });
+  });
+
+  it('reports a reply cut by the token limit as length, and one cut by the filter as filtered', async () => {
+    const { client, fx } = await setup([
+      { match: { lastUser: 'cut' }, reply: textReply('part', { finish: 'length' }) },
+      { reply: textReply('', { finish: 'filtered' }) },
+    ]);
+    const cut = await collectEvents(
+      client.stream(fx.config, modelRequest({ messages: [{ role: 'user', content: 'cut' }] })),
+    );
+    expect(cut.at(-1)).toMatchObject({
+      type: 'done',
+      response: { text: 'part', finish: 'length' },
+    });
+    const filtered = await collectEvents(client.stream(fx.config, modelRequest()));
+    expect(filtered.at(-1)).toMatchObject({ type: 'done', response: { finish: 'filtered' } });
   });
 });
 

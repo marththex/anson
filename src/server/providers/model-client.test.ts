@@ -407,7 +407,7 @@ describe('stream()', () => {
     return out;
   }
 
-  /** A stand-in for the P3-08 reader: forwards the raw bytes as text events. */
+  /** A stand-in reader (the real ones are tested in stream.test.ts): forwards the raw bytes as text events. */
   function readerAdapter(opened: ProviderStream[]): FormatAdapter {
     return {
       ...chatCompletionsAdapter,
@@ -425,6 +425,7 @@ describe('stream()', () => {
         }
         yield {
           type: 'done',
+          streamFormat: 'sse',
           response: {
             text: '',
             toolCalls: [],
@@ -438,20 +439,25 @@ describe('stream()', () => {
   }
 
   it('without a stream reader, answers with a whole reply sent as events', async () => {
-    const { client, fx, server } = await setup([
-      {
-        reply: {
-          text: 'whole reply',
-          toolCalls: [{ name: 'move', arguments: { key: 'X-1' } }],
-          usage: { promptTokens: 40, completionTokens: 3 },
+    const { client, fx, server } = await setup(
+      [
+        {
+          reply: {
+            text: 'whole reply',
+            toolCalls: [{ name: 'move', arguments: { key: 'X-1' } }],
+            usage: { promptTokens: 40, completionTokens: 3 },
+          },
         },
-      },
-    ]);
+      ],
+      {},
+      { adapters: [{ ...chatCompletionsAdapter, readStream: undefined }] },
+    );
     const events = await collect(client.stream(fx.config, modelRequest({ stream: true })));
     expect(events.map((e) => e.type)).toEqual(['text', 'tool_call', 'done']);
     expect(events[0]).toEqual({ type: 'text', delta: 'whole reply' });
     expect(events[2]).toMatchObject({
       type: 'done',
+      streamFormat: 'none',
       response: { finish: 'tool_calls', usage: { input: 40, output: 3 } },
     });
     expect(bodies(server)[0]).not.toHaveProperty('stream');

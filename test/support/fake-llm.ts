@@ -886,11 +886,13 @@ export async function startFakeLlm(options: FakeLlmOptions = {}): Promise<FakeLl
     const framing: FakeLlmFraming = reply.framing ?? {};
     const rng = seededRng(12345);
     if (reply.streamError) {
-      // Clamped to leave out the terminal frame (finish chunk, completed, done) and [DONE]: the error
-      // always comes before the normal end.
+      // Clamped to leave out the normal end: [DONE], the terminal frame (Responses completed, Ollama
+      // done) and, for Chat, the finish_reason chunk with the usage chunk that follows it (an error
+      // never follows a normal finish).
       const real = frames.filter((fr) => fr.data !== DONE);
+      const normalEnd = record.format === 'chat_completions' && resolved.includeUsage ? 2 : 1;
       const cut = Math.min(
-        Math.max(0, real.length - 1),
+        Math.max(0, real.length - normalEnd),
         Math.max(0, reply.streamError.afterFrames ?? 1),
       );
       frames = [...real.slice(0, cut), ...errorFrames(record.format, resolved, reply.streamError)];

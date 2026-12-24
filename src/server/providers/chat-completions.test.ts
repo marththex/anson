@@ -16,6 +16,7 @@ import { parseToolArguments } from './tool-args.js';
 import { createModelRuntime } from './model-client.js';
 import type { ModelRuntime } from './model-client.js';
 import type { ModelResponse } from './types.js';
+import { collectEvents, textOf } from '../../../test/support/provider-streams';
 
 let fake: FakeLlm | undefined;
 let runtime: ModelRuntime | undefined;
@@ -329,11 +330,55 @@ describe('parseChatCompletionsReply', () => {
   });
 });
 
+describe('parseChatCompletionsReply tool call cap', () => {
+  const calls = (count: number): unknown[] =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `c${i}`,
+      type: 'function',
+      function: { name: 'f', arguments: '{}' },
+    }));
+
+  it('accepts 128 tool calls in a whole reply and fails 129 as provider_bad_output', () => {
+    expect(parsed(reply({ content: null, tool_calls: calls(128) })).toolCalls).toHaveLength(128);
+    const result = parseChatCompletionsReply(reply({ content: null, tool_calls: calls(129) }));
+    expect(result).toMatchObject({ ok: false, error: { code: 'provider_bad_output' } });
+  });
+});
+
 describe('parseToolArguments', () => {
   it('is JSON.parse with the raw text as the fallback', () => {
     expect(parseToolArguments('{"a":[1,2]}')).toEqual({ a: [1, 2] });
     expect(parseToolArguments('{a:1}')).toBe('{a:1}');
     expect(parseToolArguments(null)).toEqual({});
+  });
+
+  it('keeps arguments nested deeper than 64 as the raw text (B-L7), without recursing', () => {
+    const nested = (depth: number): string => '['.repeat(depth) + ']'.repeat(depth);
+    expect(parseToolArguments(nested(64))).toEqual(JSON.parse(nested(64)));
+    expect(parseToolArguments(nested(65))).toBe(nested(65));
+    expect(parseToolArguments(nested(200_000))).toBe(nested(200_000));
+    // Brackets inside strings are not nesting, and an escaped quote does not end the string.
+    const inString = JSON.stringify({ text: '['.repeat(500) + '\\"' + '{'.repeat(500) });
+    expect(parseToolArguments(inString)).toEqual(JSON.parse(inString));
+    expect(parseToolArguments(`{"a":${nested(70)}}`)).toBe(`{"a":${nested(70)}}`);
+  });
+
+  it('applies the depth cap to arguments that are already an object, without recursing', () => {
+    const nested = (depth: number): Record<string, unknown> => {
+      let node: Record<string, unknown> = {};
+      for (let i = 1; i < depth; i++) node = { a: node };
+      return node;
+    };
+    const ok = nested(64);
+    expect(parseToolArguments(ok)).toBe(ok);
+    expect(typeof parseToolArguments(nested(65))).toBe('string');
+    expect(typeof parseToolArguments(nested(100_000))).toBe('string');
+    // Arrays count too, and a wide shallow object is fine.
+    let arr: unknown[] = [];
+    for (let i = 0; i < 100_000; i++) arr = [arr];
+    expect(typeof parseToolArguments({ list: arr })).toBe('string');
+    const wide = Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`k${i}`, [i]]));
+    expect(parseToolArguments(wide)).toBe(wide);
   });
 });
 
@@ -344,7 +389,7 @@ describe('chatCompletionsAdapter', () => {
       defaultPath: '/chat/completions',
       effort: { bodyKey: 'reasoning_effort', mentions: ['reasoning_effort'] },
     });
-    expect(chatCompletionsAdapter.readStream).toBeUndefined();
+    expect(chatCompletionsAdapter.readStream).toBeInstanceOf(Function);
   });
 });
 
@@ -494,6 +539,110 @@ describe('Chat Completions against the fake server', () => {
     const messages = (on.fake.requests[0]?.body as { messages: Record<string, unknown>[] })
       .messages;
     expect(messages[2]).toMatchObject({ role: 'assistant', reasoning_content: 'earlier thought' });
+  });
+});
+
+describe('Chat Completions streams against the fake server', () => {
+  it('asks for usage in the stream, and reads it from the last chunk like a whole reply', async () => {
+    const {
+      client,
+      fx,
+      fake: server,
+    } = await setup([
+      {
+        reply: textReply('counted', {
+          usage: { promptTokens: 2000, completionTokens: 4, cachedTokens: 1800 },
+        }),
+      },
+    ]);
+    const events = await collectEvents(client.stream(fx.config, modelRequest()));
+    expect(server.requests[0]?.body).toMatchObject({
+      stream: true,
+      stream_options: { include_usage: true },
+    });
+    expect(events.at(-1)).toMatchObject({
+      type: 'done',
+      response: { usage: { input: 2000, output: 4, cached: 1800, estimated: false } },
+    });
+  });
+
+  it('keeps reasoning text from reasoning_content and reasoning deltas, and sends it back when a passback field is set', async () => {
+    for (const field of ['reasoning_content', 'reasoning'] as const) {
+      const {
+        client,
+        fx,
+        fake: server,
+      } = await setup(
+        [
+          {
+            match: { hasToolResults: false },
+            reply: {
+              reasoning: [{ text: 'a long thought' }],
+              reasoningField: field,
+              toolCalls: [{ id: 'c1', name: 'get_item', arguments: { key: 'X-1' } }],
+              chunkSize: 3,
+            },
+          },
+          { match: { hasToolResults: true }, reply: textReply('done') },
+        ],
+        { settings: { reasoningPassbackField: 'reasoning' } },
+      );
+      const events = await collectEvents(client.stream(fx.config, modelRequest()));
+      const first = events.at(-1);
+      if (first?.type !== 'done') throw new Error('no done');
+      expect(textOf(events)).toBe('');
+      expect(first.response.reasoning).toEqual([
+        { type: 'reasoning_text', text: 'a long thought' },
+      ]);
+      const call = first.response.toolCalls[0];
+      if (call === undefined) throw new Error('no call');
+      const second = await collectEvents(
+        client.stream(
+          fx.config,
+          modelRequest({
+            messages: [
+              { role: 'user', content: 'hello there' },
+              {
+                role: 'assistant',
+                text: '',
+                toolCalls: first.response.toolCalls,
+                reasoning: first.response.reasoning,
+              },
+              { role: 'tool', callId: call.id, content: 'status: Review' },
+            ],
+          }),
+        ),
+      );
+      expect(second.at(-1)).toMatchObject({ type: 'done', response: { text: 'done' } });
+      const messages = (server.requests[1]?.body as { messages: Record<string, unknown>[] })
+        .messages;
+      expect(messages[2]).toMatchObject({ role: 'assistant', reasoning: 'a long thought' });
+      await runtime?.close();
+      runtime = undefined;
+      await fake?.stop();
+      fake = undefined;
+    }
+  });
+
+  it('reads Ollama-style streams: a tool call sent whole, with no ids and no usage chunk', async () => {
+    const { client, fx } = await setup([
+      {
+        reply: {
+          toolCalls: [{ id: 'c1', name: 'get_item', arguments: { key: 'X-1' } }],
+          toolCallStyle: 'single',
+          mode: 'ndjson',
+        },
+      },
+    ]);
+    const events = await collectEvents(client.stream(fx.config, modelRequest()));
+    expect(events.at(-1)).toMatchObject({
+      type: 'done',
+      streamFormat: 'ndjson',
+      response: {
+        finish: 'tool_calls',
+        toolCalls: [{ id: 'c1', name: 'get_item', arguments: { key: 'X-1' } }],
+      },
+    });
   });
 });
 

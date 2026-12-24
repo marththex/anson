@@ -135,7 +135,9 @@ export interface FakeLlmReply {
   toolCallStyle?: 'incremental' | 'single';
   framing?: FakeLlmFraming;
   /** Break the stream with an error event after some frames: Chat `{error}` chunk, Responses `error` plus
-   * `response.failed` events, Ollama `{error}` line. The stream then ends normally. */
+   * `response.failed` events, Ollama `{error}` line. The stream then ends normally. The error always
+   * replaces the normal end: `afterFrames` is clamped so no finish chunk (Chat: with `include_usage`, the
+   * usage chunk too), `[DONE]`, `response.completed` or `done` line is sent. */
   streamError?: FakeLlmStreamError;
   /** Respond with an HTTP error instead of a model reply. */
   error?: FakeLlmError;

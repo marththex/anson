@@ -47,7 +47,7 @@ export interface ModelClient {
   complete(config: ModelCallConfig, request: ModelRequest): Promise<ModelResult>;
   /**
    * Events end with one `done` or one `error`. A provider whose `stream_format` is `off`, or whose
-   * format has no stream reader yet (P3-08), is answered with a whole reply sent as events.
+   * format has no stream reader, is answered with a whole reply sent as events (`streamFormat: 'none'`).
    */
   stream(config: ModelCallConfig, request: ModelRequest): AsyncIterable<ModelStreamEvent>;
   /**
@@ -118,6 +118,10 @@ export interface ModelClientDeps {
   shutdownTimeoutMs?: number;
   /** Default: Chat Completions and Responses. */
   adapters?: readonly FormatAdapter[];
+  /** Longest wait for a Chat stream's usage chunk after its finish chunk (default 2000; tests lower it). */
+  streamTailGraceMs?: number;
+  /** Longest drain of a stream body after its reply ended early (default 250; tests lower it). */
+  streamDrainMs?: number;
 }
 
 const SHUTDOWN_DRAIN_MS = 5000;
@@ -425,7 +429,7 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
     const response = result.value;
     if (response.text !== '') yield { type: 'text', delta: response.text };
     for (const call of response.toolCalls) yield { type: 'tool_call', call };
-    yield { type: 'done', response };
+    yield { type: 'done', response, streamFormat: 'none' };
   }
 
   async function* stream(
@@ -464,6 +468,8 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
           request: sent,
           streamFormat,
           signal: signalFor(request),
+          ...(deps.streamTailGraceMs === undefined ? {} : { tailGraceMs: deps.streamTailGraceMs }),
+          ...(deps.streamDrainMs === undefined ? {} : { drainMs: deps.streamDrainMs }),
         });
       } finally {
         unregister();
@@ -503,6 +509,8 @@ export interface ModelRuntimeOptions {
   onReasoningEffortUnsupported?: ReasoningEffortUnsupportedHandler;
   httpDeps?: ModelClientDeps['httpDeps'];
   adapters?: ModelClientDeps['adapters'];
+  streamTailGraceMs?: number;
+  streamDrainMs?: number;
   shutdownTimeoutMs?: number;
   /** Reads CA bundle files (tests). */
   readFile?: (path: string) => string;
@@ -522,6 +530,8 @@ export function createModelRuntime(options: ModelRuntimeOptions): Result<ModelRu
   }
   if (options.httpDeps !== undefined) deps.httpDeps = options.httpDeps;
   if (options.adapters !== undefined) deps.adapters = options.adapters;
+  if (options.streamTailGraceMs !== undefined) deps.streamTailGraceMs = options.streamTailGraceMs;
+  if (options.streamDrainMs !== undefined) deps.streamDrainMs = options.streamDrainMs;
   if (options.shutdownTimeoutMs !== undefined) deps.shutdownTimeoutMs = options.shutdownTimeoutMs;
   const client = createModelClient(deps);
   let closing: Promise<void> | undefined;

@@ -1438,6 +1438,27 @@ describe('round 2 fixes', () => {
     expect(oll.some((l) => l.done === true)).toBe(false);
   });
 
+  it('P3-08: a Chat streamError with include_usage and a large afterFrames drops the finish chunk and the usage chunk too', async () => {
+    await start([{ reply: { text: 'ab', streamError: { afterFrames: 999, message: 'late' } } }]);
+    const chat = parseSse(
+      await (
+        await post('/chat/completions', {
+          ...chatReq({ stream: true }),
+          stream_options: { include_usage: true },
+        })
+      ).text(),
+    );
+    expect(chat.some((e) => e.data === '[DONE]')).toBe(false);
+    expect(JSON.parse(chat[chat.length - 1]?.data ?? '')).toMatchObject({
+      error: { message: 'late' },
+    });
+    // Neither a finish_reason chunk nor a usage chunk: an error never follows a normal finish.
+    expect(chat.some((e) => /"finish_reason":"(?:stop|length|tool_calls)"/.test(e.data))).toBe(
+      false,
+    );
+    expect(chat.some((e) => /"usage":\{/.test(e.data))).toBe(false);
+  });
+
   it('L16: splitWrites 1 on a big frame is fast (no timer per piece)', async () => {
     await start([
       { reply: { text: 'x'.repeat(2000), chunkSize: 2000, framing: { splitWrites: 1 } } },

@@ -91,14 +91,37 @@ export interface ModelResponse {
 }
 
 /**
+ * The stream format the provider actually used: `sse` or `ndjson`, or `none` when it answered with
+ * one whole JSON reply (it ignored `stream: true`, or `stream_format` is `off`). Test connection
+ * (design 9.7) reports it as `streaming.detected`.
+ */
+export type DetectedStreamFormat = 'sse' | 'ndjson' | 'none';
+
+/**
  * Events of `ModelClient.stream`. The sequence ends with exactly one `done` or one `error`. A
- * tool call is sent once, complete (argument deltas are buffered by the parser, P3-08).
+ * tool call is sent once, complete (argument deltas are buffered by the parser, `stream.ts`).
+ * `text` events only append and add up to `response.text`; if a provider's final text is not an
+ * extension of what it streamed (it trimmed or normalised it), `done.response.text` is the
+ * authoritative text and replaces what was shown.
+ * `streamFormat` is the format detected for the reply. It is absent from an `error` raised before
+ * the format was known (a failed request, a timeout before the first byte, an empty or unreadable
+ * body): P3-10 records nothing for those, and `none` always means one whole JSON reply.
  */
 export type ModelStreamEvent =
   | { type: 'text'; delta: string }
   | { type: 'tool_call'; call: CanonicalToolCall }
-  | { type: 'done'; response: ModelResponse }
-  | { type: 'error'; error: ModelError; partialText?: string };
+  | { type: 'done'; response: ModelResponse; streamFormat: DetectedStreamFormat }
+  | {
+      type: 'error';
+      error: ModelError;
+      /**
+       * The text events sent before the failure, for the UI of the user who made the request. It is
+       * model output and can echo the prompt: never log it at default levels (like
+       * `ModelError.bodyPrefix`), and never show it to anyone else.
+       */
+      partialText?: string;
+      streamFormat?: DetectedStreamFormat;
+    };
 
 /** What `ModelClient.complete` returns. */
 export type ModelResult = Result<ModelResponse, ModelError>;
@@ -151,11 +174,15 @@ export interface StreamReaderInput {
   request: ProviderRequest;
   streamFormat: Exclude<StreamFormat, 'off'>;
   signal?: AbortSignal;
+  /** Longest wait for the usage chunk after a Chat finish chunk (default `DEFAULT_TAIL_GRACE_MS`, 2 s). */
+  tailGraceMs?: number;
+  /** Longest time spent draining the body after the reply ended early (default `DEFAULT_DRAIN_MS`, 250 ms). */
+  drainMs?: number;
 }
 
 /**
- * The seam for P3-08: reads a reply stream (SSE or NDJSON, detected per `streamFormat`) and
- * produces the events. It must end with `done` or `error`, and must not throw.
+ * Reads a reply stream (SSE or NDJSON, detected per `streamFormat`, see `stream.ts`) and produces
+ * the events. It ends with `done` or `error`, and does not throw.
  */
 export type StreamReader = (input: StreamReaderInput) => AsyncIterable<ModelStreamEvent>;
 
@@ -201,6 +228,6 @@ export interface FormatAdapter {
   ): Result<Record<string, unknown>, ModelError>;
   /** A complete (non-streaming) 2xx reply body. */
   parseReply(text: string): Result<ModelResponse, ModelError>;
-  /** Streaming reader; absent until the format's parser lands (P3-08). */
+  /** Streaming reader (`stream.ts` drives it with this format's reducer). */
   readStream?: StreamReader;
 }

@@ -2478,7 +2478,7 @@
       "verify": [
         "npm test -- src/server/providers/stream"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P3-09",
@@ -2917,7 +2917,9 @@
         "Carry-over from P3-05 review B: a caller cancel from the HTTP layer is `provider_error` with `cancelled: true`; code that maps model errors checks `error.cancelled` before `code`, so a user cancel is never reported or counted as a provider failure (tested).",
         "Carry-over from P3-06 review B (L10): provider error bodyPrefix may contain echoed prompt text; never log it at default levels (debug only, redacted), and test that a default-level log of a failed model call has no bodyPrefix.",
         "Carry-over from P3-07 review B (L2): store the provider id and model beside persisted ModelResponse.reasoning items and drop them on replay when the tier now maps to a different provider or model (encrypted reasoning is only valid for its origin); test that a provider switch mid-conversation sends no foreign reasoning items.",
-        "Carry-over from P3-07 review B (L8): history trimming never keeps a function_call_output (or Chat tool message) whose matching function_call / assistant tool_calls turn was trimmed; tool-call arguments from the model are treated as untrusted (own __proto__/constructor keys ignored before Zod validation); a Responses status:'failed' with a transient code (server_error, rate_limit) is retried by the agent loop at most once, a cancel never."
+        "Carry-over from P3-07 review B (L8): history trimming never keeps a function_call_output (or Chat tool message) whose matching function_call / assistant tool_calls turn was trimmed; tool-call arguments from the model are treated as untrusted (own __proto__/constructor keys ignored before Zod validation); a Responses status:'failed' with a transient code (server_error, rate_limit) is retried by the agent loop at most once, a cancel never.",
+        "Carry-over from P3-08 review B (L4): provider keep-alive comments and heartbeats reset the HTTP idle timer, so each model call in a run also has a wall-clock limit (named constant, configurable) that aborts the stream and reports provider_timeout; tested with a fake that sends only heartbeats.",
+        "Carry-over from P3-08 review B2 (L1): consumers act on the ModelStreamEvent done event (finish the step or message, release the user) without waiting for the stream iterator to finish; the up-to-250 ms keep-alive drain after done must never delay what the user sees."
       ],
       "verify": [
         "npx jest test/integration/agent-loop"
@@ -3175,7 +3177,9 @@
         "`suggested-prompts.ts` picks up to 4 prompts by rules from board state; conversation reload returns the full thread with tool lines.",
         "Integration tests with the fake LLM: streamed deltas, tool lines, reload, cancel, error notice, other-user isolation.",
         "Carry-over from P3-05 review B: provider error messages can include the provider host and port; chat replies shown to non-Admin users show a generic provider message (\"The model provider could not be reached\") while Admins see the full message (and the activity log keeps the code only).",
-        "Carry-over from P3-06 review B (L10): never show or log provider error bodyPrefix to non-Admins; Admin views show it only redacted."
+        "Carry-over from P3-06 review B (L10): never show or log provider error bodyPrefix to non-Admins; Admin views show it only redacted.",
+        "Carry-over from P3-08 review B (L4): a streamed chat message has an overall wall-clock limit independent of provider heartbeats; on expiry the stream ends with a clear timeout error to the user and partial text is kept per design; tested.",
+        "Carry-over from P3-08 review B2 (L1): consumers act on the ModelStreamEvent done event (finish the step or message, release the user) without waiting for the stream iterator to finish; the up-to-250 ms keep-alive drain after done must never delay what the user sees."
       ],
       "verify": [
         "npx jest test/integration/chat"

@@ -6,12 +6,20 @@
  * descriptor only says where a format puts a field on the wire.
  */
 import { failureKind } from '../../src/server/providers/errors';
+import type { ModelError } from '../../src/server/providers/errors';
 import { createModelRuntime } from '../../src/server/providers/model-client';
 import type { ModelRuntime } from '../../src/server/providers/model-client';
-import type { ModelTier, ProviderSettings } from '../../src/server/providers/types';
+import type {
+  ModelRequest,
+  ModelResponse,
+  ModelStreamEvent,
+  ModelTier,
+  ProviderSettings,
+} from '../../src/server/providers/types';
 import { clearRegisteredSecrets } from '../../src/server/security/redact';
 import { errorReply, jsonReply, startFakeLlm, textReply } from './fake-llm';
-import type { FakeLlm, FakeLlmScript } from './fake-llm';
+import type { FakeLlm, FakeLlmReply, FakeLlmScript } from './fake-llm';
+import { collectEvents, textOf } from './provider-streams';
 import { modelRequest, providerFixture } from './provider-fixtures';
 import type { ProviderFixture, ProviderFixtureOptions } from './provider-fixtures';
 
@@ -453,6 +461,435 @@ export function defineFormatContract(format: FormatContract): void {
         expect(JSON.stringify(fx.config.provider)).not.toContain('org-7f3a9c21');
         expect(JSON.stringify(fx.config.provider)).not.toContain(KEY);
       });
+    });
+  });
+
+  describe(`${format.name}: streaming (design 9.4)`, () => {
+    const TEXT = 'héllo 😀 世界 ✓ the quick brown fox';
+    const TOOLS = [{ name: 'get_item', description: 'd', parameters: { type: 'object' } }];
+    const richReply = (extra: Partial<FakeLlmReply> = {}): FakeLlmReply => ({
+      text: TEXT,
+      reasoning: [{ id: 'rs_a', text: 'thinking it over', encryptedContent: 'enc_opaque_a' }],
+      toolCalls: [
+        { id: 'call_a', name: 'get_item', arguments: { key: 'X-1', note: 'ünï 😀' } },
+        { id: 'call_b', name: 'bad_args', arguments: '{"unterminated' },
+      ],
+      usage: { promptTokens: 2000, completionTokens: 12, cachedTokens: 1800 },
+      chunkSize: 40,
+      ...extra,
+    });
+
+    async function streamed(
+      scripts: FakeLlmScript[],
+      options: ProviderFixtureOptions = {},
+      request: Partial<ModelRequest> = {},
+    ): Promise<Setup & { events: ModelStreamEvent[] }> {
+      const s = await setup(scripts, options);
+      const events = await collectEvents(s.client.stream(s.fx.config, modelRequest(request)));
+      return { ...s, events };
+    }
+
+    function finalResponse(events: readonly ModelStreamEvent[]): ModelResponse {
+      const event = events.at(-1);
+      if (event?.type !== 'done') throw new Error(`expected done, got ${JSON.stringify(event)}`);
+      return event.response;
+    }
+
+    function finalError(events: readonly ModelStreamEvent[]): ModelError {
+      const event = events.at(-1);
+      if (event?.type !== 'error')
+        throw new Error(`expected an error, got ${JSON.stringify(event)}`);
+      return event.error;
+    }
+
+    function oneTerminal(events: readonly ModelStreamEvent[]): void {
+      expect(events.filter((e) => e.type === 'done' || e.type === 'error')).toHaveLength(1);
+      expect(['done', 'error']).toContain(events.at(-1)?.type);
+    }
+
+    it('asks for a stream, sends text as deltas and ends with the response a whole reply would give', async () => {
+      const reply = richReply({ chunkSize: 3 });
+      const { client, fx, server, events } = await streamed([{ reply }], {}, { tools: TOOLS });
+      expect(sentBody(server).stream).toBe(true);
+      expect(server.requests[0]?.headers.accept).toBe('text/event-stream');
+      const deltas = events.filter((e) => e.type === 'text');
+      expect(deltas.length).toBeGreaterThan(3);
+      expect(textOf(events)).toBe(TEXT);
+      const whole = await client.complete(fx.config, modelRequest({ tools: TOOLS }));
+      if (!whole.ok) throw failure(whole);
+      expect(finalResponse(events)).toEqual(whole.value);
+      expect(finalResponse(events)).toMatchObject({
+        usage: { input: 2000, output: 12, cached: 1800, estimated: false },
+        finish: 'tool_calls',
+      });
+      expect(events.at(-1)).toMatchObject({ streamFormat: 'sse' });
+    });
+
+    it('buffers tool-call arguments: each call comes once, whole, after all the text', async () => {
+      const { events } = await streamed([{ reply: richReply({ chunkSize: 2 }) }]);
+      const kinds = events.map((e) => e.type);
+      expect(kinds.filter((k) => k === 'tool_call')).toHaveLength(2);
+      expect(kinds.lastIndexOf('text')).toBeLessThan(kinds.indexOf('tool_call'));
+      expect(kinds.slice(-3)).toEqual(['tool_call', 'tool_call', 'done']);
+      const calls = events.flatMap((e) => (e.type === 'tool_call' ? [e.call] : []));
+      expect(calls).toEqual([
+        { id: 'call_a', name: 'get_item', arguments: { key: 'X-1', note: 'ünï 😀' } },
+        { id: 'call_b', name: 'bad_args', arguments: '{"unterminated' },
+      ]);
+    });
+
+    it('keeps reasoning for the response without sending it as text', async () => {
+      const { client, fx, events } = await streamed([{ reply: richReply() }]);
+      const whole = await client.complete(fx.config, modelRequest());
+      if (!whole.ok) throw failure(whole);
+      expect(finalResponse(events).reasoning).toHaveLength(1);
+      expect(finalResponse(events).reasoning).toEqual(whole.value.reasoning);
+      expect(textOf(events)).not.toContain('thinking');
+    });
+
+    it('keeps usage.input as reported when most of it is cached (D4-L1), as a whole reply does', async () => {
+      const { events } = await streamed([
+        {
+          reply: textReply('ok', {
+            usage: { promptTokens: 2000, completionTokens: 4, cachedTokens: 1800 },
+          }),
+        },
+      ]);
+      expect(finalResponse(events).usage).toEqual({
+        input: 2000,
+        output: 4,
+        cached: 1800,
+        estimated: false,
+      });
+    });
+
+    it.each([
+      ['length', 'length'],
+      ['filtered', 'filtered'],
+    ] as const)('reports a reply that finished with %s', async (finish, expected) => {
+      const { events } = await streamed([{ reply: textReply('partial', { finish }) }]);
+      expect(finalResponse(events)).toMatchObject({ text: 'partial', finish: expected });
+    });
+
+    describe('hostile framing: the same response however the bytes arrive', () => {
+      const framings: [string, Partial<FakeLlmReply>][] = [
+        ['splitWrites 1', { framing: { splitWrites: 1 } }],
+        [
+          'random-seeded splits inside multi-byte characters',
+          { framing: { splitWrites: 'random-seeded' } },
+        ],
+        ['CRLF line ends', { framing: { crlf: true } }],
+        ['comment blocks before every frame', { framing: { comments: true } }],
+        ['multi-line data', { framing: { multilineData: true } }],
+        [
+          'all of them together',
+          {
+            framing: {
+              splitWrites: 'random-seeded',
+              crlf: true,
+              comments: true,
+              multilineData: true,
+            },
+          },
+        ],
+        ['a tool call sent whole in one delta', { toolCallStyle: 'single' }],
+        [
+          'single tool calls, split writes and CRLF',
+          { toolCallStyle: 'single', framing: { splitWrites: 3, crlf: true } },
+        ],
+      ];
+      for (const mode of ['sse', 'ndjson'] as const) {
+        it.each(framings)(`${mode}: %s`, async (_name, extra) => {
+          // The same reply as a stream (this framing) and, for the baseline, as one JSON object.
+          const { client, fx, events } = await streamed([
+            { match: { stream: true }, reply: richReply({ mode, ...extra }) },
+            { match: { stream: false }, reply: richReply({ mode: 'json' }) },
+          ]);
+          const whole = await client.complete(fx.config, modelRequest());
+          if (!whole.ok) throw failure(whole);
+          oneTerminal(events);
+          expect(textOf(events)).toBe(TEXT);
+          expect(finalResponse(events)).toEqual(whole.value);
+          expect(finalResponse(events).text).toBe(TEXT);
+          expect(events.at(-1)).toMatchObject({ streamFormat: mode });
+        });
+      }
+
+      it('the writes really are split: the fake sent pieces of one byte', async () => {
+        const sizes: number[] = [];
+        const server = await startFakeLlm({
+          scripts: [
+            { reply: textReply('héllo 😀', { chunkSize: 40, framing: { splitWrites: 1 } }) },
+          ],
+          onWrite: (n) => sizes.push(n),
+        });
+        fakes.push(server);
+        const fx = providerFixture(server.baseUrl, { settings: format.settings });
+        const created = createModelRuntime({
+          network: { caBundlePaths: [] },
+          keys: { encryptionKey: fx.key },
+        });
+        if (!created.ok) throw new Error(created.error.message);
+        runtimes.push(created.value);
+        const events = await collectEvents(created.value.client.stream(fx.config, modelRequest()));
+        expect(textOf(events)).toBe('héllo 😀');
+        expect(Math.max(...sizes)).toBe(1);
+      });
+    });
+
+    describe('a failure in the middle of the stream', () => {
+      it('an error event ends the sequence with the text received so far, and no done', async () => {
+        const { events } = await streamed([
+          {
+            reply: textReply(TEXT, {
+              chunkSize: 4,
+              streamError: { afterFrames: 6, message: 'upstream broke' },
+            }),
+          },
+        ]);
+        oneTerminal(events);
+        const last = events.at(-1);
+        expect(last?.type).toBe('error');
+        const error = finalError(events);
+        expect(error).toMatchObject({ code: 'provider_error' });
+        expect(error.cancelled).toBeUndefined();
+        expect(error.bodyPrefix).toContain('upstream broke');
+        expect(last).toMatchObject({ partialText: textOf(events) });
+        expect(textOf(events).length).toBeGreaterThan(0);
+        expect(TEXT.startsWith(textOf(events))).toBe(true);
+      });
+
+      it('is a failure with include_usage and a large afterFrames, and the fake sends no finish chunk before the error', async () => {
+        const { events, server } = await streamed([
+          { reply: textReply('ab', { streamError: { afterFrames: 999, message: 'late' } }) },
+        ]);
+        oneTerminal(events);
+        expect(finalError(events).bodyPrefix).toContain('late');
+        expect(events.some((e) => e.type === 'done')).toBe(false);
+        // What the fake itself puts on the wire (P3-02 carry-over): the error replaces the normal
+        // end, so no finish chunk, no usage chunk, no [DONE] and no completed event came before it.
+        // (The parser fails on an error after a finish chunk anyway, so the events above alone
+        // would not notice the fake sending one.)
+        const response = await fetch(`${server.url}${format.wirePath}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            model: 'm',
+            messages: [{ role: 'user', content: 'hi' }],
+            input: 'hi',
+            stream: true,
+            stream_options: { include_usage: true },
+          }),
+        });
+        const wire = await response.text();
+        expect(wire).toContain('late');
+        expect(wire).not.toMatch(
+          /"finish_reason":"(?:stop|length|tool_calls|content_filter)"|response\.(?:completed|incomplete)|\[DONE\]|"usage":\{/,
+        );
+      });
+
+      it('fails on the first frame too: a 200 stream whose first event is an error', async () => {
+        const { events, server } = await streamed([
+          {
+            reply: textReply('x', {
+              streamError: {
+                afterFrames: 0,
+                message: 'Incorrect API key provided',
+                code: 'invalid_api_key',
+              },
+            }),
+          },
+        ]);
+        expect(events).toHaveLength(1);
+        expect(finalError(events)).toMatchObject({ code: 'provider_auth' });
+        expect(server.requests).toHaveLength(1);
+      });
+
+      it('masks the key when the provider echoes it in the error event', async () => {
+        const KEY = 'sk-echo-0123456789abcdef';
+        const { events } = await streamed(
+          [
+            {
+              reply: textReply('abcdef', {
+                chunkSize: 2,
+                streamError: { afterFrames: 3, message: `Incorrect API key provided: ${KEY}` },
+              }),
+            },
+          ],
+          { secret: KEY },
+        );
+        expect(JSON.stringify(events)).not.toContain(KEY);
+        expect(finalError(events).bodyPrefix).toContain('[redacted]');
+      });
+
+      it('a dropped connection is an error that keeps the partial text, and is not retried', async () => {
+        const { events, server } = await streamed(
+          [{ reply: textReply('abcdefghijklmnop', { chunkSize: 2, disconnectAfter: 5 }) }],
+          { settings: { maxRetries: 3 } },
+        );
+        oneTerminal(events);
+        const error = finalError(events);
+        expect(error.code).toBe('provider_error');
+        expect(error.cancelled).toBeUndefined();
+        expect(events.at(-1)).toMatchObject({ partialText: textOf(events) });
+        expect(textOf(events).length).toBeGreaterThan(0);
+        expect(server.requests).toHaveLength(1);
+      });
+
+      it('retries only while no byte has arrived: a connection killed before the first frame is retried', async () => {
+        const { events, server } = await streamed(
+          [{ reply: [{ disconnectAfter: 0 }, textReply('fine')] }],
+          { settings: { maxRetries: 2 } },
+        );
+        expect(finalResponse(events).text).toBe('fine');
+        expect(server.requests).toHaveLength(2);
+      });
+    });
+
+    describe('replies that are not a stream', () => {
+      it('reads one JSON reply sent in answer to stream:true, and reports no stream format', async () => {
+        const { client, fx, events } = await streamed([{ reply: richReply({ mode: 'json' }) }]);
+        oneTerminal(events);
+        expect(events.at(-1)).toMatchObject({ streamFormat: 'none' });
+        expect(events.map((e) => e.type)).toEqual(['text', 'tool_call', 'tool_call', 'done']);
+        const whole = await client.complete(fx.config, modelRequest());
+        if (!whole.ok) throw failure(whole);
+        expect(finalResponse(events)).toEqual(whole.value);
+      });
+
+      it('is provider_bad_output for a 2xx with an empty body', async () => {
+        const { events, server } = await streamed([{ reply: errorReply(200, { body: '' }) }]);
+        expect(events).toHaveLength(1);
+        expect(finalError(events)).toMatchObject({ code: 'provider_bad_output' });
+        expect(server.requests).toHaveLength(1);
+      });
+
+      it('is a provider error for a 200 JSON body that carries {"error": ...}, masked', async () => {
+        const KEY = 'sk-json-err-0123456789abcdef';
+        const { events } = await streamed(
+          [
+            {
+              reply: errorReply(200, {
+                body: {
+                  error: { message: `Incorrect API key provided: ${KEY}`, code: 'invalid_api_key' },
+                },
+              }),
+            },
+          ],
+          { secret: KEY },
+        );
+        expect(events).toHaveLength(1);
+        expect(finalError(events)).toMatchObject({ code: 'provider_auth' });
+        expect(JSON.stringify(events)).not.toContain(KEY);
+      });
+
+      it('a good JSON reply with an empty error field is a success', async () => {
+        const { events } = await streamed([
+          { reply: errorReply(200, { body: format.goodReply(null) }) },
+        ]);
+        expect(finalResponse(events)).toMatchObject({ text: 'fine', finish: 'stop' });
+        expect(events.at(-1)).toMatchObject({ streamFormat: 'none' });
+      });
+    });
+
+    describe('stream_format', () => {
+      it('auto reads SSE and NDJSON replies alike', async () => {
+        for (const mode of ['sse', 'ndjson'] as const) {
+          const { events } = await streamed([{ reply: textReply('same', { mode }) }]);
+          expect(events.at(-1)).toMatchObject({ streamFormat: mode });
+          expect(finalResponse(events).text).toBe('same');
+        }
+      });
+
+      it.each(['sse', 'ndjson'] as const)('%s, forced, reads that format', async (mode) => {
+        const { events, server } = await streamed([{ reply: textReply('forced', { mode }) }], {
+          settings: { streamFormat: mode },
+        });
+        expect(events.at(-1)).toMatchObject({ streamFormat: mode });
+        expect(finalResponse(events).text).toBe('forced');
+        expect(sentBody(server).stream).toBe(true);
+      });
+
+      it('sse, forced, does not read NDJSON as events: it says the body had none', async () => {
+        const { events } = await streamed([{ reply: textReply('x', { mode: 'ndjson' }) }], {
+          settings: { streamFormat: 'sse' },
+        });
+        expect(finalError(events)).toMatchObject({
+          code: 'provider_bad_output',
+          message: 'The provider stream carried no events',
+        });
+      });
+
+      it('off never asks for a stream and answers with the whole reply as events', async () => {
+        const { events, server } = await streamed([{ reply: textReply('whole') }], {
+          settings: { streamFormat: 'off' },
+        });
+        expect(sentBody(server)).not.toHaveProperty('stream');
+        expect(server.requests[0]?.headers.accept).toBe('application/json');
+        expect(events.map((e) => e.type)).toEqual(['text', 'done']);
+        expect(events.at(-1)).toMatchObject({ streamFormat: 'none' });
+      });
+    });
+
+    it('turns an HTTP error before the stream into one error event, without retrying a 401', async () => {
+      const { events, server } = await streamed([{ reply: errorReply(401) }], {
+        settings: { maxRetries: 2 },
+      });
+      expect(events).toHaveLength(1);
+      expect(finalError(events)).toMatchObject({ code: 'provider_auth', status: 401 });
+      expect(server.requests).toHaveLength(1);
+    });
+
+    it('retries once without the effort field in stream mode too (D4-L2)', async () => {
+      const { events, server, unsupported } = await streamed(
+        [
+          {
+            match: { where: (r) => format.hasEffort(r.body as Body) },
+            reply: errorReply(400, { message: format.effortRejection }),
+          },
+          { reply: textReply('after retry') },
+        ],
+        { config: { tier: 'writer' } },
+        { reasoningEffort: 'high' },
+      );
+      expect(finalResponse(events).text).toBe('after retry');
+      expect(server.requests).toHaveLength(2);
+      expect(sentBody(server, 1).stream).toBe(true);
+      expect(unsupported).toEqual(['writer']);
+    });
+
+    it('ends a cancel in the middle of the stream as cancelled, never as a provider failure', async () => {
+      const { client, fx } = await setup([
+        { reply: textReply('z'.repeat(600), { chunkSize: 2, chunkDelayMs: 4 }) },
+      ]);
+      const controller = new AbortController();
+      const events: ModelStreamEvent[] = [];
+      for await (const event of client.stream(
+        fx.config,
+        modelRequest({ signal: controller.signal }),
+      )) {
+        events.push(event);
+        if (events.length === 3) controller.abort();
+      }
+      oneTerminal(events);
+      const error = finalError(events);
+      expect(error.cancelled).toBe(true);
+      expect(failureKind(error)).toBe('cancelled');
+      expect(events.at(-1)).toMatchObject({ partialText: textOf(events) });
+    });
+
+    it('a consumer that breaks out of the loop stops the stream and shutdown returns at once', async () => {
+      const { client, fx, server } = await setup([
+        { reply: textReply('w'.repeat(800), { chunkSize: 2, chunkDelayMs: 4 }) },
+      ]);
+      for await (const event of client.stream(fx.config, modelRequest())) {
+        expect(event.type).toBe('text');
+        break;
+      }
+      const started = Date.now();
+      await client.shutdown();
+      expect(Date.now() - started).toBeLessThan(2000);
+      expect(server.requests).toHaveLength(1);
     });
   });
 }

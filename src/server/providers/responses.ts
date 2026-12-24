@@ -4,9 +4,11 @@
  * `encrypted_content`) and placed back into `input` before the assistant output they came with, so
  * a tool loop never loses its chain of thought (REQ-PROV-06). Every call is stand-alone: the body
  * never carries `previous_response_id` or a conversation id (REQ-PROV-05), and `store` is `false`.
- * Streaming replies are read by the parser of P3-08, which plugs in as `readStream`. For this
- * format `usage.input` is `input_tokens` unchanged: `cached_tokens` is a subset of it and
- * informational only (D4-L1).
+ * Streaming replies are read by `stream.ts` with the reducer below (`readStream`): the final
+ * `ModelResponse` is built from the response object of the terminal event by
+ * `parseResponsesObject`, so reasoning items keep their `encrypted_content` untouched and the
+ * rules are those of a whole reply. For this format `usage.input` is `input_tokens` unchanged:
+ * `cached_tokens` is a subset of it and informational only (D4-L1).
  */
 import { randomBytes } from 'node:crypto';
 import { err, ok, type Result } from '../../shared/index.js';
@@ -17,7 +19,13 @@ import {
   WORD_END,
   type ModelError,
 } from './errors.js';
-import { argumentsText, parseToolArguments } from './tool-args.js';
+import {
+  readFramedStream,
+  truncatedStreamError,
+  type ReducerStep,
+  type StreamReducer,
+} from './stream.js';
+import { MAX_TOOL_CALLS_PER_REPLY, argumentsText, parseToolArguments } from './tool-args.js';
 import type {
   BodyOptions,
   CanonicalMessage,
@@ -26,7 +34,9 @@ import type {
   FormatAdapter,
   ModelRequest,
   ModelResponse,
+  ModelStreamEvent,
   ModelUsage,
+  StreamReaderInput,
 } from './types.js';
 
 export const RESPONSES_PATH = '/responses';
@@ -283,6 +293,9 @@ export function parseResponsesObject(
       modelError('provider_bad_output', 'The provider reply has no output in the expected shape'),
     );
   }
+  if (json.output.length > MAX_TOOL_CALLS_PER_REPLY) {
+    return err(modelError('provider_bad_output', 'The provider reply has too many output items'));
+  }
   let replyText = '';
   let refusal = false;
   const reasoning: unknown[] = [];
@@ -326,10 +339,180 @@ export function parseResponsesObject(
   });
 }
 
+/** The error of a `response.failed` event or a failed response: its `error` object, classified and redacted. */
+function failedResponseError(response: unknown): ModelError {
+  const error = isRecord(response) ? response.error : undefined;
+  return errorInSuccessfulReply(JSON.stringify({ error: hasErrorPayload(error) ? error : null }));
+}
+
+/** An output item announced by `response.output_item.added`, with the argument deltas buffered for it. */
+interface OpenItem {
+  index: number;
+  item: Record<string, unknown>;
+  args: string;
+}
+
+/**
+ * The state machine of a Responses stream (one typed event at a time; the type comes from the
+ * payload, or from the SSE `event:` name when the payload has none). Text deltas are shown at
+ * once; argument deltas are buffered. The final response is the `response` object of
+ * `response.completed` or `response.incomplete`, read by `parseResponsesObject` (design 9.4: no
+ * re-stringify). Servers that send that object with an empty `output` get it rebuilt from the
+ * `response.output_item.done` items, and a stream that ends with no terminal event but with every
+ * announced item done counts as completed (a payload that is complete). An `error` event or a
+ * failed response is a failure. `response.completed` and `response.incomplete` end the stream at
+ * once (`end`): nothing after them is read.
+ */
+export function createResponsesReducer(): StreamReducer {
+  let finalResponse: Record<string, unknown> | undefined;
+  let finalRaw = '';
+  const open = new Map<string, OpenItem>();
+  const done = new Map<number, unknown>();
+  let sawEvent = false;
+  let announced = 0;
+  let streamedText = '';
+
+  /** More distinct items than `MAX_TOOL_CALLS_PER_REPLY` (the same cap as Chat tool calls). */
+  const tooManyItems = (): boolean => open.size + done.size > MAX_TOOL_CALLS_PER_REPLY;
+  const tooManyItemsError = (): ModelError =>
+    modelError('provider_bad_output', 'The provider stream has too many output items');
+  let lastKey: string | undefined;
+  let anonymous = 0;
+  /**
+   * Events name an item by `item_id`, or carry the item itself (`added`, `done`), else by
+   * `output_index`. With none of these an announced item gets a counter key and later events
+   * (deltas, done) belong to the item announced last.
+   */
+  const keyOf = (payload: Record<string, unknown>, announcing = false): string => {
+    const item = isRecord(payload.item) ? payload.item : undefined;
+    const id = typeof payload.item_id === 'string' ? payload.item_id : item?.id;
+    let key: string;
+    if (typeof id === 'string' && id !== '') key = id;
+    else if (typeof payload.output_index === 'number') key = `#${payload.output_index}`;
+    else if (announcing || lastKey === undefined) key = `anon${anonymous++}`;
+    else key = lastKey;
+    if (announcing) lastKey = key;
+    return key;
+  };
+
+  /** The output items seen done (or finished from their deltas), in order. */
+  function collectedItems(): unknown[] {
+    const items = new Map(done);
+    for (const entry of open.values()) {
+      if (items.has(entry.index) || entry.item.type !== 'function_call') continue;
+      items.set(entry.index, { ...entry.item, arguments: entry.args || entry.item.arguments });
+    }
+    const ordered = [...items.entries()].sort((a, b) => a[0] - b[0]).map(([, item]) => item);
+    // Text that came as deltas but never as a finished message item: keep it before the calls.
+    const hasMessage = ordered.some((item) => isRecord(item) && item.type === 'message');
+    if (streamedText !== '' && !hasMessage) {
+      const at = ordered.findIndex((item) => isRecord(item) && item.type === 'function_call');
+      const message = { type: 'message', content: [{ type: 'output_text', text: streamedText }] };
+      ordered.splice(at === -1 ? ordered.length : at, 0, message);
+    }
+    return ordered;
+  }
+
+  return {
+    accept(payload, raw, name): ReducerStep {
+      const type = typeof payload.type === 'string' ? payload.type : (name ?? '');
+      sawEvent = true;
+      switch (type) {
+        case 'response.output_text.delta':
+          if (typeof payload.delta !== 'string') return {};
+          streamedText += payload.delta;
+          return { delta: payload.delta };
+        case 'response.output_item.added': {
+          if (!isRecord(payload.item)) return {};
+          const index = typeof payload.output_index === 'number' ? payload.output_index : announced;
+          announced++;
+          open.set(keyOf(payload, true), { index, item: payload.item, args: '' });
+          return tooManyItems() ? { error: tooManyItemsError() } : {};
+        }
+        case 'response.function_call_arguments.delta': {
+          const entry = open.get(keyOf(payload));
+          if (entry !== undefined && typeof payload.delta === 'string') entry.args += payload.delta;
+          return {};
+        }
+        case 'response.function_call_arguments.done': {
+          const entry = open.get(keyOf(payload));
+          if (entry !== undefined && typeof payload.arguments === 'string') {
+            entry.args = payload.arguments;
+          }
+          return {};
+        }
+        case 'response.output_item.done': {
+          if (!isRecord(payload.item)) return {};
+          const key = keyOf(payload);
+          const entry = open.get(key);
+          const index =
+            typeof payload.output_index === 'number'
+              ? payload.output_index
+              : (entry?.index ?? done.size);
+          done.set(index, payload.item);
+          open.delete(key);
+          return tooManyItems() ? { error: tooManyItemsError() } : {};
+        }
+        case 'response.completed':
+        case 'response.incomplete': {
+          if (!isRecord(payload.response)) return {};
+          if (hasErrorPayload(payload.response.error)) {
+            return { error: failedResponseError(payload.response) };
+          }
+          finalResponse = payload.response;
+          finalRaw = raw;
+          // The last event of a Responses stream: a provider may keep the connection open after it.
+          return { end: true };
+        }
+        case 'response.failed':
+          return { error: failedResponseError(payload.response) };
+        case 'error':
+          return { error: errorInSuccessfulReply(raw) };
+        default:
+          // A server that sends a whole response object (no `type`), or a bare `{error}` chunk.
+          if (type === '' && Array.isArray(payload.output)) {
+            finalResponse = payload;
+            finalRaw = raw;
+            return { end: true };
+          } else if (hasErrorPayload(payload.error)) {
+            return { error: errorInSuccessfulReply(raw) };
+          }
+          return {};
+      }
+    },
+
+    finish(): Result<ModelResponse, ModelError> {
+      if (finalResponse !== undefined) {
+        const output = finalResponse.output;
+        const rebuilt = collectedItems();
+        const response =
+          Array.isArray(output) && output.length > 0
+            ? finalResponse
+            : { ...finalResponse, output: rebuilt };
+        return parseResponsesObject(response, finalRaw);
+      }
+      if (!sawEvent) {
+        return err(modelError('provider_bad_output', 'The provider stream has no content'));
+      }
+      if (open.size > 0 || done.size === 0) return err(truncatedStreamError());
+      return parseResponsesObject({ status: 'completed', output: collectedItems() }, '');
+    },
+  };
+}
+
+/** Reads a Responses reply stream (SSE or NDJSON of the same events) as events. */
+export function readResponsesStream(input: StreamReaderInput): AsyncIterable<ModelStreamEvent> {
+  return readFramedStream(input, {
+    parseReply: parseResponsesReply,
+    createReducer: createResponsesReducer,
+  });
+}
+
 export const responsesAdapter: FormatAdapter = {
   format: 'responses',
   defaultPath: RESPONSES_PATH,
   effort: { bodyKey: 'reasoning', mentions: EFFORT_MENTIONS },
   buildBody: buildResponsesBody,
   parseReply: parseResponsesReply,
+  readStream: readResponsesStream,
 };
