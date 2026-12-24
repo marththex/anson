@@ -122,18 +122,35 @@ function normalizePath(path: string, defaultPath: string): string {
 }
 
 /**
+ * What the rejected call used. A handler that records the fallback on the tier row checks it
+ * against the current mapping, so a call that began before an Admin changed the tier's model or the
+ * provider's address flags nothing on the new setup.
+ */
+export interface UnsupportedCall {
+  model: string;
+  baseUrl: string;
+  path: string;
+}
+
+/**
  * The port for D4-L2: called once, before the retry, with the tier whose provider rejected
  * `reasoning_effort`. P3-11's tier service implements it with `UPDATE model_tiers SET
  * reasoning_effort_supported = false`. A throw or rejection is ignored (the retry matters more).
  */
-export type ReasoningEffortUnsupportedHandler = (tier: ModelTier) => void | Promise<void>;
+export type ReasoningEffortUnsupportedHandler = (
+  tier: ModelTier,
+  call: UnsupportedCall,
+) => void | Promise<void>;
 
 /**
  * The port for the schema fallback: called once, before the retry, with the tier whose provider
  * rejected the native response schema. P3-11's tier service implements it with `UPDATE model_tiers
  * SET json_schema_mode = 'prompt_only'`. A throw or rejection is ignored (the retry matters more).
  */
-export type JsonSchemaUnsupportedHandler = (tier: ModelTier) => void | Promise<void>;
+export type JsonSchemaUnsupportedHandler = (
+  tier: ModelTier,
+  call: UnsupportedCall,
+) => void | Promise<void>;
 
 export interface ModelClientDeps {
   transport: ProviderTransport;
@@ -490,12 +507,17 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
   }
 
   async function recordUnsupported(
-    handler: ((tier: ModelTier) => void | Promise<void>) | undefined,
-    tier: ModelTier | undefined,
+    handler: ((tier: ModelTier, call: UnsupportedCall) => void | Promise<void>) | undefined,
+    config: ModelCallConfig,
   ): Promise<void> {
+    const tier = config.tier;
     if (tier === undefined || handler === undefined) return;
     try {
-      await handler(tier);
+      await handler(tier, {
+        model: config.model,
+        baseUrl: config.provider.baseUrl,
+        path: config.provider.path,
+      });
     } catch {
       // The retry matters more than the bookkeeping. The in-process memory is already set, so a failed
       // handler is not called again until restart (one extra 400 then); the DB flag stays unset.
@@ -586,7 +608,7 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
         } else if (!effortUnsupported.has(key)) {
           // Added before the await: parallel calls that fail the same way record the tier once.
           effortUnsupported.set(key, scope);
-          await recordUnsupported(deps.onReasoningEffortUnsupported, config.tier);
+          await recordUnsupported(deps.onReasoningEffortUnsupported, config);
         }
       }
       if (schemaOutcome !== 'none') {
@@ -594,7 +616,7 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
         // A refused schema ('value') is retried in the prompt and forgotten: another may work.
         if (schemaOutcome === 'parameter' && !schemaPromptOnly.has(key)) {
           schemaPromptOnly.set(key, scope);
-          await recordUnsupported(deps.onJsonSchemaUnsupported, config.tier);
+          await recordUnsupported(deps.onJsonSchemaUnsupported, config);
         }
       }
     }

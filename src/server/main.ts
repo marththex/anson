@@ -14,6 +14,7 @@ import { printSetupCode } from './logging.js';
 import { runSeedDemo } from './seed/cli.js';
 import { networkConfigFromConfig } from './providers/http.js';
 import { createModelRuntime } from './providers/model-client.js';
+import { createProviderService, createTierFlagHandlers } from './providers/service.js';
 import { redactError } from './security/redact.js';
 import { createBridge } from './sse/bridge.js';
 import { createSseHub } from './sse/hub.js';
@@ -54,13 +55,6 @@ async function serve(): Promise<void> {
   const config = loadConfig();
   const secrets = await ensureSecrets(config.dataDir, process.env, systemClock);
   if (!secrets.ok) fatal(secrets.error.message);
-  // The one outbound transport of the process (proxy and CA settings are read now). The provider
-  // services (P3-11) and the agent loop (P3-20) take `models.value.client`; shutdown closes it.
-  const models = createModelRuntime({
-    network: networkConfigFromConfig(config),
-    keys: secrets.value,
-  });
-  if (!models.ok) fatal(models.error.message);
   const url = runtimeDatabaseUrl(
     config.runtimeDatabaseUrl?.reveal(),
     config.databaseUrl?.reveal(),
@@ -69,6 +63,18 @@ async function serve(): Promise<void> {
   if (url === undefined) fatal('ANSON_DATABASE_URL (or DATABASE_URL) is required.');
 
   const pool = createPool(url);
+  // The one outbound transport of the process (proxy and CA settings are read now). The provider
+  // service and the agent loop (P3-20) take `models.value.client`; shutdown closes it. The two
+  // handler ports record a fallback a provider forced (D4-L2, JSON schema) on the tier row.
+  const models = createModelRuntime({
+    network: networkConfigFromConfig(config),
+    keys: secrets.value,
+    ...createTierFlagHandlers({ pool, clock: systemClock }),
+  });
+  if (!models.ok) {
+    await pool.end().catch(() => undefined);
+    fatal(models.error.message);
+  }
   const migrationsDir = resolveMigrationsDir();
   const state = await checkMigrations(pool, migrationsDir);
   if (!state.ok) {
@@ -104,6 +110,12 @@ async function serve(): Promise<void> {
     auth: createAuth({ pool, clock: systemClock, cookieSecure: config.cookieSecure }),
     setupCode,
     sse: hub,
+    providers: createProviderService({
+      pool,
+      clock: systemClock,
+      keys: secrets.value,
+      client: models.value.client,
+    }),
   });
   const stop = (): void => {
     // Models close alongside the app, not after it: they abort model calls in flight, which lets

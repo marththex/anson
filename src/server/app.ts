@@ -9,6 +9,7 @@ import { errorBody, handleError } from './api/errors.js';
 import { registerAuthRoutes } from './api/auth.js';
 import { registerHealthRoute } from './api/health.js';
 import { registerAccountRoutes } from './api/account.js';
+import { registerAdminProviderRoutes } from './api/admin-providers.js';
 import { registerAdminUserRoutes } from './api/admin-users.js';
 import { registerBoardInviteRoutes } from './api/board-invites.js';
 import { registerBoardRoutes } from './api/boards.js';
@@ -28,6 +29,7 @@ import { createSetupCode } from './auth/setup-code.js';
 import type { SetupCode } from './auth/setup-code.js';
 import type { LogLevel } from './config.js';
 import { fastifyLoggingOptions, registerRequestLogging } from './logging.js';
+import type { ProviderService } from './providers/service.js';
 import { registerCsrf } from './security/csrf.js';
 import type { CsrfOptions } from './security/csrf.js';
 import { applyBaseSecurityHeaders, registerSecurityHeaders } from './security/headers.js';
@@ -65,6 +67,9 @@ export interface AppDeps {
   /** The live-update hub (needs `auth`): serves `GET /api/boards/:key/stream` and ends every
    * stream when the app closes. main.ts feeds it from the LISTEN bridge. Default: no stream route. */
   sse?: SseHub;
+  /** The provider and tier admin service (needs `auth`): serves `/api/admin/providers` and
+   * `/api/admin/tiers`. main.ts builds it from the model runtime. Default: no such routes. */
+  providers?: ProviderService;
 }
 
 const DEFAULT_PUBLIC_URL = 'http://localhost:3000';
@@ -134,6 +139,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   if (deps.sse && !deps.auth)
     throw new Error('buildApp: `sse` needs `auth` (the stream route needs a session)');
+  if (deps.providers && !deps.auth) {
+    throw new Error('buildApp: `providers` needs `auth` (the routes are admin only)');
+  }
   const onRoute = deps.onRoute;
   if (onRoute) app.addHook('onRoute', onRoute);
   app.addHook('onRequest', (request, reply, done) => {
@@ -184,6 +192,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     registerEventRoutes(app, deps.auth);
     registerResetRoutes(app, deps.auth, links);
     registerAdminUserRoutes(app, deps.auth);
+    if (deps.providers) registerAdminProviderRoutes(app, deps.providers);
     registerAccountRoutes(app, deps.auth);
     if (deps.sse) registerStreamRoute(app, deps.auth, deps.sse);
   }

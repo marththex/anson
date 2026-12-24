@@ -28,6 +28,8 @@ const settingKey = z.enum(['voice', 'retention']);
 /** Model tiers (design 3.2 `model_tiers`). */
 const tierName = z.enum(['triage', 'writer', 'planner']);
 const providerKind = z.enum(['llm', 'transcription']);
+/** Why a tier row changed (optional detail of `tier.updated`). */
+const tierChange = z.enum(['mapped', 'tested', 'effort_unsupported', 'schema_prompt_only']);
 /** What `scripts/redact.ts` can overwrite (plan P8-05). */
 const redactTarget = z.enum(['item_description', 'comment', 'event_field', 'message']);
 
@@ -236,7 +238,18 @@ const definitions = {
   'provider.updated': def('provider', z.strictObject({ providerId: id, fieldCount: count })),
   'provider.secret_set': def('provider', z.strictObject({ providerId: id })),
   'provider.deactivated': def('provider', z.strictObject({ providerId: id })),
-  'tier.updated': def('tier', z.strictObject({ tier: tierName, providerId: id.nullable() })),
+  // The runtime flags a tier as the system actor when a provider rejects a field it was sent
+  // (D4-L2 and the schema fallback, design 9.7); `bySystem` is then true and there is no actor.
+  'tier.updated': def(
+    'tier',
+    z.strictObject({
+      tier: tierName,
+      providerId: id.nullable(),
+      reason: tierChange.optional(),
+      bySystem: z.boolean().optional(),
+    }),
+    'system_ok',
+  ),
   // The `style_update` job activates as the system actor when the level is `auto` (design 4.2).
   'style_guide.activated': def(
     'style_guide',

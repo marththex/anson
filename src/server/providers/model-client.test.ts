@@ -100,6 +100,31 @@ describe('reasoning_effort fallback (D4-L2, REQ-PROV-04#3)', () => {
     expect(unsupported).toEqual(['writer']);
   });
 
+  it('hands the handler the address and model the rejected call used', async () => {
+    const calls: unknown[] = [];
+    const { client, fx, server } = await setup(
+      [rejectsEffort(), { reply: textReply('ok') }],
+      { config: { tier: 'writer' } },
+      {
+        onReasoningEffortUnsupported: (tier, call) => {
+          calls.push([tier, call]);
+        },
+      },
+    );
+    expect((await client.complete(fx.config, modelRequest())).ok).toBe(true);
+    expect(calls).toEqual([
+      [
+        'writer',
+        {
+          model: fx.config.model,
+          baseUrl: fx.config.provider.baseUrl,
+          path: fx.config.provider.path,
+        },
+      ],
+    ]);
+    expect(server.requests).toHaveLength(2);
+  });
+
   it('matches the field name whatever the letter case', async () => {
     const { client, fx, server, unsupported } = await setup(
       [rejectsEffort('Unknown parameter: Reasoning_Effort'), { reply: textReply('ok') }],

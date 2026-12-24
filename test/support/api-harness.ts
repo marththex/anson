@@ -6,12 +6,15 @@ import { createHealthProbe } from '../../src/server/api/health';
 import { buildApp } from '../../src/server/app';
 import { createAuth } from '../../src/server/auth/hook';
 import { createSession } from '../../src/server/auth/sessions';
+import { modelError } from '../../src/server/providers/errors';
+import type { ModelClient } from '../../src/server/providers/model-client';
+import { createProviderService } from '../../src/server/providers/service';
 import { withTx } from '../../src/server/db/tx';
 import { createSseHub } from '../../src/server/sse/hub';
 import type { SseHub } from '../../src/server/sse/hub';
 import { systemClock } from '../../src/shared/clock';
 import { DEFAULT_BOARD_COLUMNS, DEFAULT_BOARD_SETTINGS } from '../../src/shared/commands/boards';
-import { ok } from '../../src/shared/result';
+import { err, ok } from '../../src/shared/result';
 import { boardDataTables } from './board-tables';
 import type { TestDb } from './db';
 
@@ -23,6 +26,18 @@ export interface ApiHarness {
   routes: RouteOptions[];
 }
 
+/** A model client that never reaches a provider: the route tests do not call one. */
+const offlineClient: ModelClient = {
+  complete: () => Promise.resolve(err(modelError('provider_error', 'offline'))),
+  // eslint-disable-next-line require-yield
+  stream: async function* () {
+    await Promise.resolve();
+  },
+  shutdown: () => Promise.resolve(),
+  clearEffortMemory: () => undefined,
+  clearSchemaMemory: () => undefined,
+};
+
 export function makeApi(db: TestDb): ApiHarness {
   const routes: RouteOptions[] = [];
   const hub = createSseHub({ pool: db.app, clock: systemClock });
@@ -32,6 +47,12 @@ export function makeApi(db: TestDb): ApiHarness {
     logLevel: 'silent',
     auth: createAuth({ pool: db.app, clock: systemClock }),
     sse: hub,
+    providers: createProviderService({
+      pool: db.app,
+      clock: systemClock,
+      keys: { encryptionKey: Buffer.alloc(32, 7) },
+      client: offlineClient,
+    }),
     onRoute: (route) => routes.push(route),
     rateLimit: { global: { max: 1_000_000, windowMs: 60_000 } },
   });

@@ -77,6 +77,14 @@ export const ROUTE_REGISTRY: Readonly<Record<string, RouteEntry>> = {
   'POST /api/admin/invites': INSTANCE,
   'POST /api/admin/invites/:id/revoke': INSTANCE,
 
+  'GET /api/admin/providers': READ,
+  'POST /api/admin/providers': INSTANCE,
+  'PATCH /api/admin/providers/:id': INSTANCE,
+  'POST /api/admin/providers/:id/test': INSTANCE,
+  'GET /api/admin/tiers': READ,
+  'PUT /api/admin/tiers': INSTANCE,
+  'POST /api/admin/tiers/test': INSTANCE,
+
   'GET /api/invites/:token': READ,
   'POST /api/invites/:token/accept': JOIN,
   'POST /api/invites/:token/join': JOIN,

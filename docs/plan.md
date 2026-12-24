@@ -1334,6 +1334,7 @@ Commands, in order (all must pass):
   - The injection test corpus (item text, comment, transcript) never reaches the instruction block (scan of the assembled `system` text).
   - Carry-over from P3-05 review: tests that need no database (for example `test/integration/provider-http.int.test.ts`) run in a Jest project without the embedded-Postgres globalSetup (a `network` project, or a globalSetup that skips the DB when no selected test needs it), so they can run alongside DB suites; `npm run verify` and coverage still include them.
   - Carry-over from P3-05 review: the outbound-HTTP AST guard (`src/server/providers/outbound-guard.test.ts`) also catches aliased `node:net` default or namespace imports used to connect (`import n from 'node:net'; n.connect()`), and scans `.mts`, `.cts`, `.js` and `.mjs` files under `src/server`; `typeof fetch` in type positions is not flagged.
+  - Carry-over from P3-11 review A2 L2: harden the persist lock-order test so the lower provider id is physically second in the table (an ORDER BY id removal must fail a test); confirm the Admin test routes rely on the global per-IP rate limit plus Admin-only access, as recorded in decisions.
 - Verify: `npx jest test/integration/outbound test/integration/log-privacy`; `npm test -- scripts/check-outbound`.
 
 ### P3-31 · Settings: Models tab (providers, tiers, presets, Test connection)
@@ -1349,6 +1350,8 @@ Commands, in order (all must pass):
   - Carry-over from P2-28 review: the Members tab "Create invite link" button (BoardInvites.tsx) uses aria-disabled while busy instead of disabled, so focus is not lost during the create request, as the Users tab already does; add a test.
   - Carry-over from P2-28 review: an integration test seeds 201 open invites and asserts the list routes return exactly OPEN_INVITE_LIMIT (200), newest first.
   - Carry-over from P3-10 review A (L5): the context-probe option shows the exported probe cost warning (the probe sends up to the whole context window and may cost money on paid providers) before the Admin starts it.
+  - Carry-over from P3-11: Test results show notStoredReason (provider_changed / tier_changed: "settings changed while the test ran, run it again"); testing an archived provider shows the 409 "Restore the provider first" message; validation errors highlight the field named by the field path (extraHeaders / extraBody paths stop at the field name and never echo keys or values); tiers are listed triage, writer, planner.
+  - Carry-over from P3-11: the extra_body help text says it is not secret, that credential-like keys are refused (put keys in API key / Extra headers), and that known non-secret names such as prompt_cache_key and stop_token are allowed; capabilities shown are from the latest test (a later single-model provider test replaces an earlier tier merge), so show when they were last tested.
 - Verify: `npm test -- src/web/features/settings/ModelsTab`.
 
 ### P3-32 · Wizard steps 2 (connect a model, skippable) and 5 (Tell Anson about the project)
