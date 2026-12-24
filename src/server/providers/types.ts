@@ -1,6 +1,6 @@
 /**
  * Canonical model interface and provider settings (design 9.1, 9.2, 9.3). Both request formats
- * (Chat Completions here, Responses in P3-07) map to and from these types; the agent loop, chat
+ * (Chat Completions and Responses) map to and from these types; the agent loop, chat
  * and Test connection see nothing else. No vendor name appears here.
  */
 import type { Result } from '../../shared/index.js';
@@ -169,6 +169,10 @@ export interface BodyOptions {
   tokenLimitField: 'max_tokens' | 'max_completion_tokens';
   /** Name of the assistant-message field that carries earlier reasoning text; empty or null: none. */
   reasoningPassbackField: string | null;
+  /** The provider's `omit_fields` and `extra_body`, for a format whose fields depend on each other
+   * (Responses `include` follows the effort field). The client applies them after the build. */
+  omitFields?: readonly string[];
+  extraBody?: Readonly<Record<string, unknown>>;
 }
 
 /**

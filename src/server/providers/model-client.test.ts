@@ -381,8 +381,8 @@ describe('credentials', () => {
     expect(server.requests).toHaveLength(0);
   });
 
-  it('says so when a request format has no adapter yet', async () => {
-    const { client, fx } = await setup([]);
+  it('says so when a request format has no adapter', async () => {
+    const { client, fx } = await setup([], {}, { adapters: [chatCompletionsAdapter] });
     const error = failed(
       await client.complete(
         { ...fx.config, provider: { ...fx.config.provider, apiFormat: 'responses' } },

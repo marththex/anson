@@ -2,7 +2,7 @@
  * `ModelClient` (design 9.1, 9.2): `complete(config, req)` and `stream(config, req)` for any
  * provider row, built on the HTTP layer (`client.ts`: retries, timeouts, redaction) and one
  * `FormatAdapter` per request format. It decrypts the credentials at call time, shapes the request
- * (`request.ts`), applies the D4-L2 fallback (a 4xx that names `reasoning_effort` is retried once
+ * (`request.ts`), applies the D4-L2 fallback (a 4xx that names the effort field is retried once
  * without it, and the tier is recorded as not supporting it), and owns the process's one
  * `ProviderTransport`: `createModelRuntime` makes it at startup, `close()` ends it at shutdown.
  *
@@ -31,6 +31,7 @@ import {
   decryptCredentials,
   tokenLimitFieldFor,
 } from './request.js';
+import { responsesAdapter } from './responses.js';
 import type {
   Credentials,
   FormatAdapter,
@@ -115,7 +116,7 @@ export interface ModelClientDeps {
   httpDeps?: Omit<ProviderHttpDeps, 'transport'>;
   /** Longest `shutdown()` waits for calls to end after aborting them. Default 5000. */
   shutdownTimeoutMs?: number;
-  /** Default: Chat Completions only (the Responses adapter lands in P3-07). */
+  /** Default: Chat Completions and Responses. */
   adapters?: readonly FormatAdapter[];
 }
 
@@ -194,7 +195,7 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
   const http =
     deps.http ?? createProviderHttpClient({ ...deps.httpDeps, transport: deps.transport });
   const adapters = new Map<string, FormatAdapter>(
-    (deps.adapters ?? [chatCompletionsAdapter]).map((a) => [a.format, a]),
+    (deps.adapters ?? [chatCompletionsAdapter, responsesAdapter]).map((a) => [a.format, a]),
   );
   const shutdownController = new AbortController();
   // Process-lifetime memory of D4-L2 outcomes, so parallel and later calls do not repeat the 400
@@ -258,7 +259,7 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
       return err(
         modelError(
           'provider_error',
-          `The "${config.provider.apiFormat}" request format is not available yet.`,
+          `The "${config.provider.apiFormat}" request format is not available.`,
         ),
       );
     }
@@ -292,6 +293,8 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
       sendReasoningEffort,
       tokenLimitField: tokenLimitFieldFor(provider.omitFields, provider.extraBody),
       reasoningPassbackField: provider.reasoningPassbackField,
+      omitFields: provider.omitFields,
+      extraBody: provider.extraBody,
     });
     if (!built.ok) return built;
     const body = applyBodyOverrides(built.value, provider.extraBody, provider.omitFields);

@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-07 — Responses adapter with encrypted reasoning pass-back
-- Last updated: 2026-12-24 (tasks done: 61/162)
+- Current task: P3-08 — Streaming parsers (SSE and NDJSON) with format detection
+- Last updated: 2026-12-24 (tasks done: 62/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

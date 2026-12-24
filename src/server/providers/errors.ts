@@ -225,11 +225,30 @@ export function providerErrorText(body: string): string {
   return parts.join('\n').slice(0, MAX_ERROR_TEXT);
 }
 
-/** Lower-case entries of `needles` that occur in the provider's error fields (case-insensitive). */
+/** A needle that ends with this must be followed by a non-identifier character (or the end). */
+export const WORD_END = '\\b';
+
+/** `needle` in `text`, followed by a character that cannot continue an identifier. */
+function containsWord(text: string, needle: string): boolean {
+  for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + 1)) {
+    if (!/[a-z0-9_]/.test(text.charAt(at + needle.length))) return true;
+  }
+  return false;
+}
+
+/**
+ * Lower-case entries of `needles` that occur in the provider's error fields (case-insensitive). A
+ * needle ending with `WORD_END` only counts as a whole word: `parameter: reasoning\b` does not match
+ * "parameter: reasoning_summary".
+ */
 export function findMentions(body: string, needles: readonly string[] | undefined): string[] {
   if (needles === undefined || needles.length === 0) return [];
   const lower = providerErrorText(body).toLowerCase();
-  return needles.map((n) => n.toLowerCase()).filter((n) => lower.includes(n));
+  return needles
+    .map((n) => n.toLowerCase())
+    .filter((n) =>
+      n.endsWith(WORD_END) ? containsWord(lower, n.slice(0, -WORD_END.length)) : lower.includes(n),
+    );
 }
 
 /** Certificate problems: retrying cannot fix them, and the fix is configuration (`ANSON_CA_BUNDLE`). */
@@ -396,4 +415,32 @@ export function isCancelled(error: ModelError): boolean {
  */
 export function failureKind(error: ModelError): 'cancelled' | ModelErrorCode {
   return isCancelled(error) ? 'cancelled' : error.code;
+}
+
+const AUTH_WORDING =
+  /invalid[_ ]api[_ ]key|incorrect api key|authentication[_ ]error|unauthori[sz]ed/i;
+
+/**
+ * Does a 200 reply's `error` field say the call failed? Only a non-empty object or a non-empty
+ * string does: `null`, `false`, `{}` and `""` are what some servers send on success.
+ */
+export function hasErrorPayload(value: unknown): boolean {
+  if (typeof value === 'string') return value.trim() !== '';
+  if (typeof value === 'object' && value !== null) return Object.keys(value).length > 0;
+  return false;
+}
+
+/**
+ * A 200 whose body is an error object: the provider failed, the status just did not say so. The
+ * body goes through the HTTP error classifier (as a 400, or 401 for key wording) so context
+ * overflow and credential problems keep their codes; the message is fixed and the prefix is
+ * redacted. Callers must run this while the request's secrets are registered with `redact`.
+ */
+export function errorInSuccessfulReply(body: string): ModelError {
+  // Only the provider's error fields (a few KiB) are looked at, never the whole body.
+  const text = providerErrorText(body);
+  const classified = classifyHttpError(AUTH_WORDING.test(text) ? 401 : 400, text);
+  const error = modelError(classified.code, 'The provider reported an error in a successful reply');
+  if (classified.bodyPrefix !== undefined) error.bodyPrefix = classified.bodyPrefix;
+  return error;
 }

@@ -7,8 +7,9 @@
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { err, ok, type Result } from '../../shared/index.js';
-import { classifyHttpError, modelError, providerErrorText, type ModelError } from './errors.js';
+import { errorInSuccessfulReply, hasErrorPayload, modelError, type ModelError } from './errors.js';
 import { buildChatCompletionsBody } from './request.js';
+import { parseToolArguments } from './tool-args.js';
 import type {
   CanonicalToolCall,
   FinishReason,
@@ -47,21 +48,6 @@ function contentText(content: unknown): string {
   return content
     .map((part) => (isRecord(part) && typeof part.text === 'string' ? part.text : ''))
     .join('');
-}
-
-/** `"{...}"` parses; text that is not JSON stays as the raw string; no arguments at all is `{}`. */
-export function parseToolArguments(raw: unknown): unknown {
-  if (raw === null || raw === undefined) return {};
-  if (typeof raw === 'string') {
-    if (raw.trim() === '') return {};
-    try {
-      return JSON.parse(raw) as unknown;
-    } catch {
-      return raw;
-    }
-  }
-  // An object (some servers) is kept; anything else (a number, an array) becomes its JSON text.
-  return isRecord(raw) ? raw : JSON.stringify(raw);
 }
 
 /**
@@ -105,24 +91,6 @@ function reasoningItems(message: Record<string, unknown>): unknown[] {
   return [];
 }
 
-const AUTH_WORDING =
-  /invalid[_ ]api[_ ]key|incorrect api key|authentication[_ ]error|unauthori[sz]ed/i;
-
-/**
- * A 200 whose body is an error object: the provider failed, the status just did not say so. The
- * body goes through the HTTP error classifier (as a 400, or 401 for key wording) so context
- * overflow and credential problems keep their codes; the message is fixed and the prefix is
- * redacted. Callers must run this while the request's secrets are registered with `redact`.
- */
-function errorInSuccessfulReply(body: string): ModelError {
-  // Only the provider's error fields (a few KiB) are looked at, never the whole body.
-  const text = providerErrorText(body);
-  const classified = classifyHttpError(AUTH_WORDING.test(text) ? 401 : 400, text);
-  const error = modelError(classified.code, 'The provider reported an error in a successful reply');
-  if (classified.bodyPrefix !== undefined) error.bodyPrefix = classified.bodyPrefix;
-  return error;
-}
-
 /** A complete 2xx reply body to the canonical response. Never copies the body into an error. */
 export function parseChatCompletionsReply(text: string): Result<ModelResponse, ModelError> {
   if (text.trim() === '') {
@@ -134,7 +102,7 @@ export function parseChatCompletionsReply(text: string): Result<ModelResponse, M
   } catch {
     return err(modelError('provider_bad_output', 'The provider reply is not valid JSON'));
   }
-  if (isRecord(json) && json.error) return err(errorInSuccessfulReply(text));
+  if (isRecord(json) && hasErrorPayload(json.error)) return err(errorInSuccessfulReply(text));
   const parsed = replySchema.safeParse(json);
   const choice = parsed.success ? parsed.data.choices[0] : undefined;
   if (!parsed.success || choice === undefined) {

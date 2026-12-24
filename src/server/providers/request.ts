@@ -7,10 +7,10 @@
 import { err, ok, type Result } from '../../shared/index.js';
 import { decrypt } from '../security/crypto.js';
 import { modelError, type ModelError } from './errors.js';
+import { argumentsText } from './tool-args.js';
 import type {
   BodyOptions,
   CanonicalMessage,
-  CanonicalToolCall,
   Credentials,
   ModelRequest,
   ProviderSettings,
@@ -168,11 +168,6 @@ export function reasoningText(items: readonly unknown[] | undefined): string {
     }
   }
   return parts.filter((p) => p !== '').join('\n');
-}
-
-function argumentsText(call: CanonicalToolCall): string {
-  if (typeof call.arguments === 'string') return call.arguments;
-  return JSON.stringify(call.arguments ?? {});
 }
 
 function chatMessage(

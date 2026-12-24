@@ -1,11 +1,9 @@
+import { jsonReply, startFakeLlm, textReply, toolCallReply } from '../../../test/support/fake-llm';
+import type { FakeLlm, FakeLlmScript } from '../../../test/support/fake-llm';
 import {
-  errorReply,
-  jsonReply,
-  startFakeLlm,
-  textReply,
-  toolCallReply,
-} from '../../../test/support/fake-llm';
-import type { FakeLlm, FakeLlmReply, FakeLlmScript } from '../../../test/support/fake-llm';
+  chatCompletionsContract,
+  defineFormatContract,
+} from '../../../test/support/format-contract';
 import { modelRequest, providerFixture } from '../../../test/support/provider-fixtures';
 import type { ProviderFixtureOptions } from '../../../test/support/provider-fixtures';
 import { clearRegisteredSecrets } from '../security/redact.js';
@@ -13,8 +11,8 @@ import {
   chatCompletionsAdapter,
   mapFinishReason,
   parseChatCompletionsReply,
-  parseToolArguments,
 } from './chat-completions.js';
+import { parseToolArguments } from './tool-args.js';
 import { createModelRuntime } from './model-client.js';
 import type { ModelRuntime } from './model-client.js';
 import type { ModelResponse } from './types.js';
@@ -304,6 +302,21 @@ describe('parseChatCompletionsReply', () => {
       expect(JSON.stringify(result.error)).not.toContain('PRIVATE-BODY');
     });
 
+    it.each([
+      ['null', null],
+      ['false', false],
+      ['an empty object', {}],
+      ['an empty string', ''],
+    ])('does not treat error: %s on a good reply as a failure', (_name, error) => {
+      const result = parseChatCompletionsReply(reply({ content: 'fine' }, { error }));
+      expect(result).toMatchObject({ ok: true, value: { text: 'fine' } });
+    });
+
+    it('treats a non-empty error string in a 200 as a provider error', () => {
+      const result = parseChatCompletionsReply(JSON.stringify({ error: 'model overloaded' }));
+      expect(result).toMatchObject({ ok: false, error: { code: 'provider_error' } });
+    });
+
     it('treats an error object in a 200 as a provider error with a redacted prefix', () => {
       const result = parseChatCompletionsReply(
         JSON.stringify({ error: { message: 'model overloaded', type: 'server_error' } }),
@@ -365,20 +378,6 @@ describe('Chat Completions against the fake server', () => {
     expect(first.value.usage).toEqual({ input: 300, output: 12, cached: 0, estimated: false });
     const second = await client.complete(fx.config, modelRequest());
     expect(second).toMatchObject({ ok: true, value: { text: 'plain answer', finish: 'stop' } });
-  });
-
-  it('keeps usage.input equal to prompt_tokens when the fake reports most of it as cached (D4-L1)', async () => {
-    const { client, fx } = await setup([
-      {
-        reply: textReply('ok', {
-          usage: { promptTokens: 2000, completionTokens: 4, cachedTokens: 1800 },
-        }),
-      },
-    ]);
-    const result = await client.complete(fx.config, modelRequest());
-    if (!result.ok) throw new Error(result.error.message);
-    // Not 2000 + 1800, not 2000 - 1800: the number the provider reported, unchanged.
-    expect(result.value.usage).toEqual({ input: 2000, output: 4, cached: 1800, estimated: false });
   });
 
   it('parses structured output replies and reasoning text', async () => {
@@ -498,120 +497,4 @@ describe('Chat Completions against the fake server', () => {
   });
 });
 
-describe('auth variants on the wire', () => {
-  const KEY = 'sk-auth-table-0123456789';
-
-  it.each([
-    [
-      'Bearer',
-      { authHeader: 'Authorization', authScheme: 'Bearer' },
-      'authorization',
-      `Bearer ${KEY}`,
-    ],
-    [
-      'a custom scheme',
-      { authHeader: 'Authorization', authScheme: 'Token' },
-      'authorization',
-      `Token ${KEY}`,
-    ],
-    [
-      'an empty scheme (raw key)',
-      { authHeader: 'Authorization', authScheme: '' },
-      'authorization',
-      KEY,
-    ],
-    ['a custom header name (api-key)', { authHeader: 'api-key', authScheme: '' }, 'api-key', KEY],
-  ])('%s', async (_name, auth, header, expected) => {
-    const {
-      client,
-      fx,
-      fake: server,
-    } = await setup([{ reply: textReply('ok') }], {
-      secret: KEY,
-      settings: auth,
-    });
-    const result = await client.complete(fx.config, modelRequest());
-    expect(result.ok).toBe(true);
-    const headers = server.requests[0]?.headers ?? {};
-    expect(headers[header]).toBe(expected);
-    if (header === 'api-key') expect(headers.authorization).toBeUndefined();
-  });
-
-  it('sends no auth header for a provider without a key', async () => {
-    const {
-      client,
-      fx,
-      fake: server,
-    } = await setup([{ reply: textReply('ok') }], { secret: null });
-    await client.complete(fx.config, modelRequest());
-    expect(server.requests[0]?.headers.authorization).toBeUndefined();
-  });
-
-  it('decrypts extra headers at call time and lets them win over built-in headers', async () => {
-    const {
-      client,
-      fx,
-      fake: server,
-    } = await setup([{ reply: textReply('ok') }], {
-      secret: KEY,
-      extraHeaders: { 'X-Organization': 'org-7f3a9c21', 'x-tenant': 'tenant-42' },
-    });
-    await client.complete(fx.config, modelRequest());
-    const headers = server.requests[0]?.headers ?? {};
-    expect(headers['x-organization']).toBe('org-7f3a9c21');
-    expect(headers['x-tenant']).toBe('tenant-42');
-    expect(headers.authorization).toBe(`Bearer ${KEY}`);
-    // The row holds only ciphertext.
-    expect(JSON.stringify(fx.config.provider)).not.toContain('org-7f3a9c21');
-    expect(JSON.stringify(fx.config.provider)).not.toContain(KEY);
-  });
-});
-
-/** A 200 reply whose body is the given JSON (the fake's error reply, with status 200). */
-function okBody(body: unknown): FakeLlmReply {
-  return errorReply(200, { body });
-}
-
-describe('a 200 reply with an error body never leaks credentials', () => {
-  const KEY = 'sk-leak-probe-0123456789abcdef';
-  const ORG = 'org-7f3a9c21';
-  const SHORT = 'abc1234';
-
-  function allText(error: unknown): string {
-    return JSON.stringify(error);
-  }
-
-  it('masks the key and extra-header values in every field of the error', async () => {
-    const { client, fx } = await setup(
-      [
-        {
-          reply: okBody({
-            error: {
-              message: `Incorrect API key provided: ${KEY} for org ${ORG} and tenant ${SHORT}`,
-              type: 'x',
-            },
-          }),
-        },
-      ],
-      { secret: KEY, extraHeaders: { 'X-Org': ORG, 'X-Tenant': SHORT } },
-    );
-    const result = await client.complete(fx.config, modelRequest());
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    const text = allText(result.error);
-    for (const secret of [KEY, ORG, SHORT]) expect(text).not.toContain(secret);
-    expect(result.error.bodyPrefix).toContain('[redacted]');
-    expect(result.error.code).toBe('provider_auth');
-  });
-
-  it('masks them in an error that carries no classification wording', async () => {
-    const { client, fx } = await setup([{ reply: okBody({ error: { message: `seen ${KEY}` } }) }], {
-      secret: KEY,
-    });
-    const result = await client.complete(fx.config, modelRequest());
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(allText(result.error)).not.toContain(KEY);
-    expect(result.error).toMatchObject({ code: 'provider_error' });
-  });
-});
+defineFormatContract(chatCompletionsContract);

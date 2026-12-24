@@ -1032,6 +1032,7 @@ Commands, in order (all must pass):
   - Carry-over from P3-05 review B: a caller cancel from the HTTP layer is `provider_error` with `cancelled: true`; code that maps model errors checks `error.cancelled` before `code`, so a user cancel is never reported or counted as a provider failure (tested). Streaming edge cases from the same review: a 2xx with an empty body is `provider_bad_output` (no text, no finish), and a 200 SSE or JSON body that carries `{"error": …}` is parsed as a provider error, not as data; tested against the fake LLM.
   - Carry-over from P3-06 review (L-a): hold a registerRequestSecrets window for the whole readStream iteration, so stream errors built after finish() or on abort are still redacted; test with a fake that echoes the key in a mid-stream error event.
   - Carry-over from P3-06 review B (L4): ModelStreamEvent (or the stream result) reports the stream format actually detected, so P3-10 can record it; StreamReaderInput already carries the request secrets.
+  - Carry-over from P3-07 review B (L5): the Responses stream reader builds the final ModelResponse with the exported parseResponsesObject (no re-stringify).
 - Verify: `npm test -- src/server/providers/stream`.
 
 ### P3-09 · Strict JSON schemas, structured-output fallback, length retry
@@ -1059,6 +1060,7 @@ Commands, in order (all must pass):
   - D4-L3: the margin is `max(256, 3% of the window)` and the pass threshold stays 90%; D4-L1: `usage.input` is used as reported. A passing probe, or a change of provider, model or `context_window`, clears a stale `detected_context`.
   - No call leaves the fake server; nothing logs prompts, secrets or responses (only timings and pass flags).
   - Carry-over from P3-01 review: the stored `detected_context` is the prompt size actually sent in the first passing step-down probe (the true lower bound), and design 9.7 item 5 and 7.5 say so; `contextProbe` gains `detected?: number` (and the step reached) so the UI shows it; when no step passes the result is `ok:false` with the "under 25% of the setting" warning and an older stored `detected_context` is cleared (or design states why it is kept); the warning text in design 9.7 and this task agree on whether a suggested `context_window` number is shown.
+  - Carry-over from P3-07 review B (L3): the Responses adapter clamps max_output_tokens to at least 16 (the API minimum); the context probe and Test connection must not rely on a smaller output limit for Responses-format providers.
 - Verify: `npm test -- src/server/providers/test-connection src/server/providers/probe`.
 
 ### P3-11 · Provider and tier admin service and API
@@ -1191,6 +1193,8 @@ Commands, in order (all must pass):
   - Driven end to end by the fake LLM server (P3-02): multi-step tool run, retry-then-tier-up, budget stop mid-run keeps committed writes, pause stops at the next step, cancel stops the run.
   - Carry-over from P3-05 review B: a caller cancel from the HTTP layer is `provider_error` with `cancelled: true`; code that maps model errors checks `error.cancelled` before `code`, so a user cancel is never reported or counted as a provider failure (tested).
   - Carry-over from P3-06 review B (L10): provider error bodyPrefix may contain echoed prompt text; never log it at default levels (debug only, redacted), and test that a default-level log of a failed model call has no bodyPrefix.
+  - Carry-over from P3-07 review B (L2): store the provider id and model beside persisted ModelResponse.reasoning items and drop them on replay when the tier now maps to a different provider or model (encrypted reasoning is only valid for its origin); test that a provider switch mid-conversation sends no foreign reasoning items.
+  - Carry-over from P3-07 review B (L8): history trimming never keeps a function_call_output (or Chat tool message) whose matching function_call / assistant tool_calls turn was trimmed; tool-call arguments from the model are treated as untrusted (own __proto__/constructor keys ignored before Zod validation); a Responses status:'failed' with a transient code (server_error, rate_limit) is retried by the agent loop at most once, a cancel never.
 - Verify: `npx jest test/integration/agent-loop`.
 
 ### P3-21 · Prompt assembly: blocks, untrusted data, window fitting, caching
@@ -2060,6 +2064,7 @@ Commands, in order (all must pass):
 - Acceptance:
   - The eleven remaining cases of design 14.4 exist, including the two phrasings of `draft-story-creates-item` ("Draft a story for exporting the sprint report as CSV" and "Write a user story about CSV export"), `clarify-vague-request` ("Draft a story for login", matching the fallback trigger words), and `clarify-bullet-questions` (a bullet list of 3 or 4 questions is not overridden by the draft fallback), with fixtures including a style guide with a title-pattern regex.
   - Same validation and passing/failing transcript unit tests as P6-06; total 20 cases (9 + 11).
+  - Carry-over from P3-07 review A (L3): a tools case run against a live Responses-format provider (when configured) checks that a multi-step tool loop with interleaved reasoning, text and function_call output items still succeeds after Anson re-sends them grouped (reasoning, text, calls); if it fails, preserve output-item order in ModelResponse.
 - Verify: `npm test -- evals`.
 
 ### P6-08 · Initial and weekly style-guide jobs, propose_style_guide tool, rule dropping
