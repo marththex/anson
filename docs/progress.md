@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-10 — Test connection and context probe (probeContext)
-- Last updated: 2026-12-24 (tasks done: 64/162)
+- Current task: P3-11 — Provider and tier admin service and API
+- Last updated: 2026-12-24 (tasks done: 65/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

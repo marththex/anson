@@ -52,6 +52,7 @@ import type {
   ModelTier,
   ModelUsage,
   JsonSchemaMode,
+  EffortOutcome,
 } from './types.js';
 
 export interface ModelClient {
@@ -316,11 +317,17 @@ interface BuiltRequest {
 /** What `exec` is told about the request it sends. */
 interface SendInfo {
   schemaMode: JsonSchemaMode | undefined;
+  effort: EffortOutcome;
+  /** The schema went into the prompt because of `omit_fields` or `extra_body`. */
+  schemaBySetting: boolean;
 }
 
-/** `response` with how its schema travelled, when it had one. */
+/** `response` with how its schema travelled (when it had one) and what became of the effort field. */
 function stamped(response: ModelResponse, info: SendInfo): ModelResponse {
-  return info.schemaMode === undefined ? response : { ...response, schemaMode: info.schemaMode };
+  const withEffort: ModelResponse = { ...response, effort: info.effort };
+  if (info.schemaMode === undefined) return withEffort;
+  const withMode: ModelResponse = { ...withEffort, schemaMode: info.schemaMode };
+  return info.schemaBySetting ? { ...withMode, schemaBySetting: true } : withMode;
 }
 
 export function createModelClient(deps: ModelClientDeps): ModelClient {
@@ -529,6 +536,11 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
       config.reasoningEffortSupported !== false &&
       !effortUnsupported.has(key) &&
       !effortValueRejected.has(valueKey);
+    // Why the field is not sent, once it is not (reported on the reply, design 9.7).
+    let effortLeftOut: 'unsupported' | 'value_rejected' =
+      config.reasoningEffortSupported === false || effortUnsupported.has(key)
+        ? 'unsupported'
+        : 'value_rejected';
     // Settings that decide the schema field (`omit_fields`, an `extra_body` that replaces it) leave
     // no native field to send, so the schema goes into the prompt from the start. That is
     // configuration, not something learned: nothing is remembered or recorded.
@@ -551,6 +563,12 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
       if (!built.ok) return built;
       const result = await exec(built.value.request, policy, prepared.value.adapter, {
         schemaMode: built.value.schemaMode,
+        schemaBySetting: settingsDecide,
+        effort: built.value.effortSent
+          ? 'sent'
+          : sendReasoningEffort
+            ? 'by_setting'
+            : effortLeftOut,
       });
       if (result.ok) return result;
       const rejection = built.value.effortSent
@@ -562,6 +580,7 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
       if (rejection === 'none' && schemaOutcome === 'none') return result;
       if (rejection !== 'none') {
         sendReasoningEffort = false;
+        effortLeftOut = rejection === 'value' ? 'value_rejected' : 'unsupported';
         if (rejection === 'value') {
           effortValueRejected.set(valueKey, scope);
         } else if (!effortUnsupported.has(key)) {
@@ -616,7 +635,7 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
     const end = begin();
     try {
       const first = await completeOnce(config, request);
-      if (!first.ok || !isEmptyLength(first.value)) return first;
+      if (!first.ok || config.lengthRetry === false || !isEmptyLength(first.value)) return first;
       const spent = [first.value.usage];
       if (signalFor(request).aborted) return err(withDiscarded(cancelledError(), spent));
       const second = await completeOnce(config, doubled(request));
@@ -719,7 +738,12 @@ export function createModelClient(deps: ModelClientDeps): ModelClient {
             held = [];
             continue;
           }
-          if (!released && event.type === 'done' && isEmptyLength(event.response)) {
+          if (
+            !released &&
+            event.type === 'done' &&
+            config.lengthRetry !== false &&
+            isEmptyLength(event.response)
+          ) {
             if (attempt === 0) {
               spent.push(event.response.usage);
               again = true;

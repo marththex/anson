@@ -1082,6 +1082,9 @@ Commands, in order (all must pass):
   - Carry-over from P3-04 review B round 2: the service also parses `path` with `URLSearchParams` and applies the credential-name test to each decoded parameter name (the DB regex is an accident guard, not proof against `%6Bey=` or `;key=`).
   - Carry-over from P3-06 review B (L-iii): every provider or tier update, and every Admin re-enable of reasoning_effort_supported, calls the ModelClient clearEffortMemory for the affected provider/model/tier (tested), so the in-process D4-L2 memo never outlives an Admin change.
   - Carry-over from P3-09: implement the ModelClient onJsonSchemaUnsupported(tier) port as an update of model_tiers.json_schema_mode to prompt_only (and onReasoningEffortUnsupported as reasoning_effort_supported=false), pass jsonSchemaMode and reasoningEffortSupported in ModelCallConfig from the tier row, and call clearSchemaMemory as well as clearEffortMemory on every provider or tier update and Admin re-enable (tested).
+  - Carry-over from P3-10: Test connection (runConnectionTest / runTierTests) persists its report in one transaction: report.capabilities merged into model_providers.capabilities (absent fields keep old values), report.tierUpdate applied to the named tier (reasoningEffortSupported, jsonSchemaMode native|prompt_only only, detectedContext number stores / null clears / absent leaves); every provider or tier update applies detectedContextAfterChange to detected_context and calls clearEffortMemory and clearSchemaMemory (tested).
+  - Carry-over from P3-10 review A: a cancelled or timed-out connection report persists nothing; with tiers on different models of one provider, capabilities merge conservatively (toolCallsReliable true only if every tested tier is true; streaming and jsonSchemaMode stored per tier where the schema allows, else the most restrictive); runConnectionTest is always given a signal or timeBudgetMs; tested.
+  - Carry-over from P3-10 review B (L7): after any Test connection or probe, clear the effort and schema memory for every tier of the provider (not only the tested head tier); the probe-only action persists through tierUpdateFromProbe; capabilities from different models of one provider are merged conservatively (see the earlier P3-10 carry-over); tested.
 - Verify: `npx jest test/integration/providers-api`.
 
 ### P3-12 · Migration 0006: Anson tables (runs, calls, conversations, messages, memory, autonomy, proposals)
@@ -1345,6 +1348,7 @@ Commands, in order (all must pass):
   - Native controls only, keyboard operable, loading and error states; tests cover preset fill, secret never shown, report rendering and probe warning.
   - Carry-over from P2-28 review: the Members tab "Create invite link" button (BoardInvites.tsx) uses aria-disabled while busy instead of disabled, so focus is not lost during the create request, as the Users tab already does; add a test.
   - Carry-over from P2-28 review: an integration test seeds 201 open invites and asserts the list routes return exactly OPEN_INVITE_LIMIT (200), newest first.
+  - Carry-over from P3-10 review A (L5): the context-probe option shows the exported probe cost warning (the probe sends up to the whole context window and may cost money on paid providers) before the Admin starts it.
 - Verify: `npm test -- src/web/features/settings/ModelsTab`.
 
 ### P3-32 · Wizard steps 2 (connect a model, skippable) and 5 (Tell Anson about the project)
@@ -1455,6 +1459,7 @@ Commands, in order (all must pass):
   - Preflight (`globalSetup`): `GET {OLLAMA_URL}/models` must list the model else fail with `ollama pull <model>`; it calls `probeContext` and fails with the exact fix ("Ollama context is too small. Start Ollama with OLLAMA_CONTEXT_LENGTH=32768 ... or start a second Ollama on another port") when the server truncated; it skips with a clear message only when Ollama is unreachable and `ANSON_E2E_REQUIRE_OLLAMA` is unset, and fails when it is set.
   - `support.ts` starts the app as `scripts/e2e-server.ts` does with the seeded `DEMO` board (five finished sprints and an active one), creates a `chat_completions` provider through the admin API with stream format auto, maps all three tiers to the model with `context_window = ANSON_E2E_CONTEXT`, `max_output_tokens` 2048 and reasoning effort `none`, and signs in as the seeded Owner.
   - A trivial canary spec proves the whole setup against the real local Ollama (run it once and record model name, context window and result in `docs/progress.md`).
+  - Carry-over from P3-10 review B: the Ollama preflight passes an explicit probe timeBudgetMs (default probe budget is 300 s; per-call timeout is max(provider timeout, 600 s)) so slow CPU hosts get a verdict, and reports the probe cause (cut vs rejected).
 - Verify: `ANSON_E2E_REQUIRE_OLLAMA=1 npm run test:e2e:ollama -- e2e/ollama/canary.spec.ts`.
 
 ### P3-41 · Ollama scenarios 1 and 2: Test connection and story draft

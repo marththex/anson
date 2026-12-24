@@ -1296,3 +1296,83 @@ describe('a cancel or a shutdown between the two length attempts', () => {
     await closing;
   });
 });
+
+describe('ModelResponse.effort (what became of the reasoning-effort field)', () => {
+  const reply = { reply: textReply('ok') };
+
+  it('is sent when the provider takes the field', async () => {
+    const { client, fx } = await setup([reply]);
+    const result = await client.complete(fx.config, modelRequest());
+    expect(result).toMatchObject({ ok: true, value: { effort: 'sent' } });
+  });
+
+  it('is unsupported after the fallback, and for later calls of the same tier', async () => {
+    const { client, fx } = await setup([rejectsEffort(), reply], { config: { tier: 'writer' } });
+    const first = await client.complete(fx.config, modelRequest());
+    const second = await client.complete(fx.config, modelRequest());
+    expect(first).toMatchObject({ ok: true, value: { effort: 'unsupported' } });
+    expect(second).toMatchObject({ ok: true, value: { effort: 'unsupported' } });
+  });
+
+  it('is unsupported when the tier is stored as not supporting it', async () => {
+    const { client, fx } = await setup([reply], { config: { reasoningEffortSupported: false } });
+    const result = await client.complete(fx.config, modelRequest());
+    expect(result).toMatchObject({ ok: true, value: { effort: 'unsupported' } });
+  });
+
+  it('is value_rejected when the provider only disliked the value', async () => {
+    const { client, fx, unsupported } = await setup(
+      [
+        rejectsEffort("Invalid value: 'low'. Supported values for reasoning_effort are: 'none'."),
+        reply,
+      ],
+      { config: { tier: 'writer' } },
+    );
+    const result = await client.complete(fx.config, modelRequest());
+    expect(result).toMatchObject({ ok: true, value: { effort: 'value_rejected' } });
+    expect(unsupported).toEqual([]);
+  });
+
+  it('is by_setting when omit_fields removes the field', async () => {
+    const { client, fx } = await setup([reply], {
+      settings: { omitFields: ['reasoning_effort'] },
+    });
+    const result = await client.complete(fx.config, modelRequest());
+    expect(result).toMatchObject({ ok: true, value: { effort: 'by_setting' } });
+  });
+
+  it('is on the done event of a stream too', async () => {
+    const { client, fx } = await setup([reply]);
+    const events = await collectEvents(client.stream(fx.config, modelRequest()));
+    const done = events.find((e) => e.type === 'done');
+    expect(done).toMatchObject({ response: { effort: 'sent' } });
+  });
+});
+
+describe('ModelCallConfig.lengthRetry: false', () => {
+  const cut = { reply: { text: '', finish: 'length' as const, usage: { promptTokens: 77 } } };
+
+  it('returns an empty length reply as it is, in one request', async () => {
+    const { client, fx, server } = await setup([cut], { config: { lengthRetry: false } });
+    const result = await client.complete(fx.config, modelRequest());
+    expect(result).toMatchObject({
+      ok: true,
+      value: { text: '', finish: 'length', usage: { input: 77 } },
+    });
+    expect(server.requests).toHaveLength(1);
+  });
+
+  it('still doubles the limit and asks again by default', async () => {
+    const { client, fx, server } = await setup([cut]);
+    const result = await client.complete(fx.config, modelRequest());
+    expect(result.ok).toBe(false);
+    expect(server.requests).toHaveLength(2);
+  });
+
+  it('does the same for a stream', async () => {
+    const { client, fx, server } = await setup([cut], { config: { lengthRetry: false } });
+    const events = await collectEvents(client.stream(fx.config, modelRequest()));
+    expect(events.at(-1)).toMatchObject({ type: 'done', response: { finish: 'length' } });
+    expect(server.requests).toHaveLength(1);
+  });
+});

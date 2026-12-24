@@ -194,6 +194,7 @@ export function defineFormatContract(format: FormatContract): void {
         reasoning: [],
         usage: { input: 300, output: 12, cached: 0, estimated: false },
         finish: 'stop',
+        effort: 'sent',
       });
       expect(server.requests[0]?.path).toBe(format.wirePath);
       expect(format.systemText(sentBody(server))).toBe('You are a test assistant.');

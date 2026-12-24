@@ -106,7 +106,21 @@ export interface ModelResponse {
   discardedUsage?: ModelUsage[];
   /** How a requested `responseSchema` travelled: absent when the request had none. */
   schemaMode?: JsonSchemaMode;
+  /** How the reasoning-effort field of the request that produced this reply was handled. */
+  effort?: EffortOutcome;
+  /** True when `omit_fields` or `extra_body` decided the schema field, so the schema went into the
+   * prompt as configuration, not because the provider was found unable to take it. */
+  schemaBySetting?: true;
 }
+
+/**
+ * What happened to the reasoning-effort field in the request that produced a reply: `sent` (the
+ * provider took it), `unsupported` (the tier is known or was just found not to take it, so it was
+ * left out), `value_rejected` (the provider disliked only the effort value sent; the field was left
+ * out for this call and the tier is not recorded) or `by_setting` (`omit_fields` or `extra_body`
+ * decided the field). Test connection reports it (design 9.7).
+ */
+export type EffortOutcome = 'sent' | 'unsupported' | 'value_rejected' | 'by_setting';
 
 /**
  * The stream format the provider actually used: `sse` or `ndjson`, or `none` when it answered with
@@ -186,6 +200,12 @@ export interface ModelCallConfig {
    * (`omit_fields`, `extra_body`) still win.
    */
   forceNativeSchema?: boolean;
+  /**
+   * False: a reply that used its whole output limit before writing anything is returned as it is
+   * (`finish: 'length'`, empty text) instead of being asked for again with the limit doubled
+   * (REQ-PROV-11#3). The context probe sets it, so a huge prompt is never sent twice. Default true.
+   */
+  lengthRetry?: boolean;
 }
 
 /** Decrypted credentials of one call. They live for the call and are never stored or logged. */
