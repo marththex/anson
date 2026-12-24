@@ -76,7 +76,7 @@ describe('seedDemo', () => {
   beforeAll(async () => {
     a = await createTestDb({ max: 8 });
     b = await createTestDb({ max: 4 });
-    // Two boards at once on database A (the users race), one board on database B.
+    // Two boards at once on database A, one board on database B.
     created = await Promise.all([
       seedDemo(a.app, options('DEMO')),
       seedDemo(a.app, options('TWO')),

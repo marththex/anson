@@ -1,3 +1,4 @@
+import pg from 'pg';
 import { fakeClock } from '../../shared/clock.js';
 import type { FakeClock } from '../../shared/clock.js';
 import { DEFAULT_BOARD_COLUMNS } from '../../shared/commands/boards.js';
@@ -49,6 +50,8 @@ export interface SeedOptions {
   ownerAdmin?: boolean;
   /** The demo users' password (10 to 128 characters). Used for users this run creates. */
   password: string;
+  /** How long to wait for another seed on the instance (default 10 minutes). */
+  lockTimeoutMs?: number;
   /** Skip the safety checks (production, real users, a real Admin); never the no-Admin check. */
   force?: boolean;
   /** True when the process runs with NODE_ENV=production. */
@@ -794,8 +797,68 @@ async function checkSafety(pool: Pool, options: SeedOptions): Promise<Result<voi
   return ok(undefined);
 }
 
+/**
+ * Key of the advisory lock that serializes demo seeds on one instance (two runs at once, such as
+ * dev.ts and a manual `seed:demo`). It is an advisory lock taken with `pg_advisory_xact_lock` on a
+ * dedicated connection that holds no other lock; the seed's own transactions run on pool
+ * connections and never wait for anything that waits for this lock, so no cycle is possible. It is
+ * held until the run has written its marker, so a run that waited sees the users and the marker of
+ * the first one (and adopts the users, or no-ops on the same key).
+ *
+ * The connection is a short-lived `pg.Client` built from the pool's own connection settings, not a
+ * pool connection, so any number of concurrent seeds on a small pool cannot starve each other.
+ */
+export const SEED_LOCK_KEY = 7_265_780_001;
+
+/** How long a seed waits for another seed to finish before it gives up (10 minutes). */
+export const SEED_LOCK_TIMEOUT_MS = 600_000;
+
+/** Takes the seed lock on its own connection, runs `body`, and always ends the connection. */
+async function withSeedLock(
+  pool: Pool,
+  lockTimeoutMs: number,
+  body: () => Promise<Result<SeedSummary>>,
+): Promise<Result<SeedSummary>> {
+  const { host, port, user, password, database, ssl, connectionString } = pool.options;
+  const client = new pg.Client({ host, port, user, password, database, ssl, connectionString });
+  client.on('error', () => undefined);
+  try {
+    await client.connect();
+    await client.query('BEGIN');
+    // The lock lives as long as this idle transaction: no server-side idle timeout may end it, and
+    // the wait for another seed is bounded. SET LOCAL ends with the transaction.
+    await client.query('SET LOCAL idle_in_transaction_session_timeout = 0');
+    await client.query(`SET LOCAL lock_timeout = ${Math.max(1, Math.floor(lockTimeoutMs))}`);
+    try {
+      await client.query('SELECT pg_advisory_xact_lock($1)', [SEED_LOCK_KEY]);
+    } catch (e) {
+      if ((e as { code?: string }).code === '55P03') {
+        return err(
+          commandError(
+            'invalid_state',
+            'Another demo seed has been running for too long. Try again when it has finished.',
+          ),
+        );
+      }
+      throw e;
+    }
+    await client.query('SET LOCAL lock_timeout = 0');
+    return await body();
+  } finally {
+    // The lock goes with the transaction or the session. The client is never reused.
+    await client.query('ROLLBACK').catch(() => undefined);
+    await client.end().catch(() => undefined);
+  }
+}
+
 /** Seeds one demo board, or does nothing when a finished seed for the key exists (REQ-CMD-13#2). */
 export async function seedDemo(pool: Pool, options: SeedOptions): Promise<Result<SeedSummary>> {
+  return withSeedLock(pool, options.lockTimeoutMs ?? SEED_LOCK_TIMEOUT_MS, () =>
+    seedDemoLocked(pool, options),
+  );
+}
+
+async function seedDemoLocked(pool: Pool, options: SeedOptions): Promise<Result<SeedSummary>> {
   const anchor = options.anchor ?? DEFAULT_ANCHOR;
   const bad = validateAnchor(anchor);
   if (bad !== null) {
