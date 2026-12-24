@@ -8,6 +8,7 @@ import type { FakeClock } from '../../src/shared/clock';
 import { DEFAULT_BOARD_COLUMNS, DEFAULT_BOARD_SETTINGS } from '../../src/shared/commands/boards';
 import { httpStatusFor } from '../../src/shared/errors';
 import { compareRanked } from '../../src/shared/rank';
+import { ansonMayDoAnything } from '../support/anson-autonomy';
 import { createTestDb } from '../support/db';
 import type { TestDb } from '../support/db';
 
@@ -137,6 +138,7 @@ async function team(): Promise<Team> {
   );
   if (!res.ok) throw new Error(`fixture board ${key}: ${res.error.code}`);
   const id = await scalar<string>('select id as v from boards where key = $1', [key]);
+  await ansonMayDoAnything(db, id);
   await addMember(id, U.member, 'member');
   await addMember(id, U.viewer, 'viewer');
   const cols = await rows<{ id: string; name: string }>(

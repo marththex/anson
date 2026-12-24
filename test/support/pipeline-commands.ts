@@ -23,6 +23,8 @@ export const rename = defineCommand({
   input: renameInput,
   minRole: 'member',
   ansonAllowed: true,
+  // `pin_chart` is `auto` in both modes, so these commands apply for Anson on any board.
+  actionTypes: () => ['pin_chart'],
   async load(tx, ctx) {
     const rows = await tx.query<BoardRow>(
       'SELECT name, version FROM boards WHERE id = $1 FOR UPDATE',
@@ -174,6 +176,8 @@ export const touchItem = defineCommand({
   minRole: 'member',
   versionOf: null,
   ansonAllowed: true,
+  // `pin_chart` is `auto` in both modes, so these commands apply for Anson on any board.
+  actionTypes: () => ['pin_chart'],
   run: (_tx, _ctx, input) =>
     Promise.resolve(
       ok({
@@ -373,6 +377,8 @@ export const touchImplicit = defineCommand({
   input: z.strictObject({ itemId: z.uuid() }),
   minRole: 'member',
   ansonAllowed: true,
+  // `pin_chart` is `auto` in both modes, so these commands apply for Anson on any board.
+  actionTypes: () => ['pin_chart'],
   versionOf: null,
   run: (_tx, _ctx, input) =>
     Promise.resolve(
@@ -431,6 +437,8 @@ export const composite = defineCommand({
   }),
   minRole: 'viewer',
   ansonAllowed: true,
+  // `pin_chart` is `auto` in both modes, so these commands apply for Anson on any board.
+  actionTypes: () => ['pin_chart'],
   versionOf: null,
   async run(tx, ctx, input) {
     const renamed = await applyCommand(

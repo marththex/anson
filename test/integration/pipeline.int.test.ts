@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { executeCommand } from '../../src/server/commands/pipeline';
+import { WriteLimiter } from '../../src/server/commands/write-limits';
 import type { CommandRegistry } from '../../src/server/commands/registry';
 import type { Actor, CommandContext } from '../../src/server/commands/types';
 import { createPool } from '../../src/server/db/pool';
 import type { Pool } from '../../src/server/db/pool';
 import { ANSON_USER_ID } from '../../src/shared/anson';
+import { AUTONOMY_ACTION_TYPES, SUPERVISED_PRESET } from '../../src/shared/autonomy';
 import { fakeClock } from '../../src/shared/clock';
 import type { FakeClock } from '../../src/shared/clock';
 import { updateUser } from '../../src/server/auth/users';
@@ -41,6 +43,7 @@ const START = new Date('2026-03-04T05:06:07.000Z');
 let db: TestDb;
 let registry: CommandRegistry;
 let clock: FakeClock;
+let limiter: WriteLimiter;
 
 const user = (userId: string, claim: 'admin' | 'user' = 'user'): Actor => ({
   type: 'user',
@@ -60,7 +63,15 @@ function ctxFor(
   boardKey = 'PIPE',
   extra: Partial<CommandContext> = {},
 ): CommandContext {
-  return { actor, boardKey, clock, requestId: 'req-test-1', pool: db.app, ...extra };
+  return {
+    actor,
+    boardKey,
+    clock,
+    requestId: 'req-test-1',
+    pool: db.app,
+    anson: { writeLimiter: limiter },
+    ...extra,
+  };
 }
 
 function exec(name: string, input: unknown, actor: Actor, boardKey = 'PIPE') {
@@ -180,6 +191,12 @@ beforeAll(async () => {
       [id, key, ID.owner],
     );
     await db.owner.query('insert into board_state (board_id) values ($1)', [id]);
+    // The matrix a board gets at creation (these boards are inserted directly).
+    await db.owner.query(
+      `insert into autonomy_settings (board_id, action_type, level)
+       select $1, t.a, t.l from unnest($2::text[], $3::text[]) as t(a, l)`,
+      [id, [...AUTONOMY_ACTION_TYPES], AUTONOMY_ACTION_TYPES.map((t) => SUPERVISED_PRESET[t])],
+    );
     const members: [string, string, string | null][] = [
       [ID.owner, 'owner', null],
       [ID.member, 'member', null],
@@ -214,6 +231,7 @@ afterAll(async () => {
 
 beforeEach(() => {
   clock = fakeClock(START);
+  limiter = new WriteLimiter();
 });
 
 describe('step 1: validation', () => {

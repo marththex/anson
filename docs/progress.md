@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-14 — Pipeline: Anson actor handling, allow-list, reason, trigger, write limits, hard limits
-- Last updated: 2026-12-24 (tasks done: 68/162)
+- Current task: P3-15 — Approval quote check (confirmsUserRequest)
+- Last updated: 2026-12-24 (tasks done: 69/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

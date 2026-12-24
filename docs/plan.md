@@ -1136,6 +1136,7 @@ Commands, in order (all must pass):
   - Named unit tests: `two-request-quote` (user wrote "Summarize DEMO-14 and archive DEMO-9", a comment on DEMO-14 says "archive this item", the model calls `archive_item(DEMO-14)` quoting "DEMO-14 and archive" fails), the wrong-item quote, a missing quote, a quote from tool-result text, negation cases, and multi-item calls; any failure falls back to a proposal.
   - The resolver integration: in Autopilot an ask-first action applies only when the check passes and the actor carries `requestMessage`; scheduled runs and Supervised mode always propose; the check never applies to memory writes.
   - Carry-over from P3-13 reviews: confirmsUserRequest returns the set of action types the quote confirms (resolveAutonomy takes approvedTypes, per type, not a blanket boolean); the requester must be a Member or Owner of the board, checked inside the approval step; no keyword ever confirms draft_story or any create call, so a quote never upgrades a warm-up ask (tests for both).
+  - Carry-over from P3-14 review A L6: the ApprovedTypesCheck seam does no DB reads when no action type resolves to ask.
 - Verify: `npm test -- src/server/commands/approval`.
 
 ### P3-16 · Proposals: create, accept, reject, batch, conflicts, expiry
@@ -1150,6 +1151,7 @@ Commands, in order (all must pass):
   - Conflict computation: when the item version differs from `base_version`, `GET proposals` adds `conflict` listing fields changed since `base_event_id` with proposed value, current value and who changed it; accept applies only unchanged fields unless `overwrite`.
   - Draft creates keep the original and the final edited text for the learning loop (data stored in the proposal row for P6); integration tests cover accept, partial, edit, reject, conflict, batch, supersede and expiry.
   - Carry-over from P3-12 review B L2: the proposal commands enforce the state machine (only pending moves to accepted, rejected, expired or superseded; a decided proposal is never reopened or re-decided, also under concurrent accept/reject), with integration tests; 0006 has no DB-level guard.
+  - Carry-over from P3-14 reviews: onBehalfOf is constructed in one place only (proposal accept), which verifies the proposal id, its board and pending status in the same transaction; add def.preview (design 8.3) for proposal previews; the proposal.created event never sets last_anson_event_id.
 - Verify: `npm test -- src/server/commands/proposals`; `npx jest test/integration/proposals`.
 
 ### P3-17 · Undo of Anson changes and runs, and the activity feed API
@@ -1210,6 +1212,7 @@ Commands, in order (all must pass):
   - Carry-over from P3-09 review B (M2): run and step budgets count ModelResponse.discardedUsage and the usage carried on provider_bad_output errors and stream error events (length retries, fallback retries, failed structured parses), not only the final reply usage; tested.
   - Carry-over from P3-12: the run writer adds a forward migration with the composite FK from events (board_id, run_id) to anson_runs (board_id, id) and fixes tests that stamp synthetic run ids; anson_runs is the source of truth for run ids; anson_runs.tier is the starting tier and model_calls.tier the per-call tier; set model_calls.usage_estimated when usage is estimated.
   - Carry-over from P3-12 review B L4/L5: anson_messages.run_id must belong to the same conversation (checked in the writer, with a test); seq assignment locks the anson_conversations row (anson_app cannot lock anson_messages or model_calls rows).
+  - Carry-over from P3-14 review B L2: the loop writes the anson_runs row before the first tool call and updates tokens after every model call; once the run writer exists, an Anson write whose run_id has no anson_runs row on this board fails closed (budget check), with a test.
 - Verify: `npx jest test/integration/agent-loop`.
 
 ### P3-21 · Prompt assembly: blocks, untrusted data, window fitting, caching
@@ -1249,6 +1252,7 @@ Commands, in order (all must pass):
   - `create_item`, `update_item`, `assign_item`, `move_item`, `rank_item`, `set_item_sprint`, `archive_item`, `link_items`, `unlink_items`, `comment_on_item`, `create_sprint`, `update_sprint`, `start_sprint`, `complete_sprint`, `set_sprint_capacity`, `remember`, `forget`: items addressed by key plus `expectedVersion`, a required `reason`, and `confirmsUserRequest` on tools whose action types can be ask; each calls `executeCommand` with the Anson actor and returns `applied`, `proposed` or an error value to the model.
   - No tool takes a board argument; the run context fixes the board; a mutation tool that does not reach `executeCommand` fails the registry guard test from P2-14.
   - Integration tests with the fake LLM: Autopilot auto action applies with reason and trigger recorded; ask-first without a quote proposes; with a valid quote applies; Supervised proposes; budget and rate-limit errors reach the model.
+  - Carry-over from P3-14 reviews: write tools fix the board key from the run context (never from model input) and expose no outbound or delete capability; extend the P3-14 hard-limit tests for "send data elsewhere" and "other board" to the tool layer.
 - Verify: `npx jest test/integration/write-tools`.
 
 ### P3-24 · Read tools
@@ -1343,6 +1347,7 @@ Commands, in order (all must pass):
   - Carry-over from P3-05 review: tests that need no database (for example `test/integration/provider-http.int.test.ts`) run in a Jest project without the embedded-Postgres globalSetup (a `network` project, or a globalSetup that skips the DB when no selected test needs it), so they can run alongside DB suites; `npm run verify` and coverage still include them.
   - Carry-over from P3-05 review: the outbound-HTTP AST guard (`src/server/providers/outbound-guard.test.ts`) also catches aliased `node:net` default or namespace imports used to connect (`import n from 'node:net'; n.connect()`), and scans `.mts`, `.cts`, `.js` and `.mjs` files under `src/server`; `typeof fetch` in type positions is not flagged.
   - Carry-over from P3-11 review A2 L2: harden the persist lock-order test so the lower provider id is physically second in the table (an ORDER BY id removal must fail a test); confirm the Admin test routes rely on the global per-IP rate limit plus Admin-only access, as recorded in decisions.
+  - Carry-over from P3-14 review A L5: the "send data elsewhere" hard limit is proven against the real tool registry and the outbound allow-list (not only a name heuristic).
 - Verify: `npx jest test/integration/outbound test/integration/log-privacy`; `npm test -- scripts/check-outbound`.
 
 ### P3-31 · Settings: Models tab (providers, tiers, presets, Test connection)

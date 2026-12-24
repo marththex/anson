@@ -24,8 +24,8 @@ export function defineCommand<I, O, S = undefined>(def: BoardCommandDef<I, O, S>
     systemMode: def.systemMode ?? 'never',
     requiresAdmin: def.requiresAdmin ?? false,
     allowsArchivedBoard: def.allowsArchivedBoard ?? false,
-    // Autonomy action types arrive in Phase 3; until then every command reports none.
     actionTypes: (input, state) => def.actionTypes?.(input as I, state as S) ?? [],
+    declaresActionTypes: def.actionTypes !== undefined,
     load: (tx, ctx, input) =>
       def.load === undefined ? Promise.resolve(ok(undefined)) : def.load(tx, ctx, input as I),
     lockUserIds: (input) => def.lockUserIds?.(input as I) ?? [],
@@ -51,6 +51,7 @@ export function defineNewBoardCommand<I, O>(def: NewBoardCommandDef<I, O>): AnyC
     requiresAdmin: false,
     allowsArchivedBoard: false,
     actionTypes: (input) => def.actionTypes?.(input as I, undefined) ?? [],
+    declaresActionTypes: def.actionTypes !== undefined,
     load: () => Promise.resolve(ok(undefined)),
     lockUserIds: (input) => def.lockUserIds?.(input as I) ?? [],
     lockUserIdsFrom: () => Promise.resolve([]),

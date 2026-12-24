@@ -17,6 +17,11 @@ function assertValid(def: AnyCommandDef): void {
   if (def.scope === 'new_board' && (def.ansonAllowed || def.systemMode !== 'never')) {
     throw new Error(`${def.name}: a command that creates a board is for signed-in users only`);
   }
+  if (def.ansonAllowed && !def.declaresActionTypes) {
+    throw new Error(
+      `${def.name}: an ansonAllowed command must declare its actionTypes (design 8.2)`,
+    );
+  }
 }
 
 /** Maps command names to definitions (design 4.1). */

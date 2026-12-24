@@ -47,7 +47,7 @@ interface Effective {
  * that `draft_story` is `ask` with cause `warmup` while warm-up runs and its row is not `never`,
  * and `remember` is never `auto` (a bad row cannot make memory write itself).
  */
-function effectiveLevel(
+export function effectiveLevel(
   actionType: AutonomyActionType,
   board: AutonomyBoard,
   settings: AutonomySettings,

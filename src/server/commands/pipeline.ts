@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { ANSON_USER_ID } from '../../shared/anson.js';
-import { parseInput, zodFieldErrors } from '../../shared/commands/common.js';
+import { parseInput, trimmedText, zodFieldErrors } from '../../shared/commands/common.js';
 import { commandError } from '../../shared/errors.js';
 import type { FieldError } from '../../shared/errors.js';
 import { err, ok } from '../../shared/result.js';
@@ -12,7 +12,14 @@ import { lockUsers } from '../auth/users.js';
 import type { LockedUser } from '../auth/users.js';
 import { withTx } from '../db/tx.js';
 import type { Tx } from '../db/tx.js';
-import { applyParsed, auditRows, mapped } from './apply.js';
+import { applyParsed, auditRows, checkAccess, loadChecked, mapped, runLoaded } from './apply.js';
+import {
+  beforeLoad,
+  chargeWriteAttempt,
+  gateAnson,
+  isAnsonRun,
+  isDirectAnson,
+} from './anson-actor.js';
 import { scrubError } from './constraints.js';
 import { loadBoardContext, lockBoardByKey, poolQueryable } from './context.js';
 import type { Principal } from './context.js';
@@ -41,9 +48,11 @@ const ansonActorSchema = z.object({
   runId: z.uuid(),
   trigger: z.strictObject({
     type: z.enum(['request', 'schedule', 'event']),
-    ref: z.string().min(1).max(200),
+    ref: trimmedText(200),
   }),
-  reason: z.string().trim().min(1).max(200),
+  // `trimmedText` also refuses control characters (NUL) and lone surrogates, which the event
+  // insert would reject as `internal`.
+  reason: trimmedText(200),
 });
 
 /** Step 1: input schema, plus Anson's run id, trigger and `reason` (1 to 200 characters). */
@@ -54,11 +63,14 @@ function validate(def: AnyCommandDef, rawInput: unknown, ctx: CommandContext): R
     const { runId, trigger, reason } = ctx.actor;
     const parsed = ansonActorSchema.safeParse({ runId, trigger, reason });
     if (!parsed.success) {
-      fields.push(
-        ...zodFieldErrors(parsed.error).map((f) =>
-          f.path === 'reason' ? f : { ...f, path: `actor.${f.path}` },
-        ),
-      );
+      // One message per field is enough for the model.
+      const seen = new Set<string>();
+      for (const f of zodFieldErrors(parsed.error)) {
+        const path = f.path === 'reason' ? f.path : `actor.${f.path}`;
+        if (seen.has(path)) continue;
+        seen.add(path);
+        fields.push({ ...f, path });
+      }
     }
   }
   if (fields.length > 0) {
@@ -178,6 +190,7 @@ async function transaction(
   const now = ctx.clock.now();
   let run: CommandRun<unknown>;
   let board: BoardContext | null = null;
+  let proposalId: string | null = null;
 
   if (def.scope === 'new_board') {
     if (ctx.actor.type !== 'user') {
@@ -224,9 +237,30 @@ async function transaction(
       lockedUserIds,
       approver,
     };
-    const ran = await applyParsed(tx, def, input, rc);
-    if (!ran.ok) return ran;
-    run = ran.value;
+    if (isAnsonRun(rc) && isDirectAnson(rc)) {
+      // Anson's own call (not one a person approved): permission, the per-run budget, load and
+      // version check, then the autonomy decision (design 4.2 step 2, 8.2), then `run`.
+      const access = checkAccess(def, input, rc);
+      if (!access.ok) return access;
+      const pre = await beforeLoad(tx, rc);
+      if (!pre.ok) return pre;
+      const loaded = await loadChecked(tx, def, input, rc);
+      if (!loaded.ok) return loaded;
+      const gate = await gateAnson(tx, def, input, loaded.value, rc, pre.value);
+      if (!gate.ok) return gate;
+      if (gate.value.kind === 'proposed') {
+        proposalId = gate.value.proposalId;
+        run = { value: undefined, events: gate.value.events };
+      } else {
+        const ran = await runLoaded(tx, def, input, rc, loaded.value);
+        if (!ran.ok) return ran;
+        run = ran.value;
+      }
+    } else {
+      const ran = await applyParsed(tx, def, input, rc);
+      if (!ran.ok) return ran;
+      run = ran.value;
+    }
   }
 
   // Only the command's own SQL maps constraint errors to Result codes. A failing event or audit
@@ -239,16 +273,16 @@ async function transaction(
     actor: eventActorFields(ctx.actor, ctx.onBehalfOf),
     events: run.events,
   });
-  if (ctx.actor.type === 'anson') await markAnsonEvents(tx, inserted);
+  // A proposal changes nothing on the item, so it is not an Anson edit to mark.
+  if (ctx.actor.type === 'anson' && proposalId === null) await markAnsonEvents(tx, inserted);
   for (const audit of auditRows(run)) await writeAuditRow(tx, ctx, now, audit);
   await notifyBoard(tx, inserted, run.notifications ?? [], board?.id ?? lockedBoardId);
   await notifyControl(tx, run.control ?? []);
 
-  const outcome: CommandOutcome<unknown> = {
-    status: 'applied',
-    value: run.value,
-    eventIds: inserted.map((e) => e.id),
-  };
+  const outcome: CommandOutcome<unknown> =
+    proposalId === null
+      ? { status: 'applied', value: run.value, eventIds: inserted.map((e) => e.id) }
+      : { status: 'proposed', proposalId };
   return ok(outcome);
 }
 
@@ -269,6 +303,10 @@ export async function executeCommand(
   try {
     const def = registry.get(name);
     if (def === undefined) throw new Error(`Unknown command ${name}`);
+    // Every Anson attempt counts against the write limits, whatever its outcome (design 7.6):
+    // before validation, so an invalid or rejected call is counted too.
+    const charged = chargeWriteAttempt(ctx);
+    if (!charged.ok) return err(scrubError(charged.error));
     const input = validate(def, rawInput, ctx);
     if (!input.ok) return input;
     // A person's own command is never approved on behalf of someone else: a caller bug, refused

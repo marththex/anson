@@ -7,6 +7,7 @@ import type { NewAudit } from '../audit/audit.js';
 import type { LockedUser } from '../auth/users.js';
 import type { Pool } from '../db/pool.js';
 import type { Tx } from '../db/tx.js';
+import type { AnsonServices } from './anson-actor.js';
 
 /** Board roles, lowest first in `ROLE_ORDER` (permissions.ts). */
 export type BoardRoleName = 'owner' | 'member' | 'viewer';
@@ -44,6 +45,9 @@ export interface CommandContext {
   onBehalfOf?: OnBehalfOf;
   /** Receives unexpected exceptions (already turned into `internal`). The caller redacts and logs. */
   logError?: (error: unknown) => void;
+  /** Replaces the write limiter, the proposal store or the approval check for an Anson caller
+   * (tests; P3-15 and P3-16 fill the last two). Defaults are in `anson-actor.ts`. */
+  anson?: AnsonServices;
 }
 
 /** The caller's standing on the board, loaded by `loadBoardContext` (the only reader of membership). */
@@ -184,7 +188,8 @@ interface CommandDefBase<I, S> {
   proposable?: boolean;
   /** `never` (default): the system actor is refused. `allowed`: users and system. `only`: system only. */
   systemMode?: SystemMode;
-  /** Autonomy action types for the Phase 3 check. Defaults to `[]` until then. */
+  /** Autonomy action types for the check of design 8.2. Required for an `ansonAllowed` command
+   * (the registry refuses one without it); the list a call returns must never be empty for Anson. */
   actionTypes?(input: I, state: S): AutonomyActionType[];
   /** Other users the command touches (a member, an assignee, a facilitator). The pipeline locks
    * them in its one ascending `lockUsers` call with the actor and approver, so the lock order
@@ -234,6 +239,8 @@ export interface AnyCommandDef {
   requiresAdmin: boolean;
   allowsArchivedBoard: boolean;
   actionTypes(input: unknown, state: unknown): AutonomyActionType[];
+  /** True when the definition declared `actionTypes`. An `ansonAllowed` command must. */
+  declaresActionTypes: boolean;
   load(tx: Tx, ctx: RunContext, input: unknown): Promise<Result<unknown>>;
   /** False when the definition declared `versionOf: null`. */
   versioned: boolean;

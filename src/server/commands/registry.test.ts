@@ -36,6 +36,21 @@ const GOLDEN_ANSON_ALLOWED = [
   'sprint.update',
 ].sort();
 
+/** A value that returns itself for every property read and call, to run `actionTypes` without
+ * knowing what state its command loads. */
+function everythingProbe(): never {
+  const target = function probe(): void {};
+  const probe: unknown = new Proxy(target, {
+    get: (_t, key) => {
+      if (key === Symbol.toPrimitive) return () => '';
+      if (key === Symbol.iterator) return function* iterate() {};
+      return probe;
+    },
+    apply: () => probe,
+  });
+  return probe as never;
+}
+
 const noop = { input: z.strictObject({}), minRole: 'member' as const };
 const run = (): ReturnType<Parameters<typeof defineCommand>[0]['run']> =>
   Promise.resolve(ok({ value: null, events: [] }));
@@ -58,6 +73,42 @@ describe('command registry', () => {
     expect(
       commandRegistry.ansonAllowedNames().filter((n) => !GOLDEN_ANSON_ALLOWED.includes(n)),
     ).toEqual([]);
+  });
+
+  it('makes every ansonAllowed command declare a non-empty actionTypes list (REQ-AUTO-02)', () => {
+    const allowed = commandRegistry.list().filter((d) => d.ansonAllowed);
+    expect(allowed.length).toBeGreaterThan(0);
+    for (const def of allowed) {
+      expect({ name: def.name, declared: def.declaresActionTypes }).toEqual({
+        name: def.name,
+        declared: true,
+      });
+      // Whatever the input and the loaded state, the list is never empty. The probe answers every
+      // property read, call and comparison with another probe, so each branch of a command's
+      // `actionTypes` that depends on state falls through to its base type.
+      const probe = everythingProbe();
+      const types = def.actionTypes(probe, probe);
+      expect({ name: def.name, declaresSome: types.length > 0 }).toEqual({
+        name: def.name,
+        declaresSome: true,
+      });
+    }
+  });
+
+  it('refuses an ansonAllowed command that declares no actionTypes', () => {
+    const open = defineCommand({
+      name: 'area.open',
+      versionOf: null,
+      ...noop,
+      ansonAllowed: true,
+      run,
+    });
+    expect(open.declaresActionTypes).toBe(false);
+    expect(() => createRegistry([open])).toThrow('must declare its actionTypes');
+    // A command Anson cannot call needs no declaration.
+    const closed = defineCommand({ name: 'area.closed', versionOf: null, ...noop, run });
+    expect(closed.declaresActionTypes).toBe(false);
+    expect(() => createRegistry([closed])).not.toThrow();
   });
 
   it('keeps the golden list free of duplicates and of commands that must stay closed', () => {
@@ -112,7 +163,14 @@ describe('command registry', () => {
 
   it('flags a definition that is allowed for Anson in the allow-list check', () => {
     const registry = createRegistry([
-      defineCommand({ name: 'board.update', versionOf: null, ...noop, ansonAllowed: true, run }),
+      defineCommand({
+        name: 'board.update',
+        versionOf: null,
+        ...noop,
+        ansonAllowed: true,
+        actionTypes: () => ['edit_fields'],
+        run,
+      }),
     ]);
     expect(registry.ansonAllowedNames()).toEqual(['board.update']);
     expect(GOLDEN_ANSON_ALLOWED).not.toContain('board.update');
@@ -141,6 +199,7 @@ describe('command registry', () => {
           versionOf: null,
           ...noop,
           ansonAllowed: true,
+          actionTypes: () => ['edit_fields'],
           systemMode: 'only',
           run,
         }),

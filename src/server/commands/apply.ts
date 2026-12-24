@@ -55,6 +55,9 @@ export function versionConflict(checks: VersionChecks): Result<void> {
  *   include every user the child touches (they are read from `ctx.users`).
  * - The child runs as the same actor, with the same `commandId`, so all events share one command.
  * - A child error (an error Result or a throw) fails the whole parent, which rolls back.
+ * - A child skips its own autonomy check (design 8.2): the pipeline decides once, for the
+ *   parent. A composite command that Anson may call must therefore declare the action types of
+ *   every child in its own `actionTypes`, or Anson could do through it what the matrix forbids.
  */
 export async function applyCommand(
   tx: Tx,
@@ -74,6 +77,19 @@ export async function applyParsed(
   input: unknown,
   ctx: RunContext,
 ): Promise<Result<CommandRun<unknown>>> {
+  const access = checkAccess(def, input, ctx);
+  if (!access.ok) return access;
+  const loaded = await loadChecked(tx, def, input, ctx);
+  if (!loaded.ok) return loaded;
+  return runLoaded(tx, def, input, ctx, loaded.value);
+}
+
+/**
+ * The first part of `applyParsed`: the users the command touches are locked, the caller may run
+ * it (role, `ansonAllowed`, pause), and so may the approver. The pipeline calls the three parts
+ * separately for Anson, because the autonomy check sits between loading and running.
+ */
+export function checkAccess(def: AnyCommandDef, input: unknown, ctx: RunContext): Result<void> {
   if (def.scope !== 'board') throw new Error(`${def.name}: only board commands can be applied`);
   // The child reads its users from `ctx.users`, which holds only what the parent's pipeline
   // locked. A user the parent forgot to name would be read without a lock (and could be
@@ -93,11 +109,32 @@ export async function applyParsed(
     const approved = checkApprover(def, ctx.approver);
     if (!approved.ok) return approved;
   }
+  return ok(undefined);
+}
+
+/** The second part: `load` (which locks the target rows) and the version check. Returns the state. */
+export async function loadChecked(
+  tx: Tx,
+  def: AnyCommandDef,
+  input: unknown,
+  ctx: RunContext,
+): Promise<Result<unknown>> {
   const state = await mapped(def, () => def.load(tx, ctx, input));
   if (!state.ok) return state;
   const conflict = versionConflict(def.versionOf(input, state.value));
   if (!conflict.ok) return conflict;
-  return mapped(def, () => def.run(tx, ctx, input, state.value));
+  return state;
+}
+
+/** The last part: the command's own `run`, with the state `loadChecked` returned. */
+export function runLoaded(
+  tx: Tx,
+  def: AnyCommandDef,
+  input: unknown,
+  ctx: RunContext,
+  state: unknown,
+): Promise<Result<CommandRun<unknown>>> {
+  return mapped(def, () => def.run(tx, ctx, input, state));
 }
 
 /** The audit rows of a run as a list (a run holds none, one, or several after `mergeRuns`). */

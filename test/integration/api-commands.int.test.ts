@@ -6,6 +6,7 @@ import { BOARD_WRITERS, ROUTE_REGISTRY, routeKey } from '../../src/server/api/re
 import { systemClock } from '../../src/shared/clock';
 import { commandError } from '../../src/shared/errors';
 import { err, ok } from '../../src/shared/result';
+import { ansonMayDoAnything } from '../support/anson-autonomy';
 import { createTestDb } from '../support/db';
 import type { TestDb } from '../support/db';
 import {
@@ -92,6 +93,7 @@ async function team(): Promise<Team> {
   const created = await post(owner, '/api/boards', { input: newBoardInput(key) });
   expect(created.statusCode).toBe(201);
   const { boardId } = created.json<{ value: { boardId: string } }>().value;
+  await ansonMayDoAnything(db, boardId);
   for (const [userId, role] of [
     [U.member, 'member'],
     [U.viewer, 'viewer'],
