@@ -1726,6 +1726,7 @@ Commands, in order (all must pass):
   - Paused or archived boards: the handler marks the job `skipped`; all tests drive time with the fake clock.
   - Carry-over from P3-16: a daily housekeeping job calls expireStaleProposals (proposal.expire, actor system, 14 days) for every board, with a test using the injectable clock.
   - Carry-over from P3-20 review A: the reaper also closes anson_runs rows left `running` by a crashed process (heartbeat or age based) as failed with a plain notice, so the fail-closed run check and day budget see them as finished; concurrent runs on one board can overshoot the per-day budget by at most one call each (known limit from P3-20), and the job claim should keep one Anson run per board at a time where the design asks for it.
+  - Carry-over from P3-27 review A (L7): at boot (and in the reaper) close anson_runs rows left running by a previous process (chat runs live only in memory) the same way the chat service closes an orphan on cancel, so a restart never leaves a running row; with a test.
 - Verify: `npx jest test/integration/jobs-queue`.
 
 ### P4-13 · Scheduler: local times, DST, missed runs, dedupe

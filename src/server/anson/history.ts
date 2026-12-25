@@ -34,7 +34,12 @@ export type RunMessage = UserMessage | RunAssistantMessage | ToolMessage;
 
 /** The parts stored in `anson_messages.content`. Unknown parts (cards, proposal refs) are skipped on replay. */
 export type StoredPart =
-  | { type: 'text'; text: string }
+  | {
+      type: 'text';
+      text: string;
+      /** The run stopped before this answer was finished. */ partial?: true;
+    }
+  | { type: 'link'; href: string; label: string }
   | { type: 'tool_call'; id: string; name: string; arguments: unknown }
   | { type: 'tool_result'; callId: string; name?: string; content: string; status?: string }
   | { type: 'reasoning'; providerId: string; model: string; items: unknown[] };

@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-27 — Chat service: conversations, streaming messages endpoint, cancel, local replies
-- Last updated: 2026-12-25 (tasks done: 81/162)
+- Current task: P3-28 — Drafting tasks: clarifying questions, draft fallback, epic breakdown, text extraction
+- Last updated: 2026-12-25 (tasks done: 82/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

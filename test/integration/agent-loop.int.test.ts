@@ -6,7 +6,7 @@ import { Writable } from 'node:stream';
 import Fastify from 'fastify';
 import { z } from 'zod';
 import { appendMessage } from '../../src/server/anson/runs-repo';
-import { poolTierResolver, runTask } from '../../src/server/anson/run';
+import { poolTierResolver, runTask, sharedCalibration } from '../../src/server/anson/run';
 import { calibrationKey } from '../../src/server/anson/tiers';
 import { createToolRegistry, fixedToolAccess } from '../../src/server/anson/tool-registry';
 import type {
@@ -1290,7 +1290,7 @@ describe('a transient failure inside a successful reply is retried once (REQ-PRO
     const result = await go(taskFor(t, c), depsFor(w, tools(newProbe())));
     expect(result).toMatchObject({ status: 'failed', errorCode: 'provider_error' });
     expect(w.server.requests).toHaveLength(2);
-    expect(result.notice).toContain('provider returned an error');
+    expect(result.notice).toContain('could not be reached or returned an error');
   });
 
   it('does not retry a failure whose code does not clear with time', async () => {
@@ -1355,10 +1355,11 @@ describe('logging (P3-06 B L10)', () => {
     expect(out).not.toContain('bodyPrefix');
   });
 
-  it('logs the redacted detail at debug only', async () => {
+  it('never logs the body prefix, not even at debug (P3-27 review A L8)', async () => {
     const out = await failedCall('debug');
-    expect(out).toContain('bodyPrefix');
-    expect(out).toContain('BODY-CANARY-9');
+    expect(out).toContain('model call failure detail');
+    expect(out).not.toContain('bodyPrefix');
+    expect(out).not.toContain('BODY-CANARY-9');
     // Even at debug the prompt is not logged by the loop.
     expect(out).not.toContain('PROMPT-CANARY-7');
   });
@@ -2471,5 +2472,61 @@ describe('calibration follows the tier mapping (review B L11)', () => {
     });
     expect(calibration.ratio(other)).toBeGreaterThan(1);
     expect(other).not.toBe(plannerKey(w));
+  });
+});
+
+describe('the context builder gets the loop own calibration (P3-21 review B2)', () => {
+  it('passes the instance of RunDeps.calibration through ContextRequest.calibration at every step', async () => {
+    const t = await newBoard();
+    const mine = createCalibration();
+    const w = await world([
+      {
+        reply: [
+          toolCallReply('inspect', {}),
+          textReply('Done.', { usage: { promptTokens: 3000 } }),
+        ],
+      },
+    ]);
+    const seenCalibrations: unknown[] = [];
+    const result = await go(
+      taskFor(t, await chat(t), { tools: ['inspect'] }),
+      depsFor(w, tools(newProbe()), {
+        calibration: mine,
+        context: (input) => {
+          seenCalibrations.push(input.calibration);
+          return {
+            ok: true,
+            value: {
+              system: 'You are a test.',
+              messages: [...input.history, ...input.transcript],
+            },
+          };
+        },
+      }),
+    );
+    expect(result.status).toBe('succeeded');
+    expect(seenCalibrations.length).toBeGreaterThanOrEqual(2);
+    // The very object the loop observes into, not a copy and not another builder's own instance.
+    for (const seen of seenCalibrations) expect(seen).toBe(mine);
+    expect(mine.ratio(plannerKey(w))).toBeGreaterThan(1);
+  });
+
+  it('passes the process-wide instance when the caller gives none', async () => {
+    const t = await newBoard();
+    const w = await world([{ reply: textReply('Done.') }]);
+    const seenCalibrations: unknown[] = [];
+    const deps = depsFor(w, tools(newProbe()));
+    delete deps.calibration;
+    await go(taskFor(t, await chat(t)), {
+      ...deps,
+      context: (input) => {
+        seenCalibrations.push(input.calibration);
+        return {
+          ok: true,
+          value: { system: 'You are a test.', messages: [...input.history, ...input.transcript] },
+        };
+      },
+    });
+    expect(seenCalibrations).toEqual([sharedCalibration]);
   });
 });

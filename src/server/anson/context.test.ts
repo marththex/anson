@@ -1517,6 +1517,30 @@ describe('what the window never takes away (review B)', () => {
     }
   });
 
+  it('never leaves half of a surrogate pair at the cut of the shrink loop', () => {
+    const emoji = '\u{1F600}';
+    let shrunk = 0;
+    let endsInEmoji = 0;
+    // Quotes grow when JSON-escaped, so the first head is too long and the loop shrinks it; the
+    // emoji after them put an astral character at (or next to) every cut the loop tries.
+    for (let quotes = 20; quotes <= 160; quotes++) {
+      for (const pad of [0, 1]) {
+        const content = `${'x'.repeat(pad)}${'"'.repeat(quotes)}${emoji.repeat(300)}`;
+        const out = capToolResult(content, 100);
+        expect(out.length).toBeLessThanOrEqual(300);
+        expect(lone.test(out)).toBe(false);
+        const parsed = JSON.parse(out) as { head: string };
+        expect(lone.test(parsed.head)).toBe(false);
+        // A string with a lone surrogate would differ after a UTF-8 round trip.
+        expect(Buffer.from(out, 'utf8').toString('utf8')).toBe(out);
+        if (parsed.head.length < content.length) shrunk++;
+        if (parsed.head.endsWith(emoji)) endsInEmoji++;
+      }
+    }
+    expect(shrunk).toBeGreaterThan(100);
+    expect(endsInEmoji).toBeGreaterThan(5);
+  });
+
   it('gives a task name such as `constructor` no instructions of its own', () => {
     const plain = build({ task: { ...requestFor().task, name: 'unknown-task' } });
     for (const name of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {

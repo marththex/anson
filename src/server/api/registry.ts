@@ -45,12 +45,17 @@ export type RouteEntry =
   /** Changes instance data only: users, sessions, invites, reset links, settings, `audit_log`.
    * Never a board data table (the SQL scan keeps those files out of them). */
   | { mutates: true; writes: 'instance' }
+  /** Writes only Anson's own log (conversations, messages, runs, `src/server/db/conversations.ts`
+   * and `anson/runs-repo.ts`: not board content), and a run it starts changes the board through
+   * `executeCommand` as Anson. The chat routes of P3-27. */
+  | { mutates: true; writes: 'anson-log' }
   /** Writes board data outside `executeCommand`, through one named exception. */
   | { mutates: true; writes: 'allowlisted'; writer: BoardWriterName };
 
 const READ: RouteEntry = { mutates: false };
 const COMMAND: RouteEntry = { mutates: true, writes: 'command' };
 const INSTANCE: RouteEntry = { mutates: true, writes: 'instance' };
+const ANSON_LOG: RouteEntry = { mutates: true, writes: 'anson-log' };
 const JOIN: RouteEntry = { mutates: true, writes: 'allowlisted', writer: 'invites.joinBoard' };
 
 export const ROUTE_REGISTRY: Readonly<Record<string, RouteEntry>> = {
@@ -110,6 +115,12 @@ export const ROUTE_REGISTRY: Readonly<Record<string, RouteEntry>> = {
   'GET /api/boards/:key/invites': READ,
   'POST /api/boards/:key/invites': INSTANCE,
   'POST /api/boards/:key/invites/:id/revoke': INSTANCE,
+  'GET /api/boards/:key/anson/conversations': READ,
+  'POST /api/boards/:key/anson/conversations': ANSON_LOG,
+  'GET /api/boards/:key/anson/conversations/:id': READ,
+  'POST /api/boards/:key/anson/conversations/:id/messages': ANSON_LOG,
+  'POST /api/boards/:key/anson/runs/:id/cancel': ANSON_LOG,
+  'GET /api/boards/:key/anson/prompts': READ,
   'POST /api/boards/:key/commands/:name': COMMAND,
 };
 

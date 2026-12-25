@@ -11,6 +11,7 @@ import type { AnsonServices } from '../commands/anson-actor.js';
 import type { AnsonTrigger, CommandContext } from '../commands/types.js';
 import type { Pool } from '../db/pool.js';
 import type { Calibration } from '../providers/estimate.js';
+import type { ModelError } from '../providers/errors.js';
 import type { ModelClient } from '../providers/model-client.js';
 import type { JsonSchema, ModelTier, ToolDefinition } from '../providers/types.js';
 import type { RunMessage } from './history.js';
@@ -78,7 +79,7 @@ export type RunEvent =
   | { type: 'done'; status: RunStatus };
 
 /** The part of a pino logger the loop uses. Prompts, model replies and a provider error's
- * `bodyPrefix` are logged at `debug` only, never above. */
+ * `bodyPrefix` are never logged at any level (`bodyPrefix` reaches only `onModelError`). */
 export interface RunLogger {
   debug(fields: Record<string, unknown>, message: string): void;
   info(fields: Record<string, unknown>, message: string): void;
@@ -289,6 +290,12 @@ export interface RunDeps {
   callTimeoutMs?: number;
   /** Receives the events of a chat run; it must not throw (a throw is ignored). */
   emit?: (event: RunEvent) => void;
+  /**
+   * Called with the (already redacted) error of each failed model call that is not a cancel, before
+   * the run decides what to do with it. The chat service shows its message to Admins only; the
+   * `bodyPrefix` is sensitive and is never logged by the loop above `debug`. Must not throw.
+   */
+  onModelError?: (error: ModelError) => void;
   /** Replaces the write limiter, the proposal store or the approval check of the pipeline (tests). */
   anson?: AnsonServices;
   logger?: RunLogger;

@@ -53,6 +53,7 @@ import {
 } from './budget.js';
 import type { ChargedUsage } from './budget.js';
 import { defaultContextBuilder } from './context-default.js';
+import { cutUnits } from './text-cut.js';
 import { guard } from './guard.js';
 import type { GuardStop } from './guard.js';
 import { assistantParts, forTarget, messagesFromRow, repairToolPairs, textOf } from './history.js';
@@ -107,6 +108,9 @@ export const MAX_HISTORY_ROWS = 200;
 /** The ratios of this process (design 7.5.1), shared by every run unless a caller passes its own. */
 export const sharedCalibration: Calibration = createCalibration();
 
+/** Longest partial answer kept, in UTF-16 units. */
+const MAX_PARTIAL_UNITS = 20_000;
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const noopLogger: RunLogger = {
@@ -125,7 +129,7 @@ const NOTICE = {
   provider_timeout:
     'The model took too long to answer, so Anson stopped. Try again; an Admin can check the provider in Settings.',
   provider_error:
-    'The model provider returned an error, so Anson stopped. Try again in a moment; an Admin can check the provider in Settings.',
+    'The model provider could not be reached or returned an error, so Anson stopped. Try again in a moment; an Admin can check the provider in Settings.',
   schema_failed:
     'The model kept answering in a format Anson could not use, even on the most capable model, so Anson stopped.',
   rate_limited:
@@ -231,6 +235,8 @@ class RunDriver {
   private readonly transcript: RunMessage[] = [];
   private requestMessage: UserRequestMessage | undefined;
   private lastMessageId: string | null = null;
+  /** Text streamed since the last reply that was stored: the part of an answer a stop would lose. */
+  private partial = '';
   private finished: RunResult | undefined;
   private readonly strictSchema: { name: string; schema: JsonSchema } | undefined;
   /** Which tools the run may call; set when the loop starts (a chat's grows by group). */
@@ -415,13 +421,20 @@ class RunDriver {
       });
       if (stop !== null) return this.stopped(stop);
 
+      // A new attempt (a step, a retry, a tier-up) starts with no text of an earlier one.
+      this.partial = '';
       const outcome = await callModel({
         client: deps.client,
         config: setup.config,
         request,
         ...(task.responseSchema === undefined ? {} : { structured: task.responseSchema }),
         ...(task.stream === true && task.responseSchema === undefined
-          ? { onText: (delta: string) => this.emit({ type: 'delta', text: delta }) }
+          ? {
+              onText: (delta: string) => {
+                this.partial += delta;
+                this.emit({ type: 'delta', text: delta });
+              },
+            }
           : {}),
         ...(deps.signal === undefined ? {} : { signal: deps.signal }),
         timeoutMs: deps.callTimeoutMs ?? CALL_WALL_CLOCK_MS,
@@ -437,6 +450,8 @@ class RunDriver {
       }
       const reply = outcome.result.value;
       const response = reply.response;
+      // The reply holds its whole text now and `onReply` stores it: nothing is partial any more.
+      this.partial = '';
       // Silent truncation (design 9.5): a provider that cut the prompt without saying so answered a
       // different question. The reply is not used; the call is paid for and kept out of calibration.
       const truncated = detectTruncation({
@@ -695,7 +710,12 @@ class RunDriver {
     if (kind === 'cancelled') {
       return this.end('cancelled', this.isCancelled() ? null : 'shutdown');
     }
-    // Message and code are redacted and safe; the body prefix can echo the prompt, so it stays at debug.
+    try {
+      this.deps.onModelError?.(error);
+    } catch {
+      // The caller's hook must not change what the run does.
+    }
+    // Message and code are redacted and safe; the body prefix can echo the prompt, so it is never logged (only `onModelError` sees it).
     this.log.warn(
       {
         runId: this.runId,
@@ -706,10 +726,7 @@ class RunDriver {
       },
       'model call failed',
     );
-    this.log.debug(
-      { runId: this.runId, message: error.message, bodyPrefix: error.bodyPrefix },
-      'model call failure detail',
-    );
+    this.log.debug({ runId: this.runId, message: error.message }, 'model call failure detail');
     if (error.transient === true && !this.transientRetried) {
       this.transientRetried = true;
       return 'again';
@@ -881,6 +898,9 @@ class RunDriver {
     response?: ModelResponse,
     value?: unknown,
   ): Promise<RunResult> {
+    // A run that stops in the middle of a streamed answer keeps what was already written, ahead of
+    // the notice that says why it stopped (design 7.9: the full thread stays visible).
+    if (status !== 'succeeded') await this.keepPartial();
     // A sub-task is silent: its caller decides what the person is told.
     if (notice !== undefined && this.task.subtaskOf === undefined) {
       await this.postNotice(notice);
@@ -906,6 +926,19 @@ class RunDriver {
       'run ended',
     );
     return this.finished;
+  }
+
+  /** Stores the text streamed since the last stored reply as an assistant message flagged `partial`. */
+  private async keepPartial(): Promise<void> {
+    const text = cutUnits(this.partial, MAX_PARTIAL_UNITS);
+    this.partial = '';
+    if (text.trim() === '' || this.task.subtaskOf !== undefined) return;
+    try {
+      await this.store('assistant', [{ type: 'text', text, partial: true }]);
+    } catch (e) {
+      // Keeping the text is a courtesy: a failure must not stop the run from closing.
+      this.reportError(e);
+    }
   }
 
   /**

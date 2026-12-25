@@ -392,9 +392,10 @@ export interface NewMessage {
 }
 
 /**
- * Appends a message to a thread. Takes the conversation row `FOR UPDATE` first, so two writers of
+ * Appends a message to a thread. Takes the conversation row `FOR NO KEY UPDATE` first, so two writers of
  * one thread cannot both pick the same `seq` (`anson_app` can lock `anson_conversations` rows but
- * not `anson_messages` ones), then checks that `runId` is a run of this very conversation and
+ * not `anson_messages` ones; NO KEY UPDATE, not UPDATE, so it never blocks the foreign-key share of a
+ * concurrent `insertRun` on the same thread), then checks that `runId` is a run of this very conversation and
  * numbers the message after the last. A run that belongs to another conversation (or to none) is
  * `invalid_state`: the composite foreign key only proves the run is on the board.
  */
@@ -404,7 +405,7 @@ export async function appendMessage(
 ): Promise<Result<{ id: string; seq: number }, CommandError>> {
   return withTx(pool, async (tx) => {
     const locked = await tx.query<{ id: string }>(
-      'SELECT id FROM anson_conversations WHERE board_id = $1 AND id = $2 FOR UPDATE',
+      'SELECT id FROM anson_conversations WHERE board_id = $1 AND id = $2 FOR NO KEY UPDATE',
       [message.boardId, message.conversationId],
     );
     if (locked.length === 0) return err(commandError('not_found', 'Conversation not found.'));

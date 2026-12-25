@@ -2,6 +2,8 @@
 // sessions made straight in the database, and a digest of every board data table.
 import path from 'node:path';
 import type { FastifyInstance, InjectOptions, RouteOptions } from 'fastify';
+import { createChatService } from '../../src/server/anson/chat';
+import type { ChatService } from '../../src/server/anson/chat';
 import { createHealthProbe } from '../../src/server/api/health';
 import { buildApp } from '../../src/server/app';
 import { createAuth } from '../../src/server/auth/hook';
@@ -38,7 +40,12 @@ const offlineClient: ModelClient = {
   clearSchemaMemory: () => undefined,
 };
 
-export function makeApi(db: TestDb): ApiHarness {
+export interface ApiOptions {
+  /** The chat service of the app (default: one on a client that never reaches a provider). */
+  chat?: ChatService;
+}
+
+export function makeApi(db: TestDb, options: ApiOptions = {}): ApiHarness {
   const routes: RouteOptions[] = [];
   const hub = createSseHub({ pool: db.app, clock: systemClock });
   const app = buildApp({
@@ -47,6 +54,9 @@ export function makeApi(db: TestDb): ApiHarness {
     logLevel: 'silent',
     auth: createAuth({ pool: db.app, clock: systemClock }),
     sse: hub,
+    chat:
+      options.chat ??
+      createChatService({ pool: db.app, clock: systemClock, client: offlineClient }),
     providers: createProviderService({
       pool: db.app,
       clock: systemClock,

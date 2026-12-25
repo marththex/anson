@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import type { FastifyBaseLogger } from 'fastify';
 import { systemClock } from '../shared/index.js';
+import { createChatService } from './anson/chat.js';
 import { buildApp } from './app.js';
 import { createAuth } from './auth/hook.js';
 import { createSetupCode, generateSetupCode } from './auth/setup-code.js';
@@ -99,6 +101,7 @@ async function serve(): Promise<void> {
     onProblem: warn,
   });
 
+  const logs: { app?: FastifyBaseLogger } = {};
   const app = buildApp({
     version: packageVersion(),
     health: createHealthProbe(pool, migrationsDir),
@@ -110,6 +113,19 @@ async function serve(): Promise<void> {
     auth: createAuth({ pool, clock: systemClock, cookieSecure: config.cookieSecure }),
     setupCode,
     sse: hub,
+    chat: createChatService({
+      pool,
+      clock: systemClock,
+      client: models.value.client,
+      // The app's logger exists only after buildApp: ids, codes and names only reach it (run.ts).
+      logger: {
+        debug: (fields, message) => logs.app?.debug(fields, message),
+        info: (fields, message) => logs.app?.info(fields, message),
+        warn: (fields, message) => logs.app?.warn(fields, message),
+        error: (fields, message) => logs.app?.error(fields, message),
+      },
+      logError: (info) => logs.app?.error(info, 'chat run failed unexpectedly'),
+    }),
     providers: createProviderService({
       pool,
       clock: systemClock,
@@ -117,6 +133,7 @@ async function serve(): Promise<void> {
       client: models.value.client,
     }),
   });
+  logs.app = app.log;
   const stop = (): void => {
     // Models close alongside the app, not after it: they abort model calls in flight, which lets
     // routes that wait on one finish, so `app.close()` is not held up by a long provider call.
