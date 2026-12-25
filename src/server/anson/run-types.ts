@@ -91,12 +91,19 @@ export interface ContextRequest {
   /** The tools this task may call, as the model sees them. Empty for a structured run. */
   tools: readonly ToolDefinition[];
   responseSchema?: { name: string; schema: JsonSchema };
+  /** The loop's calibration instance, so the builder and the budget count alike (design 7.5). */
+  calibration?: Calibration;
 }
 
 export interface BuiltContext {
   /** Never empty (the client refuses an empty system prompt). */
   system: string;
   messages: RunMessage[];
+  /**
+   * The tool definitions to send, in the canonical form of design 7.5 (sorted by name, keys in a
+   * fixed order). When absent the loop sends `ContextRequest.tools` as it got them.
+   */
+  tools?: ToolDefinition[];
   cacheKey?: string;
 }
 

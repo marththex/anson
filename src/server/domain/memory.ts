@@ -3,6 +3,7 @@ import { MEMORY_MAX_ACTIVE } from '../../shared/commands/memory.js';
 import type { Queryable } from '../commands/context.js';
 import { roleAtLeast } from '../commands/permissions.js';
 import type { BoardRoleName } from '../commands/types.js';
+import { escapeTags } from './escape-tags.js';
 
 /**
  * The read side of Anson memory (design 5.2, REQ-TOOL-09#4): the board's active entries, oldest
@@ -90,13 +91,14 @@ export function MEMORY_EVENT_SQL(alias: string): string {
 
 /**
  * Makes a note's text safe to quote inside the team-notes block of a prompt (design 7.5): a
- * literal `<team_notes` or `</team_notes` (any case, any spacing after the bracket) gets a
- * backslash after the `<`, the way `</untrusted` is escaped, so a note cannot close the data
- * block and speak as the instructions. P3-21 builds every line of the block with this; the text is
- * already one line (`MemoryText`).
+ * `<team_notes` or `</team_notes` gets a backslash after the `<`, the way `</untrusted` is escaped,
+ * so a note cannot close the data block and speak as the instructions. It is found in any case, with
+ * any whitespace after the bracket, and in every look-alike of NFKC (full-width letters and
+ * brackets), with joiners, selectors, direction marks and any other format character between its
+ * characters, or with the `<` written as an HTML entity (see `escapeTags`). The team-notes builder
+ * (`anson/team-notes.ts`) runs every line and every name through it; the text is already one line
+ * (`MemoryText`).
  */
 export function escapeForTeamNotes(text: string): string {
-  return text.replace(/<(\s*\/?\s*)(team_notes)/giu, (_m, slash: string, name: string) => {
-    return `<\\${slash.replace(/\s+/g, '')}${name}`;
-  });
+  return escapeTags(text, ['team_notes']);
 }

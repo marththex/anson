@@ -317,7 +317,7 @@ class RunDriver {
       const origin: Origin = { providerId: setup.providerId, model: setup.model };
       const inputs = await loadGuardInputs(this.db, this.boardId, this.runId, deps.clock.now());
       if (inputs === undefined) return this.end('failed', 'internal', this.internalNotice());
-      const tools = registry.definitions([...allowed]);
+      const offered = registry.definitions([...allowed]);
       const built = await build({
         task,
         runId: this.runId,
@@ -326,10 +326,13 @@ class RunDriver {
         setup,
         history: this.history,
         transcript: this.transcript,
-        tools,
+        tools: offered,
+        calibration,
         ...(this.strictSchema === undefined ? {} : { responseSchema: this.strictSchema }),
       });
       if (!built.ok) return this.end('failed', built.error.code, built.error.message);
+      // The builder may send the definitions in the canonical order of design 7.5 (P3-21).
+      const tools = built.value.tools ?? offered;
       const request: Omit<ModelRequest, 'signal' | 'responseSchema'> = {
         system: built.value.system,
         messages: repairToolPairs(forTarget(built.value.messages, origin)),

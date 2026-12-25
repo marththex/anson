@@ -246,7 +246,7 @@ export function trimToFit(
 }
 
 /** A replayed history starts at a user turn: some providers refuse a first assistant turn. */
-function validStart(messages: RunMessage[]): RunMessage[] {
+export function validStart(messages: RunMessage[]): RunMessage[] {
   const first = messages.findIndex((m) => m.role === 'user');
   return first <= 0 ? messages : messages.slice(first);
 }

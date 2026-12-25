@@ -1248,6 +1248,8 @@ Commands, in order (all must pass):
   - `execTool` parses arguments with the tool schema, returns `validation_failed` fields to the model, wraps untrusted strings, records every result in the `ToolResultLog`.
   - Carry-over from P3-09 review B (L11): tool parameter and structured-output schemas are static code; no board-derived or user text in enum or description (the schema is copied into the system prompt in prompt_only mode); a test walks every registered schema and fails on a non-literal enum or description source.
   - Carry-over from P3-20 review A (L5): runTask fixes the allowed tool set per run; request_tools and the REQ-TOOL-08 auto-grant need the loop to re-read the allowed set each step (add a small seam in run.ts/tool-exec.ts rather than a registry workaround), with a test that a tool granted mid-run is callable on the next step and an ungranted one is refused.
+  - Carry-over from P3-21 review A: the context builder cannot shrink tool groups (it has no registry), so request_tools refuses a group using the same calibrated estimate and the 50%-of-usable fixed-part rule as src/server/anson/context-fit.ts (one shared function, not a second formula); test that loading the largest allowed group on a 16,384 window never makes the next step end with context_too_small, and that a refused group gets a plain tool error.
+  - Carry-over from P3-21 review B (L2): limit the number and total size of parallel tool results in one step so the latest results alone cannot overflow the window (the builder only cuts them down to 25 tokens each before giving up).
 - Verify: `npm test -- src/server/anson/tools`.
 
 ### P3-23 · Write tools wrapping commands (items, sprints, memory) with reasons and approval quotes
@@ -1317,6 +1319,8 @@ Commands, in order (all must pass):
   - Carry-over from P3-08 review B2 (L1): consumers act on the ModelStreamEvent done event (finish the step or message, release the user) without waiting for the stream iterator to finish; the up-to-250 ms keep-alive drain after done must never delay what the user sees.
   - Carry-over from P3-12 review B L5: message seq assignment locks the anson_conversations row FOR NO KEY UPDATE (not message rows), with a concurrent-send test proving unique, gap-free seq.
   - Carry-over from P3-15 reviews: the chat service stores the user message verbatim and pasted content counts as the user's own text (design 7.6 note); requestMessage is built only from that stored row, with a test that tool results, comments and item text never reach it.
+  - Carry-over from P3-21 review B: every request-triggered run is started with its conversation id (the context builder treats a run with no conversation like the board channel, which includes team notes); the chat service never starts a request run without a conversation, with a test.
+  - Carry-over from P3-21 review B2: add an agent-loop test that the context builder receives the loop own calibration instance through ContextRequest.calibration (run.ts), and a capToolResult shrink-loop test with an astral character at the cut so no lone surrogate is sent.
 - Verify: `npx jest test/integration/chat`.
 
 ### P3-28 · Drafting tasks: clarifying questions, draft fallback, epic breakdown, text extraction
@@ -1508,6 +1512,7 @@ Commands, in order (all must pass):
   - `test-connection.spec.ts` (scenario 1): admin creates the provider and tiers through the UI form, presses Test connection for the provider and the tier mapping; the UI shows plain ok, tool call ok with "n of 3" (warning when n < 3), JSON schema `native` or `prompt_only`, streaming `sse` or `ndjson`, and the UI values equal `POST /api/admin/providers/:id/test`.
   - `draft-story.spec.ts` (scenario 2): set `draft_story=auto` via `autonomy.setLevel` (clears the warm-up flag), Autopilot; ask "Draft a story for exporting the sprint report as CSV" (a clarifying question gets the reply "Use reasonable assumptions and create it", at most 2 replies); a new story by Anson exists with 3 to 8 criteria and a title of at most 200 chars, an event with non-empty `reason` and trigger `request`, and the Anson marker is visible in the Backlog UI.
   - Both specs assert structure and API state, not wording; run them with `ANSON_E2E_REQUIRE_OLLAMA=1` and record results in `docs/progress.md`.
+  - Carry-over from P3-21 review A2: Chat Completions merges blocks 4 and 5 and the first user turn into one user message joined by CONVERSATION_MARK (design 7.5 as built, not a second user message); the story-draft scenario confirms a real Ollama model follows the instructions and treats the merged data block as data, and records any template problem.
 - Verify: `ANSON_E2E_REQUIRE_OLLAMA=1 npm run test:e2e:ollama -- e2e/ollama/test-connection.spec.ts e2e/ollama/draft-story.spec.ts`.
 
 ### P3-42 · Ollama scenarios 5 and 6: Autopilot change with undo, Supervised proposal
@@ -1748,6 +1753,7 @@ Commands, in order (all must pass):
   - `risk_check` proceeds only on the sprint midpoint working day, compares burndown, scope change, blocked items and forecast and posts findings; changes to the board are proposals or autonomy-checked commands.
   - `daily_summary` (18:00 working days) is built by code from the day's events (counts per action type and a list of item keys with reasons) with no model call, posts under the `system` actor only when Anson changed something that day; budget exhaustion skips jobs until the day rolls over; paused boards skip.
   - Integration tests with the fake LLM and fake clock for each handler including the skip conditions.
+  - Carry-over from P3-21 review A (L1): board-channel runs (standup, daily summary, scheduled posts) get the team-notes block and every board member including Viewers reads the channel; the system prompt says notes are internal and never quoted there; add a fake-LLM test that a board-channel post containing a team-note canary is not shown to Viewers verbatim (strip or block it before posting) or document why it cannot happen.
 - Verify: `npx jest test/integration/job-handlers`.
 
 ### P4-16 · Job handlers: end-of-sprint routine and weekly grooming

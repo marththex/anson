@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-21 — Prompt assembly: blocks, untrusted data, window fitting, caching
-- Last updated: 2026-12-25 (tasks done: 75/162)
+- Current task: P3-22 — Tool registry, golden list, groups, request_tools, size budget, result caps
+- Last updated: 2026-12-25 (tasks done: 76/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 
