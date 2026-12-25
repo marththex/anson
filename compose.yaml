@@ -2,7 +2,7 @@
 # Ports are bound to 127.0.0.1. Postgres is not published. Read .env.example for every variable.
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_USER: anson_owner
       POSTGRES_PASSWORD: '${POSTGRES_PASSWORD:-anson}'
