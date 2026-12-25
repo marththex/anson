@@ -105,6 +105,7 @@ export const ROUTE_REGISTRY: Readonly<Record<string, RouteEntry>> = {
   'GET /api/boards/:key/proposals': READ,
   'POST /api/boards/:key/proposals/accept-batch': COMMAND,
   'POST /api/boards/:key/proposals/reject-batch': COMMAND,
+  'GET /api/boards/:key/suggestions': READ,
   'GET /api/boards/:key/stream': READ,
   'GET /api/boards/:key/invites': READ,
   'POST /api/boards/:key/invites': INSTANCE,

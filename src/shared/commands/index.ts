@@ -5,4 +5,5 @@ export * from './items.js';
 export * from './memory.js';
 export * from './proposals.js';
 export * from './sprints.js';
+export * from './suggestions.js';
 export * from './undo.js';

@@ -641,42 +641,57 @@ describe('autonomy.setLevel', () => {
     });
   });
 
-  it('records the suggestion it came from, and refuses one of another board or action type', async () => {
+  it('records the suggestion it came from only when suggestion.decide accepts it', async () => {
     const a = await teamBoard();
     const b = await teamBoard();
+    const owner = user(U.owner);
+    expect(
+      await exec('autonomy.setLevel', { actionType: 'comment', level: 'ask' }, owner, a.key),
+    ).toMatchObject({ ok: true });
     const mine = await insertSuggestion(a.id, 'comment');
-    const wrongType = await insertSuggestion(a.id, 'rank_item');
     const theirs = await insertSuggestion(b.id, 'comment');
+    // A direct call cannot claim a suggestion, whatever it names and whatever level it sets: its
+    // event and audit row would say a suggestion was accepted that stays open.
     const before = await trail(a.id);
-    for (const bad of [wrongType, theirs, randomUUID()]) {
-      expect(
-        await exec(
-          'autonomy.setLevel',
-          { actionType: 'comment', level: 'never', viaSuggestionId: bad },
-          user(U.owner),
-          a.key,
-        ),
-      ).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    for (const via of [mine, theirs, randomUUID()]) {
+      for (const level of ['auto', 'never'] as const) {
+        expect(
+          await exec(
+            'autonomy.setLevel',
+            { actionType: 'comment', level, viaSuggestionId: via },
+            owner,
+            a.key,
+          ),
+        ).toMatchObject({
+          ok: false,
+          error: { code: 'validation_failed', fields: [{ path: 'viaSuggestionId' }] },
+        });
+      }
     }
     expect(await trail(a.id)).toEqual(before);
-    expect((await matrixOf(a.id)).comment).toBe('auto');
-
+    expect((await matrixOf(a.id)).comment).toBe('ask');
     expect(
-      await exec(
-        'autonomy.setLevel',
-        { actionType: 'comment', level: 'never', viaSuggestionId: mine },
-        user(U.owner),
-        a.key,
-      ),
+      await scalar<string>('select status as v from autonomy_suggestions where id = $1', [mine]),
+    ).toBe('open');
+
+    // Accepting it is the one way: the event and the audit row then name it, and it is accepted.
+    expect(
+      await exec('suggestion.decide', { suggestionId: theirs, accept: true }, owner, a.key),
+    ).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(
+      await exec('suggestion.decide', { suggestionId: mine, accept: true }, owner, a.key),
     ).toMatchObject({ ok: true });
-    expect((await auditsOf(a.id, 'autonomy.level_set'))[0]?.details).toEqual({
+    expect(
+      await scalar<string>('select status as v from autonomy_suggestions where id = $1', [mine]),
+    ).toBe('accepted');
+    expect((await auditsOf(a.id, 'autonomy.level_set')).at(-1)?.details).toEqual({
       boardId: a.id,
       actionType: 'comment',
-      from: 'auto',
-      to: 'never',
+      from: 'ask',
+      to: 'auto',
       viaSuggestionId: mine,
     });
-    expect((await eventsOf(a.id, 'board.autonomyLevelSet'))[0]?.payload.extra).toMatchObject({
+    expect((await eventsOf(a.id, 'board.autonomyLevelSet')).at(-1)?.payload.extra).toMatchObject({
       viaSuggestionId: mine,
     });
   });
@@ -1083,14 +1098,9 @@ describe('audit rows hold ids, enums and counts only', () => {
   it('writes only uuids, short enum words, numbers and booleans, with the actor and no free text', async () => {
     const { key, id } = await teamBoard();
     const asOwner = user(U.owner);
-    const suggestion = await insertSuggestion(id, 'comment');
     await exec('autonomy.setMode', { mode: 'supervised' }, asOwner, key);
-    await exec(
-      'autonomy.setLevel',
-      { actionType: 'comment', level: 'auto', viaSuggestionId: suggestion },
-      asOwner,
-      key,
-    );
+    const suggestion = await insertSuggestion(id, 'comment');
+    await exec('suggestion.decide', { suggestionId: suggestion, accept: true }, asOwner, key);
     await exec('budget.set', { runTokens: 4000, dayTokens: 40_000 }, asOwner, key);
     await exec('anson.pause', {}, user(U.member), key);
     await exec('anson.resume', {}, user(U.member), key);
@@ -1105,6 +1115,7 @@ describe('audit rows hold ids, enums and counts only', () => {
     expect(actions.map((a) => a.action)).toEqual([
       'autonomy.mode_set',
       'autonomy.level_set',
+      'suggestion.decided',
       'budget.set',
       'anson.paused',
       'anson.resumed',

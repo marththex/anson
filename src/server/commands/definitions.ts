@@ -18,6 +18,7 @@ import { proposalAccept, proposalCreate, proposalExpire, proposalReject } from '
 import { rankRebalance } from './rebalance.js';
 import { sprintComplete, sprintStart } from './sprint-lifecycle.js';
 import { sprintCreate, sprintSetCapacity, sprintUpdate } from './sprint-planning.js';
+import { suggestionDecide } from './suggestions.js';
 import type { AnyCommandDef } from './types.js';
 import { undoEvent } from './undo.js';
 import { undoRun } from './undo-run.js';
@@ -70,6 +71,7 @@ export const COMMAND_DEFINITIONS: readonly AnyCommandDef[] = [
   proposalAccept,
   proposalReject,
   proposalExpire,
+  suggestionDecide,
   undoEvent,
   undoRun,
 ];

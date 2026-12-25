@@ -1414,6 +1414,7 @@ Commands, in order (all must pass):
   - Below 1100 px the panel becomes a tab list under the chat; live regions announce new proposals; tests cover accept partial, conflict, batch and undo flows.
   - Carry-over from P3-16 reviews: GET proposals gets a keyset cursor (oldest first, currently capped at 200) used by Needs you; batch accept/reject treats proposal ids case-insensitively (an upper-case id must not also come back as not_found); a pending proposal whose item was archived since is shown as stale with reject as the only action; an item.archive proposal with archiveChildren shows the current child count; sprint and comment proposals blocked by an unrelated edit show the conflict with an explicit overwrite choice (known limit: no field-level conflicts for sprints and comments).
   - Carry-over from P3-17 reviews: "Undo run" warns (or is disabled) while the run status is running; a run whose remaining events are not undoable (a covered cascade child a person already restored, link then unlink in one run, a reparented cascade child) shows the conflict reason instead of a stale undo button; the item History offers Undo for every live undo event of an undo.run (not only the lowest id per command_id); skippedEvents reasons (not_undoable, already_undone, via_parent) are shown in plain words.
+  - Carry-over from P3-19: Owners see open autonomy suggestions (GET /api/boards/:key/suggestions) as a Needs you card with accept and dismiss (suggestion.decide); creating or settling a suggestion sends no live event yet, so the panel refetches suggestions after any proposal decision and on focus (or add a board notification with ids only).
 - Verify: `npm test -- src/web/features/panel`.
 
 ### P3-35 · Command-K palette and direct command grammar (no model needed)
@@ -1452,6 +1453,7 @@ Commands, in order (all must pass):
   - Memory tab (Members and Owners): entries with source, approver and a Forget action; the 50-entry cap message; non-owners see the autonomy tab read-only or hidden.
   - Tests cover preset rewrite, custom label, remember options and role gating.
   - Carry-over from P3-18: the Anson memory tab is for Members and Owners (Viewers get 403 from GET memory), shows the 50-entry limit and the "forget one first" refusal, and shows the memory text validation messages (hidden characters, 32 invisible-character budget, needs a visible character) in plain words.
+  - Carry-over from P3-19: the Autonomy tab shows warm-up status (accepted story drafts so far, median edit ratio of the latest 20, cleared or not) and explains that an Owner reverting an accepted suggestion to ask may get a new suggestion at the next qualifying decision (accepted per REQ-AUTO-11), while a dismissal or a manual non-auto set snoozes 30 days.
 - Verify: `npm test -- src/web/features/settings/AutonomyTab`.
 
 ### P3-38 · E2E with the fake model: chat, proposals, autopilot undo, models settings, accessibility
@@ -2062,6 +2064,7 @@ Commands, in order (all must pass):
   - Capture happens inside the command transaction (rolled back with it); the hook lives under `src/server/commands` and reads nothing from retro tables; accepted-unchanged drafts record a zero ratio for warm-up statistics.
   - Integration tests: accept with edits, reject with reason, edit within and after 7 days, truncation.
   - Carry-over from P3-16 review B L6: draft_feedback uses only edits to keys that were actually applied (decision.edits and the edited flag currently also record edits to keys that `fields` excluded).
+  - Carry-over from P3-19: store the edit ratio with draft_feedback when a draft is accepted, and let warm-up read stored ratios instead of recomputing Levenshtein under the board lock.
 - Verify: `npx jest test/integration/feedback`.
 
 ### P6-04 · Similar stories (Postgres full-text) and find_similar_stories tool

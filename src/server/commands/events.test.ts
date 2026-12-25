@@ -1,5 +1,13 @@
 import { ANSON_USER_ID } from '../../shared/anson.js';
-import { assertIdsAndCounts, assertWritten, eventActorFields } from './events.js';
+import {
+  FOLLOW_UP_EVENT_TYPES,
+  WRITES_FOLLOW_UPS,
+  assertFollowUps,
+  assertIdsAndCounts,
+  assertWritten,
+  eventActorFields,
+} from './events.js';
+import type { FollowUpEvents } from './types.js';
 import { mintOnBehalfOf } from './on-behalf-of.js';
 import type { Actor } from './types.js';
 
@@ -128,5 +136,85 @@ describe('assertWritten (events a command inserted itself)', () => {
       /does not belong/,
     );
     expect(() => assertWritten('undo.run', null, [written('b1')])).toThrow(/does not belong/);
+  });
+});
+
+describe('assertFollowUps (events a decision announces)', () => {
+  const anson = {
+    type: 'anson' as const,
+    runId: 'r1',
+    trigger: { type: 'request' as const, ref: 'm' },
+    reason: 'Because',
+  };
+  const board = (id = 'b1', extra: Record<string, unknown> = {}) => ({
+    entityType: 'board' as const,
+    entityId: id,
+    type: 'board.autonomyLevelSet',
+    undoable: false,
+    payload: { after: { level: 'auto' }, extra: { viaWarmup: true, ...extra } },
+  });
+  const followUp = (over: Partial<FollowUpEvents> = {}): FollowUpEvents => ({
+    actor: anson,
+    events: [board()],
+    ...over,
+  });
+
+  it('accepts a board event of this board from Anson or the system, only from proposal.accept', () => {
+    expect([...WRITES_FOLLOW_UPS]).toEqual(['proposal.accept']);
+    expect(() => assertFollowUps('proposal.accept', 'b1', followUp())).not.toThrow();
+    expect(() =>
+      assertFollowUps('proposal.accept', 'b1', followUp({ actor: { type: 'system', job: 'x' } })),
+    ).not.toThrow();
+    expect(() => assertFollowUps('item.update', 'b1', { actor: anson, events: [] })).not.toThrow();
+  });
+
+  it('refuses any other command, however harmless the events', () => {
+    for (const name of ['proposal.reject', 'item.update', 'undo.run', 'suggestion.decide']) {
+      expect(() => assertFollowUps(name, 'b1', followUp())).toThrow(/may not return follow-up/);
+    }
+  });
+
+  it('allows only the autonomy-level event, and never an undoable one', () => {
+    expect([...FOLLOW_UP_EVENT_TYPES]).toEqual(['board.autonomyLevelSet']);
+    for (const type of ['board.memberRemoved', 'board.updated', 'board.autonomyModeSet']) {
+      expect(() =>
+        assertFollowUps('proposal.accept', 'b1', followUp({ events: [{ ...board(), type }] })),
+      ).toThrow(/not an allowed follow-up/);
+    }
+    expect(() =>
+      assertFollowUps(
+        'proposal.accept',
+        'b1',
+        followUp({ events: [{ ...board(), undoable: true }] }),
+      ),
+    ).toThrow(/not an allowed follow-up/);
+  });
+
+  it('refuses a user actor, another board, a non-board event and free text', () => {
+    const user = { type: 'user' as const, userId: 'u', instanceRole: 'user' as const };
+    expect(() => assertFollowUps('proposal.accept', 'b1', followUp({ actor: user }))).toThrow(
+      /Anson or the system/,
+    );
+    expect(() =>
+      assertFollowUps('proposal.accept', 'b1', followUp({ events: [board('b2')] })),
+    ).toThrow(/board event of this board/);
+    expect(() =>
+      assertFollowUps('proposal.accept', 'b1', {
+        actor: anson,
+        events: [{ ...board(), entityType: 'item' as const }],
+      }),
+    ).toThrow(/board event of this board/);
+    expect(() =>
+      assertFollowUps('proposal.accept', 'b1', {
+        actor: anson,
+        events: [{ ...board(), boardId: 'b2' }],
+      }),
+    ).toThrow(/another board/);
+    expect(() =>
+      assertFollowUps('proposal.accept', 'b1', {
+        actor: anson,
+        events: [board('b1', { note: 'Some free text here' })],
+      }),
+    ).toThrow(/free text/);
   });
 });

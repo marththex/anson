@@ -11,6 +11,7 @@ import { commandError } from '../../shared/errors.js';
 import type { FieldError } from '../../shared/errors.js';
 import { err, ok } from '../../shared/result.js';
 import type { Result } from '../../shared/result.js';
+import { afterProposalDecided } from '../anson/decided.js';
 import type { Tx } from '../db/tx.js';
 import type { CreatedProposal, ProposalCreator, ProposalRequest } from './anson-actor.js';
 import { applyParsed, loadChecked } from './apply.js';
@@ -320,6 +321,12 @@ export const proposalReject = defineCommand({
       `status = 'rejected', decided_by = $3, decided_at = $4, decision = $5::jsonb, updated_at = $4`,
       [ctx.actorUserId, ctx.now, JSON.stringify(decision)],
     );
+    // A rejection counts in the approval record of its action type (design 8.5).
+    await afterProposalDecided(tx, {
+      boardId: ctx.board.id,
+      now: ctx.now,
+      proposal: { ...row, status: 'rejected' },
+    });
     return ok({
       value: { proposalId: row.id, status: 'rejected' as const },
       events: [decisionEvent(row, 'rejected', { hasReason: input.reason !== undefined })],
@@ -499,6 +506,13 @@ export const proposalAccept = defineCommand({
               inserted.slice(0, 1000).map((e) => String(e.id)),
             ],
           );
+          // The proposal is accepted now: warm-up and earned autonomy read it (design 8.5). The
+          // announcement of an ended warm-up comes back for the pipeline to insert.
+          return afterProposalDecided(tx2, {
+            boardId: ctx.board.id,
+            now: ctx.now,
+            proposal: { ...row, status: 'accepted' },
+          });
         },
       },
     });

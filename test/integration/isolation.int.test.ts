@@ -46,6 +46,7 @@ interface BoardA {
   sprint2Id: string;
   eventId: number;
   proposalId: string;
+  suggestionId: string;
   memoryId: string;
   /** Strings that must not appear in any response meant for someone outside board A. */
   secrets: string[];
@@ -139,6 +140,11 @@ beforeAll(async () => {
     baseVersion: 1,
     preview: [{ field: 'title', from: 'x', to: 'alpha-confidential-title' }],
   });
+  const suggestion = await db.owner.query<{ id: string }>(
+    `insert into autonomy_suggestions (board_id, action_type, to_level, stats)
+     values ($1, 'edit_text', 'auto', '{"window":50,"approved":50,"rate":1}'::jsonb) returning id`,
+    [made.boardId],
+  );
   A = {
     key: 'ISOA',
     id: made.boardId,
@@ -153,6 +159,7 @@ beforeAll(async () => {
     sprint2Id: sprint2.sprintId,
     eventId: Number(rows[0]?.id),
     proposalId,
+    suggestionId: suggestion.rows[0]?.id ?? '',
     memoryId: memory.memoryId,
     secrets: [],
   };
@@ -165,6 +172,7 @@ beforeAll(async () => {
     A.sprintId,
     A.sprint2Id,
     A.proposalId,
+    A.suggestionId,
     A.memoryId,
     'ISOA',
     'Alpha Secret',
@@ -255,6 +263,7 @@ const INPUTS: Record<string, (a: BoardA) => unknown> = {
   'anson.resume': () => ({}),
   'proposal.accept': (a) => ({ proposalId: a.proposalId }),
   'proposal.reject': (a) => ({ proposalId: a.proposalId, reason: 'no' }),
+  'suggestion.decide': (a) => ({ suggestionId: a.suggestionId, accept: true }),
   'memory.remember': () => ({ kind: 'fact', text: 'planted' }),
   'memory.forget': (a) => ({ memoryId: a.memoryId }),
   'undo.event': (a) => ({ eventId: a.eventId }),
@@ -377,6 +386,7 @@ describe('every board read route, as a signed-in user who is not a member', () =
         'GET /api/boards/:key/sprints',
         'GET /api/boards/:key/sprints/:id',
         'GET /api/boards/:key/events',
+        'GET /api/boards/:key/suggestions',
         'GET /api/boards/:key/stream',
         'POST /api/boards/:key/commands/:name',
         'GET /api/boards/:key/invites',
@@ -460,6 +470,7 @@ describe('a member of board B', () => {
       `/api/boards/${B.key}/sprints`,
       `/api/boards/${B.key}/memory`,
       `/api/boards/${B.key}/proposals`,
+      `/api/boards/${B.key}/suggestions`,
       `/api/boards/${B.key}/events`,
       `/api/boards/${B.key}/events?itemKey=${aItem}`,
       `/api/boards/${B.key}/events?actor=${U.ma}`,

@@ -150,6 +150,10 @@ export interface RunContext extends CommandContext {
    * that is not on an item (a sprint, a comment) is not compared, because the person chose to
    * apply the proposal over what changed since. */
   skipVersionCheck?: boolean;
+  /** Set only on the child context that `suggestion.decide` builds for its `autonomy.setLevel`:
+   * the id of the suggestion being accepted. `autonomy.setLevel` refuses `viaSuggestionId`
+   * without it, so a direct call cannot claim a suggestion it does not accept. */
+  viaSuggestion?: string;
 }
 
 /** The context of a `new_board` command (`board.create`): there is no board yet. */
@@ -228,8 +232,21 @@ export interface DelegatedRun {
   onBehalfOf: OnBehalfOf;
   run: CommandRun<unknown>;
   /** Runs in the same transaction right after the events of `run` are inserted, with their ids
-   * in order (`proposal.accept` stores them on the proposal row). */
-  afterInsert?(tx: Tx, inserted: readonly InsertedEvent[]): Promise<void>;
+   * in order (`proposal.accept` stores them on the proposal row). It may return events that
+   * follow from the decision itself (`FollowUpEvents`); the pipeline inserts them last. */
+  afterInsert?(tx: Tx, inserted: readonly InsertedEvent[]): Promise<FollowUpEvents | void>;
+}
+
+/**
+ * Events that the code itself writes as a consequence of a decision, in the decision's
+ * transaction and under the board lock (P3-19: the announcement that drafting warm-up is over).
+ * The pipeline inserts them after the command's own events, with this actor (Anson with the run of
+ * the proposal, or the system) and no approver, and notifies for them like any other event.
+ */
+export interface FollowUpEvents {
+  /** `anson` or `system`, never a user. */
+  actor: Actor;
+  events: NewEvent[];
 }
 
 export interface CommandRun<O> {

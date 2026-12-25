@@ -4,6 +4,7 @@ import type {
   Actor,
   BoardNotification,
   ControlNotification,
+  FollowUpEvents,
   NewEvent,
   OnBehalfOf,
 } from './types.js';
@@ -217,6 +218,45 @@ export function assertWritten(
   }
   if (boardId === null || written.some((w) => w.boardId !== boardId)) {
     throw new Error(`${commandName}: a written event does not belong to the command's board`);
+  }
+}
+
+/** The commands whose delegated run may return follow-up events (`FollowUpEvents`): the decision of
+ * a proposal announces what it set in motion (P3-19: the end of drafting warm-up). */
+export const WRITES_FOLLOW_UPS: ReadonlySet<string> = new Set(['proposal.accept']);
+/** The event types a follow-up may be (not undoable: nothing reverses them). */
+export const FOLLOW_UP_EVENT_TYPES: ReadonlySet<string> = new Set(['board.autonomyLevelSet']);
+
+/**
+ * Checks follow-up events before the pipeline inserts them, like `assertWritten` for `written`:
+ * only a command on the list above may return any; the actor is Anson or the system, never a user;
+ * every event is a `board` event about this board, of an allow-listed type and not undoable (`entityId` is the board id, a named `boardId`
+ * is this board) and its payload holds ids, enums and counts only. A violation is a bug: it
+ * throws and the transaction rolls back.
+ */
+export function assertFollowUps(
+  commandName: string,
+  boardId: string,
+  followUp: FollowUpEvents,
+): void {
+  if (followUp.events.length === 0) return;
+  if (!WRITES_FOLLOW_UPS.has(commandName)) {
+    throw new Error(`${commandName}: this command may not return follow-up events`);
+  }
+  if (followUp.actor.type !== 'anson' && followUp.actor.type !== 'system') {
+    throw new Error(`${commandName}: follow-up events are written by Anson or the system`);
+  }
+  for (const ev of followUp.events) {
+    if (ev.entityType !== 'board' || ev.entityId !== boardId) {
+      throw new Error(`${commandName}: a follow-up event must be a board event of this board`);
+    }
+    if (!FOLLOW_UP_EVENT_TYPES.has(ev.type) || ev.undoable) {
+      throw new Error(`${commandName}: ${ev.type} is not an allowed follow-up event`);
+    }
+    if (ev.boardId !== undefined && ev.boardId !== boardId) {
+      throw new Error(`${commandName}: a follow-up event names another board`);
+    }
+    assertIdsAndCounts(ev.payload ?? {});
   }
 }
 

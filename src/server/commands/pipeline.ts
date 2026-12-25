@@ -24,6 +24,7 @@ import { scrubError } from './constraints.js';
 import { loadBoardContext, lockBoardByKey, poolQueryable } from './context.js';
 import type { Principal } from './context.js';
 import {
+  assertFollowUps,
   assertWritten,
   eventActorFields,
   insertEvents,
@@ -227,6 +228,8 @@ async function transaction(
       approver: null,
       // Only the child context of `proposal.accept` may skip the version check.
       skipVersionCheck: false,
+      // Only `suggestion.decide` makes a child context with one.
+      viaSuggestion: undefined,
     };
     if (isAnsonRun(rc) && isDirectAnson(rc)) {
       // Anson's own call (not one a person approved): permission, the per-run budget, load and
@@ -290,8 +293,20 @@ async function transaction(
       events: delegated.run.events,
     });
     if (delegated.actor.type === 'anson') await markAnsonEvents(tx, stored);
-    await delegated.afterInsert?.(tx, stored);
+    const followUp = await delegated.afterInsert?.(tx, stored);
     inserted.push(...stored);
+    if (followUp !== undefined && followUp.events.length > 0) {
+      assertFollowUps(def.name, board.id, followUp);
+      const followed = await insertEvents(tx, {
+        boardId: board.id,
+        commandId,
+        now,
+        actor: eventActorFields(followUp.actor),
+        events: followUp.events,
+      });
+      if (followUp.actor.type === 'anson') await markAnsonEvents(tx, followed);
+      inserted.push(...followed);
+    }
     notifications.push(...(delegated.run.notifications ?? []));
     control.push(...(delegated.run.control ?? []));
     audits.push(...auditRows(delegated.run));

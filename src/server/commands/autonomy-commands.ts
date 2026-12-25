@@ -11,6 +11,8 @@ import {
   autonomySetModeInput,
   budgetSetInput,
 } from '../../shared/commands/autonomy.js';
+import { snoozeEnd } from '../anson/earned.js';
+import { settleOpenSuggestion } from './suggestion-store.js';
 import { commandError } from '../../shared/errors.js';
 import { err, ok } from '../../shared/result.js';
 import type { Result } from '../../shared/result.js';
@@ -100,10 +102,30 @@ export async function writeAutonomyPreset(
   );
 }
 
+/** Writes one cell of the matrix (insert or overwrite). `updatedBy` is the person who chose it, or
+ * null when the code moved it by rule (warm-up, P3-19), like a preset. */
+export async function upsertAutonomyLevel(
+  tx: Tx,
+  boardId: string,
+  actionType: AutonomyActionType,
+  level: AutonomyLevel,
+  updatedBy: string | null,
+  now: Date,
+): Promise<void> {
+  await tx.query(
+    `INSERT INTO autonomy_settings (board_id, action_type, level, updated_by, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $5)
+     ON CONFLICT (board_id, action_type)
+     DO UPDATE SET level = EXCLUDED.level, updated_by = EXCLUDED.updated_by,
+                   updated_at = EXCLUDED.updated_at`,
+    [boardId, actionType, level, updatedBy, now],
+  );
+}
+
 /** Writes one `board_state` switch. The row normally exists (created with the board); the upsert
  * covers a board that predates it. `anson_paused` and `drafting_warmup` are separate statements
  * so each leaves the other column as it is. */
-async function setBoardStateFlag(
+export async function setBoardStateFlag(
   tx: Tx,
   boardId: string,
   column: 'anson_paused' | 'drafting_warmup',
@@ -132,6 +154,25 @@ export const autonomySetMode = defineCommand({
   async run(tx, ctx, input, state) {
     const matrix = autonomyPreset(input.mode, { warmupDone: !state.board.draftingWarmup });
     await writeAutonomyPreset(tx, ctx.board.id, matrix, ctx.now);
+    // The preset is the Owner's choice for every cell it changes: the open suggestion of such a
+    // cell is settled like a hand edit of it (accepted when it is now `auto`, else dismissed with
+    // the snooze). A cell the preset leaves as it is keeps its open suggestion.
+    const open = await tx.query<{ action_type: string }>(
+      "SELECT DISTINCT action_type FROM autonomy_suggestions WHERE board_id = $1 AND status = 'open'",
+      [ctx.board.id],
+    );
+    for (const { action_type } of open) {
+      if (!isActionType(action_type)) continue;
+      if ((state.settings[action_type] ?? 'ask') === matrix[action_type]) continue;
+      await settleOpenSuggestion(tx, {
+        boardId: ctx.board.id,
+        actionType: action_type,
+        level: matrix[action_type],
+        decidedBy: ctx.actorUserId,
+        now: ctx.now,
+        snoozeUntil: snoozeEnd(ctx.now),
+      });
+    }
     await tx.query('UPDATE boards SET autonomy_mode = $2, autonomy_custom = false WHERE id = $1', [
       ctx.board.id,
       input.mode,
@@ -167,7 +208,8 @@ interface LevelState {
   rowExists: boolean;
 }
 
-/** `autonomy.setLevel`: the Owner edits one cell. The board turns custom and keeps its mode label
+/** `autonomy.setLevel`: the Owner edits one cell. A changed cell also settles the open suggestion for
+ * its type (see `run`). The board turns custom and keeps its mode label
  * (REQ-AUTO-01#2). Setting `draft_story` explicitly ends warm-up (design 8.2 rule 3). Setting the
  * level a cell already has changes nothing, unless it ends warm-up. `remember` cannot be `auto`
  * (the input schema, the database check and the audit schema all refuse it). */
@@ -179,6 +221,20 @@ export const autonomySetLevel = defineCommand({
   async load(tx, ctx, input): Promise<Result<LevelState>> {
     const autonomy = await loadAutonomyState(tx, ctx.board.id);
     if (input.viaSuggestionId !== undefined) {
+      // Only `suggestion.decide` accepts a suggestion; its child context names the suggestion. A
+      // direct call must not claim one in its event and audit row (it would stay open).
+      if (ctx.viaSuggestion !== input.viaSuggestionId) {
+        return err(
+          commandError('validation_failed', 'Invalid input.', {
+            fields: [
+              {
+                path: 'viaSuggestionId',
+                message: 'is set only by accepting a suggestion (suggestion.decide)',
+              },
+            ],
+          }),
+        );
+      }
       // The suggestion must belong to this board and to this action type (REQ-BRD-07).
       const found = await tx.query(
         `SELECT 1 FROM autonomy_suggestions WHERE board_id = $1 AND id = $2 AND action_type = $3`,
@@ -205,13 +261,13 @@ export const autonomySetLevel = defineCommand({
         events: [],
       });
     }
-    await tx.query(
-      `INSERT INTO autonomy_settings (board_id, action_type, level, updated_by, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $5)
-       ON CONFLICT (board_id, action_type)
-       DO UPDATE SET level = EXCLUDED.level, updated_by = EXCLUDED.updated_by,
-                     updated_at = EXCLUDED.updated_at`,
-      [ctx.board.id, input.actionType, input.level, ctx.actorUserId, ctx.now],
+    await upsertAutonomyLevel(
+      tx,
+      ctx.board.id,
+      input.actionType,
+      input.level,
+      ctx.actorUserId,
+      ctx.now,
     );
     // Only a changed cell turns the board custom; ending warm-up alone does not edit the matrix.
     const changedCell = !rowExists || from !== input.level;
@@ -220,6 +276,20 @@ export const autonomySetLevel = defineCommand({
     }
     if (endsWarmup) {
       await setBoardStateFlag(tx, ctx.board.id, 'drafting_warmup', false, ctx.now);
+    }
+    // An open suggestion for this type is settled by the Owner's own choice (P3-19): accepted when
+    // the cell is now `auto`, otherwise dismissed with the usual 30-day snooze (they said no). The
+    // one this call comes from (`viaSuggestionId`) is left to `suggestion.decide`, which marks it.
+    if (changedCell) {
+      await settleOpenSuggestion(tx, {
+        boardId: ctx.board.id,
+        actionType: input.actionType,
+        level: input.level,
+        decidedBy: ctx.actorUserId,
+        now: ctx.now,
+        snoozeUntil: snoozeEnd(ctx.now),
+        ...(input.viaSuggestionId === undefined ? {} : { exceptId: input.viaSuggestionId }),
+      });
     }
     const extra: Record<string, unknown> = {
       actionType: input.actionType,
