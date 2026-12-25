@@ -7,6 +7,7 @@ import {
 import { commandError } from '../../shared/errors.js';
 import type { AuthService } from '../auth/hook.js';
 import { poolQueryable } from '../commands/context.js';
+import { canReadMemory } from '../domain/memory.js';
 import {
   acceptBatch,
   listProposals,
@@ -53,6 +54,8 @@ export function registerProposalRoutes(app: FastifyInstance, auth: AuthService):
     const items = await withSnapshot(auth.pool, (snapshot) =>
       listProposals(snapshot, board.id, {
         limit: q.limit,
+        // A Viewer may not read Anson's memory, so a memory proposal's text is left out for them.
+        hideMemoryText: !canReadMemory(board.role),
         ...(q.status === undefined ? {} : { status: q.status }),
       }),
     );

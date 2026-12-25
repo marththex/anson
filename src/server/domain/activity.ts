@@ -14,6 +14,8 @@
  */
 import { z } from 'zod';
 import type { Queryable } from '../commands/context.js';
+import type { BoardRoleName } from '../commands/types.js';
+import { canReadMemory } from './memory.js';
 import { EVENT_JOINS, EVENT_SELECT, mapEvent } from './queries.js';
 import type { EventEntry, EventRow } from './queries.js';
 import { undoneSql } from './undone.js';
@@ -81,7 +83,7 @@ export function runFlags(
  */
 export async function listActivity(
   db: Queryable,
-  board: { id: string },
+  board: { id: string; role: BoardRoleName },
   page: { limit: number; before?: ActivityCursor },
 ): Promise<{ items: ActivityRun[]; next: ActivityCursor | null }> {
   const params: unknown[] = [board.id];
@@ -131,7 +133,7 @@ export async function listActivity(
   );
   const byRun = new Map<string, EventEntry[]>();
   for (const row of eventRows) {
-    const entry = mapEvent(row, false);
+    const entry = mapEvent(row, false, canReadMemory(board.role));
     if (entry.runId === null) continue;
     const list = byRun.get(entry.runId) ?? [];
     list.push(entry);

@@ -12,6 +12,7 @@ import { itemArchive, itemUnarchive } from './item-archive.js';
 import { itemMove, itemRank, itemSetSprint } from './item-moves.js';
 import { itemAssign, itemCreate, itemToggleCriterion, itemUpdate } from './items.js';
 import { itemLink, itemUnlink } from './links.js';
+import { memoryForget, memoryRemember } from './memory.js';
 import { memberAdd, memberRemove, memberSetRole } from './members.js';
 import { proposalAccept, proposalCreate, proposalExpire, proposalReject } from './proposals.js';
 import { rankRebalance } from './rebalance.js';
@@ -63,6 +64,8 @@ export const COMMAND_DEFINITIONS: readonly AnyCommandDef[] = [
   budgetSet,
   ansonPause,
   ansonResume,
+  memoryRemember,
+  memoryForget,
   proposalCreate,
   proposalAccept,
   proposalReject,

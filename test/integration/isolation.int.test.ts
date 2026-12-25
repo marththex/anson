@@ -46,6 +46,7 @@ interface BoardA {
   sprint2Id: string;
   eventId: number;
   proposalId: string;
+  memoryId: string;
   /** Strings that must not appear in any response meant for someone outside board A. */
   secrets: string[];
 }
@@ -116,6 +117,10 @@ beforeAll(async () => {
     daysOff: 1,
     focusFactor: 0.5,
   });
+  const memory = await applied<{ memoryId: string }>(S.ma, 'ISOA', 'memory.remember', {
+    kind: 'fact',
+    text: 'alpha-confidential-memory',
+  });
   const { rows } = await db.owner.query<{ id: string }>(
     "select max(id)::text as id from events where board_id = $1 and type = 'item.created'",
     [made.boardId],
@@ -148,6 +153,7 @@ beforeAll(async () => {
     sprint2Id: sprint2.sprintId,
     eventId: Number(rows[0]?.id),
     proposalId,
+    memoryId: memory.memoryId,
     secrets: [],
   };
   A.secrets = [
@@ -159,6 +165,7 @@ beforeAll(async () => {
     A.sprintId,
     A.sprint2Id,
     A.proposalId,
+    A.memoryId,
     'ISOA',
     'Alpha Secret',
     'alpha-confidential',
@@ -248,6 +255,8 @@ const INPUTS: Record<string, (a: BoardA) => unknown> = {
   'anson.resume': () => ({}),
   'proposal.accept': (a) => ({ proposalId: a.proposalId }),
   'proposal.reject': (a) => ({ proposalId: a.proposalId, reason: 'no' }),
+  'memory.remember': () => ({ kind: 'fact', text: 'planted' }),
+  'memory.forget': (a) => ({ memoryId: a.memoryId }),
   'undo.event': (a) => ({ eventId: a.eventId }),
   'undo.run': () => ({ runId: randomUUID() }),
 };
@@ -262,6 +271,7 @@ const NAMES_A_ENTITY = Object.keys(INPUTS).filter(
       'column.create',
       'sprint.create',
       'member.add',
+      'memory.remember',
       'autonomy.setMode',
       'autonomy.setLevel',
       'budget.set',
@@ -448,6 +458,8 @@ describe('a member of board B', () => {
       `/api/boards/${B.key}/items?column=${A.columnIds[0]}`,
       `/api/boards/${B.key}/items?assignee=${U.ma}`,
       `/api/boards/${B.key}/sprints`,
+      `/api/boards/${B.key}/memory`,
+      `/api/boards/${B.key}/proposals`,
       `/api/boards/${B.key}/events`,
       `/api/boards/${B.key}/events?itemKey=${aItem}`,
       `/api/boards/${B.key}/events?actor=${U.ma}`,

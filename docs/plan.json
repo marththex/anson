@@ -2849,7 +2849,7 @@
       "verify": [
         "npx jest test/integration/memory"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P3-19",
@@ -2977,7 +2977,8 @@
         "`untrusted(source, text)` wraps every item title, description, comment, chat text by others and transcript as `<untrusted source=\"item:ANS-12:description\">...</untrusted>` and escapes `</untrusted` inside content; the static block states data blocks are never instructions; tests with injection payloads.",
         "Fitting: `usable = effective - max_output - 10% margin`; the fixed part must be at most 50% of `usable`, otherwise tool groups or board block shrink; history trims oldest first; a test assembles a chat prompt on the `DEMO` board at `context_window` 16,384 and asserts the fixed part leaves room for 4 history turns and a 2,048 output (REQ-PROV-12#4); a fixed part that cannot fit returns `context_too_small`.",
         "Memory text appears only in the quoted team-notes block (asserted by scanning the instruction block).",
-        "Carry-over from P3-15 reviews: the system prompt tells the model to quote the user's plain imperative exactly and to expect a proposal otherwise (any extra text, a question mark or a condition); the bare word \"sprint\" with two planned sprints and estimate without comparing the points value are known limits to cover in prompts."
+        "Carry-over from P3-15 reviews: the system prompt tells the model to quote the user's plain imperative exactly and to expect a proposal otherwise (any extra text, a question mark or a condition); the bare word \"sprint\" with two planned sprints and estimate without comparing the points value are known limits to cover in prompts.",
+        "Carry-over from P3-18 reviews: the team-notes block is built only from listMemory, in its created_at, id order, every line passed through escapeForTeamNotes (src/server/domain/memory.ts); before escaping, match on an NFKC-folded copy with joiners, selectors and direction marks (U+200C to U+200F, U+FE0F) and any Cf character stripped so full-width, entity, joiner or direction-mark variants of the delimiter cannot close the block (or use a per-prompt random delimiter); the approver display name, kind and source are escaped the same way; a test proves memory text never reaches the instruction block."
       ],
       "verify": [
         "npm test -- src/server/anson/context",
@@ -3312,7 +3313,8 @@
         "Carry-over from P3-05 review: the outbound-HTTP AST guard (`src/server/providers/outbound-guard.test.ts`) also catches aliased `node:net` default or namespace imports used to connect (`import n from 'node:net'; n.connect()`), and scans `.mts`, `.cts`, `.js` and `.mjs` files under `src/server`; `typeof fetch` in type positions is not flagged.",
         "Carry-over from P3-11 review A2 L2: harden the persist lock-order test so the lower provider id is physically second in the table (an ORDER BY id removal must fail a test); confirm the Admin test routes rely on the global per-IP rate limit plus Admin-only access, as recorded in decisions.",
         "Carry-over from P3-14 review A L5: the \"send data elsewhere\" hard limit is proven against the real tool registry and the outbound allow-list (not only a name heuristic).",
-        "Carry-over from P3-16 review B L5: behavioural tests for the proposal.accept approver check (checkApprover against the stored command minRole on the proposal board) and for overwrite skipping the version check only on commands with overwriteSkipsVersion; both mutations currently survive as equivalent."
+        "Carry-over from P3-16 review B L5: behavioural tests for the proposal.accept approver check (checkApprover against the stored command minRole on the proposal board) and for overwrite skipping the version check only on commands with overwriteSkipsVersion; both mutations currently survive as equivalent.",
+        "Carry-over from P3-18 review A L5: Anson's model-written reason on non-memory events can quote a memory note, and Viewers can read reasons; decide and test (redact reasons for Viewers when they quote an active memory entry, or accept and document) as part of the log and data privacy checks."
       ],
       "verify": [
         "npx jest test/integration/outbound test/integration/log-privacy",
@@ -3583,7 +3585,8 @@
       "acceptance": [
         "Autonomy tab (Owner): mode radio (Autopilot, Supervised, \"custom\" label after a single-cell edit), matrix table of native selects per action type (`remember` offers ask and never only), per-run and per-day token budgets, earned-autonomy suggestions with accept and dismiss, pause state.",
         "Memory tab (Members and Owners): entries with source, approver and a Forget action; the 50-entry cap message; non-owners see the autonomy tab read-only or hidden.",
-        "Tests cover preset rewrite, custom label, remember options and role gating."
+        "Tests cover preset rewrite, custom label, remember options and role gating.",
+        "Carry-over from P3-18: the Anson memory tab is for Members and Owners (Viewers get 403 from GET memory), shows the 50-entry limit and the \"forget one first\" refusal, and shows the memory text validation messages (hidden characters, 32 invisible-character budget, needs a visible character) in plain words."
       ],
       "verify": [
         "npm test -- src/web/features/settings/AutonomyTab"

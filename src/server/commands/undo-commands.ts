@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ANSON_USER_ID } from '../../shared/anson.js';
 import { Id, ItemRef } from '../../shared/commands/common.js';
+import { MEMORY_MAX_ACTIVE } from '../../shared/commands/memory.js';
 import { ok } from '../../shared/result.js';
 import type { Result } from '../../shared/result.js';
 import type { Tx } from '../db/tx.js';
@@ -10,6 +11,8 @@ import { defineCommand } from './define.js';
 import { loadComment, updateComment } from './comments.js';
 import type { CommentRecord } from './comments.js';
 import { loadFamily, unarchiveFamily } from './item-archive.js';
+import { activeDuplicate, activeMemoryCount, archiveMemory, loadMemoryEntry } from './memory.js';
+import type { MemoryRecord } from './memory.js';
 import { itemVersion, loadItems, touch } from './items.js';
 import type { ItemRecord } from './items.js';
 import { itemSnap } from './snap.js';
@@ -735,12 +738,105 @@ export const undoCompleteRevert = defineCommand({
   },
 });
 
+// ---------------------------------------------------------------------------------------------
+// Anson memory
+// ---------------------------------------------------------------------------------------------
+
+const memoryInput = z.strictObject({ memoryId: Id });
+
+async function loadMemoryForUndo(
+  tx: Tx,
+  ctx: RunContext,
+  memoryId: string,
+): Promise<Result<{ entry: MemoryRecord }>> {
+  const entry = await loadMemoryEntry(tx, ctx.board.id, memoryId);
+  return entry === null ? undoConflict('The memory note no longer exists.') : ok({ entry });
+}
+
+/** Forgets an entry (the undo of `memory.added` and of `memory.unarchived`). Any member may: a
+ * person must be able to reverse what Anson's accepted proposal added, and any member may forget. */
+export const undoMemoryArchive = defineCommand({
+  name: 'undo.memoryArchive',
+  input: memoryInput,
+  minRole: 'member',
+  versionOf: null,
+  load: (tx, ctx, input) => loadMemoryForUndo(tx, ctx, input.memoryId),
+  async run(tx, ctx, _input, { entry }) {
+    const version = await archiveMemory(tx, ctx.board.id, entry.id, ctx.now);
+    if (version === null) return undoConflict('This note was forgotten already.');
+    return ok({
+      value: { memoryId: entry.id, version },
+      events: [
+        {
+          entityType: 'memory',
+          entityId: entry.id,
+          entityVersion: version,
+          type: 'memory.archived',
+          undoable: true,
+          payload: {
+            before: { archived: false },
+            after: { archived: true },
+            extra: { kind: entry.kind },
+          },
+        },
+      ],
+    });
+  },
+});
+
+/** Brings a forgotten entry back (the undo of `memory.archived`), while the board has room (the
+ * cap of 50 holds here too) and no active entry has the same text. */
+export const undoMemoryRestore = defineCommand({
+  name: 'undo.memoryRestore',
+  input: memoryInput,
+  minRole: 'member',
+  versionOf: null,
+  load: (tx, ctx, input) => loadMemoryForUndo(tx, ctx, input.memoryId),
+  async run(tx, ctx, _input, { entry }) {
+    if (!entry.archived) return undoConflict('This note is not forgotten any more.');
+    if ((await activeMemoryCount(tx, ctx.board.id)) >= MEMORY_MAX_ACTIVE) {
+      return undoConflict(
+        `Anson's memory is full (${MEMORY_MAX_ACTIVE} notes). Forget one first, then undo this.`,
+      );
+    }
+    if ((await activeDuplicate(tx, ctx.board.id, entry.text, entry.id)) !== null) {
+      return undoConflict('The same note was added again, so this one stays forgotten.');
+    }
+    const rows = await tx.query<{ version: number }>(
+      `UPDATE anson_memory SET archived_at = NULL, version = version + 1
+        WHERE board_id = $1 AND id = $2 AND archived_at IS NOT NULL RETURNING version`,
+      [ctx.board.id, entry.id],
+    );
+    const version = rows[0]?.version;
+    if (version === undefined) throw new Error('memory restore returned no row');
+    return ok({
+      value: { memoryId: entry.id, version },
+      events: [
+        {
+          entityType: 'memory',
+          entityId: entry.id,
+          entityVersion: version,
+          type: 'memory.unarchived',
+          undoable: true,
+          payload: {
+            before: { archived: true },
+            after: { archived: false },
+            extra: { kind: entry.kind },
+          },
+        },
+      ],
+    });
+  },
+});
+
 /** Every internal-only inverse, by the name the plans use. Never registered as a public command. */
 export const INTERNAL_UNDO_COMMANDS = [
   undoItemUnarchive,
   undoCommentArchive,
   undoCommentRestore,
   undoCommentEdit,
+  undoMemoryArchive,
+  undoMemoryRestore,
   undoSprintArchive,
   undoSprintRestore,
   undoCapacityRestore,

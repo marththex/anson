@@ -58,6 +58,23 @@ export interface ProposalListOptions {
   limit: number;
   /** The registry that knows the stored commands' change keys (the production one by default). */
   registry?: CommandRegistry;
+  /** True for a reader who may not see Anson's memory (a Viewer): the text of a memory proposal
+   * (its input, preview, edits, final input and Anson's reason, which may quote it) is left out,
+   * so the proposal list is no way round the Members-and-Owners rule of the memory list. */
+  hideMemoryText?: boolean;
+}
+
+/** A proposal about Anson memory without the note's text, for a reader who may not see memory. */
+export function withoutMemoryText(view: ProposalView): ProposalView {
+  if (!view.commandName.startsWith('memory.')) return view;
+  return {
+    ...view,
+    input: {},
+    preview: [],
+    reason: '',
+    decision: null,
+    finalInput: view.finalInput === null ? null : {},
+  };
 }
 
 /**
@@ -125,7 +142,7 @@ export async function listProposals(
             changeValues: changeValuesOf(registry.get(p.commandName)?.changeKeys ?? null, p.input),
           })
         : null;
-    out.push({
+    const view: ProposalView = {
       id: p.id,
       proposedBy: p.proposedBy,
       commandName: p.commandName,
@@ -148,7 +165,8 @@ export async function listProposals(
       resultEventIds: p.resultEventIds,
       createdAt: p.createdAt.toISOString(),
       conflict,
-    });
+    };
+    out.push(options.hideMemoryText === true ? withoutMemoryText(view) : view);
   }
   return out;
 }

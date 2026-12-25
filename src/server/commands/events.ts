@@ -97,9 +97,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** An enum-like code such as `went_well`: lower-case words and underscores, short. */
 const CODE = /^[a-z]+(_[a-z]+)*$/;
 
-/** Entity types whose events hold ids and counts only (design 4.4, AGENTS.md privacy rules). Other
+/** Entity types whose events hold ids and counts only (design 4.4, AGENTS.md privacy rules; memory
+ * events too, P3-18: the note lives in `anson_memory` only). Other
  * entity types keep their before and after values: item and comment events need them for undo. */
-const IDS_AND_COUNTS_ONLY: ReadonlySet<string> = new Set(['retro']);
+const IDS_AND_COUNTS_ONLY: ReadonlySet<string> = new Set(['retro', 'memory']);
 
 /**
  * Rejects free text in a payload: a string must be a uuid or an enum-like code of at most 32

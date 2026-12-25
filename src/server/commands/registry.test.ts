@@ -127,7 +127,7 @@ describe('command registry', () => {
       });
       expect(GOLDEN_ANSON_ALLOWED).not.toContain(name);
     }
-    // The internal inverses (cascade unarchive, comment unarchive, edit replay, sprint archive,
+    // The internal inverses (cascade unarchive, comment unarchive, edit replay, memory forget and restore, sprint archive,
     // capacity restore, start and completion reverts) are not commands: no route, user or Anson tool can name them.
     expect(INTERNAL_UNDO_COMMANDS.map((d) => d.name).sort()).toEqual([
       'undo.capacityRestore',
@@ -136,6 +136,8 @@ describe('command registry', () => {
       'undo.commentRestore',
       'undo.completeRevert',
       'undo.itemUnarchive',
+      'undo.memoryArchive',
+      'undo.memoryRestore',
       'undo.sprintArchive',
       'undo.sprintRestore',
       'undo.startRevert',

@@ -96,6 +96,13 @@ export function summarize(
     const title = typeof input.title === 'string' ? input.title : '';
     return `Create ${type}: ${title}`.slice(0, 1000);
   }
+  // Memory text is data a person reads in the preview, never in the one-line summary: the summary
+  // goes wherever proposals are listed, and a note could be mistaken for a sentence of Anson's.
+  if (commandName === 'memory.remember' && isRecord(input)) {
+    const kind = typeof input.kind === 'string' ? input.kind.replace(/_/g, ' ') : 'note';
+    return `Remember a ${kind}`.slice(0, 1000);
+  }
+  if (commandName === 'memory.forget') return 'Forget a note from Anson memory';
   const verb = VERBS[commandName] ?? commandName;
   const fields = preview.map((d) => d.field).join(', ');
   return `${verb}${target === null ? '' : ` ${target.itemKey}`}${fields === '' ? '' : `: ${fields}`}`

@@ -10,6 +10,8 @@
 import { z } from 'zod';
 import { DEFAULT_FOCUS_FACTOR } from '../../shared/commands/sprints.js';
 import type { Queryable } from '../commands/context.js';
+import type { BoardRoleName } from '../commands/types.js';
+import { MEMORY_EVENT_SQL, canReadMemory } from './memory.js';
 import {
   countWorkingDays,
   countsAsCompleted,
@@ -522,6 +524,8 @@ export interface EventRow {
   undoable: boolean;
   undone: boolean;
   changed_fields: string[];
+  /** The event is about Anson memory (see `MEMORY_EVENT_SQL`). */
+  memory_related: boolean;
   payload: unknown;
 }
 
@@ -566,6 +570,7 @@ export const EVENT_SELECT = `
   e.approved_by::text AS approved_by, e.trigger_type, e.trigger_ref, e.reason,
   e.run_id::text AS run_id, e.command_id::text AS command_id, e.undo_of::text AS undo_of,
   e.undoable,
+  ${MEMORY_EVENT_SQL('e')} AS memory_related,
   ${undoneSql('e')} AS undone,
   ARRAY(
     SELECT k FROM jsonb_object_keys(
@@ -587,7 +592,13 @@ function objectOf(value: unknown): Record<string, unknown> {
     : {};
 }
 
-export function mapEvent(r: EventRow, withChanges: boolean): EventEntry {
+/**
+ * The one place an event row becomes an API entry. `canSeeMemory` is whether the reader may read
+ * Anson memory (`canReadMemory`): when not, the `reason` of an event about memory is left out,
+ * because Anson's one-line reason may quote the note. Every read path that returns events (the
+ * board feed, the item history, the activity feed) maps through here, so none can forget it.
+ */
+export function mapEvent(r: EventRow, withChanges: boolean, canSeeMemory: boolean): EventEntry {
   const entry: EventEntry = {
     id: Number(r.id),
     occurredAt: r.occurred_at.toISOString(),
@@ -601,7 +612,7 @@ export function mapEvent(r: EventRow, withChanges: boolean): EventEntry {
     actor: { type: r.actor_type, id: r.actor_id, displayName: r.actor_name },
     approvedBy: r.approved_by,
     trigger: r.trigger_type === null ? null : { type: r.trigger_type, ref: r.trigger_ref },
-    reason: r.reason,
+    reason: r.memory_related && !canSeeMemory ? null : r.reason,
     runId: r.run_id,
     commandId: r.command_id,
     undoOf: r.undo_of === null ? null : Number(r.undo_of),
@@ -645,7 +656,7 @@ const ACTOR_TYPES = new Set(['user', 'anson', 'system']);
  * only the names of the fields (the feed stays small however long a description edit was). */
 export async function listEvents(
   db: Queryable,
-  board: { id: string },
+  board: { id: string; role: BoardRoleName },
   filters: EventFilters,
   page: { limit: number; before?: EventCursor },
   withChanges: boolean,
@@ -677,7 +688,7 @@ export async function listEvents(
   const shown = more ? rows.slice(0, page.limit) : rows;
   const last = shown.at(-1);
   return {
-    items: shown.map((r) => mapEvent(r, withChanges)),
+    items: shown.map((r) => mapEvent(r, withChanges, canReadMemory(board.role))),
     next: more && last !== undefined ? { id: Number(last.id) } : null,
   };
 }

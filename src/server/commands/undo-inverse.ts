@@ -615,6 +615,11 @@ function commentStep(command: string, ev: StoredEvent, extra: Rec = {}): Result<
   return plan([{ command, input: { commentId: ev.entityId, ...extra } }]);
 }
 
+function memoryStep(command: string, ev: StoredEvent): Result<UndoPlan> {
+  if (ev.entityId === null) return undoConflict('The memory note no longer exists.');
+  return plan([{ command, input: { memoryId: ev.entityId } }]);
+}
+
 export const SPRINT_UPDATE_FIELDS = ['name', 'goal', 'startDate', 'endDate', 'notes'] as const;
 
 /** `sprint.created`: take the planned sprint's items out, then archive it. */
@@ -760,6 +765,11 @@ export async function planUndo(
       return commentStep('undo.commentRestore', ev);
     case 'comment.unarchived':
       return commentStep('undo.commentArchive', ev);
+    case 'memory.added':
+    case 'memory.unarchived':
+      return memoryStep('undo.memoryArchive', ev);
+    case 'memory.archived':
+      return memoryStep('undo.memoryRestore', ev);
     case 'sprint.created':
       return undoSprintCreated(tx, ctx, ev);
     case 'sprint.updated':
