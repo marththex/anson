@@ -16,11 +16,12 @@
  *
  * Nothing here logs a prompt, a brief or a reply.
  */
-import { ExtractedTasks, StoryDraft, SummaryText } from '../../../shared/anson/schemas.js';
+import { StoryDraft, SummaryText } from '../../../shared/anson/schemas.js';
 import { findItemId, findLiveItemBrief } from '../../domain/queries.js';
 import { untrusted } from '../untrusted.js';
 import { SUBTASK_DATA_RULE, runSubtask } from '../tasks/writer.js';
 import type { SubtaskDeps, SubtaskFailure } from '../tasks/writer.js';
+import { extractTasksSpec } from '../tasks/triage-text.js';
 import type { ToolOutcome } from '../run-types.js';
 import type { ToolHandlers } from './index.js';
 import { systemText, userText } from './exec.js';
@@ -29,10 +30,6 @@ import { fail } from './write-common.js';
 
 const DRAFT_SYSTEM = `You are the writer of a scrum team's board. Draft one user story from the brief.
 Return a JSON object with: title (at most 200 characters, short and concrete), description (what and why, in plain sentences), criteria (3 to 8 testable acceptance criteria, one sentence each), points (a story point estimate from 0, 0.5, 1, 2, 3, 5, 8, 13, 21, 40) and labels (0 to 10 short labels).
-${SUBTASK_DATA_RULE}`;
-
-const EXTRACT_SYSTEM = `You pull the tasks out of pasted notes or a transcript for a scrum team's board.
-Return a JSON object {"tasks": [...]}. Each task has a title (an action, at most 200 characters) and may have notes, assigneeHint (a name or role the text mentions, never a guess) and dueHint (a date or phrase the text mentions, as written). Leave a field out when the text does not say. Do not invent tasks; an empty list is a valid answer.
 ${SUBTASK_DATA_RULE}`;
 
 const SUMMARY_SYSTEM = `You write a short Markdown summary for a scrum team from the facts you are given, and only from them.
@@ -90,13 +87,7 @@ export function createSubtaskHandlers(deps: SubtaskDeps): ToolHandlers {
     }),
 
     extract_tasks: reading<'extract_tasks'>(async (args, _reader, ctx) => {
-      const made = await runSubtask(ctx, deps, {
-        name: 'extract_tasks',
-        tier: 'triage',
-        system: EXTRACT_SYSTEM,
-        input: `Text:\n${untrusted('pasted_text', args.text)}`,
-        schema: { name: 'ExtractedTasks', schema: ExtractedTasks },
-      });
+      const made = await runSubtask(ctx, deps, extractTasksSpec(args.text));
       if (!made.ok) return failed(made.error);
       const source = 'subtask:extract_tasks';
       return {

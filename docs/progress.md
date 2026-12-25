@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-28 — Drafting tasks: clarifying questions, draft fallback, epic breakdown, text extraction
-- Last updated: 2026-12-25 (tasks done: 82/162)
+- Current task: P3-29 — Interview task for wizard step 5 (project interview, proposals only)
+- Last updated: 2026-12-25 (tasks done: 83/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

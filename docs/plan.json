@@ -3263,7 +3263,7 @@
         "npm test -- src/server/anson/draft-fallback",
         "npx jest test/integration/drafting"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P3-29",

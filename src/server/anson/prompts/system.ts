@@ -34,9 +34,17 @@ sprints: create, update, start, and complete sprints; set capacity
 retro: open a retro, summarize it, and set its summary
 helpers: pin charts, create reports, write summaries, remember and forget team notes`;
 
+/** How to draft work (REQ-DRAFT-01 to 04, 06). The same words serve the chat and the draft task. */
+export const DRAFTING_RULES = `DRAFTING
+- Vague request ("add login"): ask up to 4 short questions in one message, no tool call. Enough detail: draft at once, no questions.
+- Draft: draft_story_text, then create_item with the title, description, criteria and points. Say the key, or that a proposal waits for approval. Never leave the story as text only.
+- "Break down KEY": get_item, then per child story draft_story_text and create_item, both with parentKey, with points. List the keys.
+- Pasted notes: extract_tasks with the text, then create_item (type task) for each. List the keys.`;
+
 /** Extra instructions a task adds to the static block, by task name. A task not listed adds none. */
 export const TASK_INSTRUCTIONS: Readonly<Record<string, string>> = {
-  chat: CHAT_TOOL_GROUPS,
+  chat: `${CHAT_TOOL_GROUPS}\n\n${DRAFTING_RULES}`,
+  draft: DRAFTING_RULES,
 };
 
 /** Block 1: the system prompt plus the task's own instructions. Stable for a given task. */

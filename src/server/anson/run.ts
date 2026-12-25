@@ -53,6 +53,11 @@ import {
 } from './budget.js';
 import type { ChargedUsage } from './budget.js';
 import { defaultContextBuilder } from './context-default.js';
+import {
+  decideDraftFallback,
+  DRAFT_FALLBACK_INSTRUCTION,
+  DRAFT_FALLBACK_NOTICE,
+} from './draft-fallback.js';
 import { cutUnits } from './text-cut.js';
 import { guard } from './guard.js';
 import type { GuardStop } from './guard.js';
@@ -231,6 +236,10 @@ class RunDriver {
   /** Calls the write limits refused in this run (design 7.6: the run stops at the third). */
   private rateLimited = 0;
   private transientRetried = false;
+  /** The names of the tools this run has called (the draft fallback reads them). */
+  private readonly calledTools = new Set<string>();
+  /** The draft fallback has decided to act once (re-prompt, or notice when `create_item` is not offered): it never acts twice (design 7.4 rule 3). */
+  private draftFallbackFired = false;
   private history: RunMessage[] = [];
   private readonly transcript: RunMessage[] = [];
   private requestMessage: UserRequestMessage | undefined;
@@ -509,13 +518,22 @@ class RunDriver {
     this.transcript.push(assistant);
     const stored = await this.store('assistant', assistantParts(assistant, origin));
     if (response.toolCalls.length === 0) {
+      const fallback = this.draftFallback(response.text, access);
+      if (fallback?.kind === 'reprompt') return 'again';
       this.lastMessageId = stored;
       this.formatFailures = 0;
-      return this.end('succeeded', null, undefined, response, reply.value);
+      return this.end(
+        'succeeded',
+        null,
+        fallback?.kind === 'notice' ? fallback.notice : undefined,
+        response,
+        reply.value,
+      );
     }
     let invalid = false;
     let cancelled = false;
     for (const call of response.toolCalls) {
+      this.calledTools.add(call.name);
       if (cancelled || this.isCancelled()) {
         // The turn above names this call, so it still gets a result; the run ends at once after.
         cancelled = true;
@@ -574,6 +592,40 @@ class RunDriver {
     if (invalid) return this.onFormatFailure('The tool arguments were not valid.', true);
     this.formatFailures = 0;
     return 'again';
+  }
+
+  /**
+   * The draft fallback (design 7.4 rule 3): a final reply that is a story as plain text, to a request
+   * to create or draft an item, with no `create_item` or `draft_story_text` call, is sent back once
+   * with `items` loaded. The re-prompt is an ordinary step: it counts toward the step limit
+   * and the budgets and its call is recorded like any other. Returns `reprompt` to run that step, a
+   * `notice` to end with when the one re-prompt did not help, or undefined to leave the reply alone.
+   */
+  private draftFallback(
+    text: string,
+    access: ToolAccess,
+  ): { kind: 'reprompt' } | { kind: 'notice'; notice: string } | undefined {
+    const request = this.requestMessage?.text;
+    if (request === undefined || (this.task.name !== 'chat' && this.task.name !== 'draft')) {
+      return undefined;
+    }
+    const decision = decideDraftFallback({
+      request,
+      reply: text,
+      toolsCalled: this.calledTools,
+      fired: this.draftFallbackFired,
+    });
+    if (decision === 'notice') return { kind: 'notice', notice: DRAFT_FALLBACK_NOTICE };
+    if (decision === 'none') return undefined;
+    this.draftFallbackFired = true;
+    // Every word that triggers the fallback also pre-grants `items` (design 7.4 rule 2), so the group is
+    // loaded already; when the size rule kept it out, the model has no tool to create with, so a
+    // re-prompt would only waste a call: end with the notice.
+    if (!access.names().includes('create_item')) {
+      return { kind: 'notice', notice: DRAFT_FALLBACK_NOTICE };
+    }
+    this.transcript.push({ role: 'user', content: DRAFT_FALLBACK_INSTRUCTION });
+    return { kind: 'reprompt' };
   }
 
   /** A result the loop makes itself (a cancel, a call over the step's budget), recorded like any other. */

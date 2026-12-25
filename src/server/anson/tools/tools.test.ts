@@ -15,7 +15,7 @@ import {
   toolsTokens,
 } from '../context-fit.js';
 import { pregrantGroups } from '../pregrant.js';
-import { CHAT_TOOL_GROUPS, TASK_INSTRUCTIONS } from '../prompts/system.js';
+import { CHAT_TOOL_GROUPS, DRAFTING_RULES, TASK_INSTRUCTIONS } from '../prompts/system.js';
 import type { ToolAccess, ToolContext } from '../run-types.js';
 import { execTool } from '../tool-exec.js';
 import { createToolRegistry, fixedToolAccess } from '../tool-registry.js';
@@ -298,7 +298,7 @@ describe('the golden list (REQ-TOOL-01)', () => {
   it('names the chat groups as the verbatim lines of the system block do', () => {
     const lines = CHAT_TOOL_GROUPS.split('\n').slice(1);
     expect(lines.map((l) => l.split(':')[0])).toEqual([...CHAT_GROUPS]);
-    expect(TASK_INSTRUCTIONS.chat).toBe(CHAT_TOOL_GROUPS);
+    expect(TASK_INSTRUCTIONS.chat).toBe(`${CHAT_TOOL_GROUPS}\n\n${DRAFTING_RULES}`);
   });
 
   it('uses snake_case names and one-sentence descriptions', () => {
