@@ -3,6 +3,7 @@ import { isHttpCommand } from '../../src/server/api/commands';
 import { ROUTE_REGISTRY, routeKey } from '../../src/server/api/registry';
 import { COMMAND_DEFINITIONS } from '../../src/server/commands/definitions';
 import { createTestDb } from '../support/db';
+import { seedProposal } from '../support/proposals';
 import type { TestDb } from '../support/db';
 import { boardDataTables } from '../support/board-tables';
 import {
@@ -44,6 +45,7 @@ interface BoardA {
   sprintId: string;
   sprint2Id: string;
   eventId: number;
+  proposalId: string;
   /** Strings that must not appear in any response meant for someone outside board A. */
   secrets: string[];
 }
@@ -118,6 +120,20 @@ beforeAll(async () => {
     "select max(id)::text as id from events where board_id = $1 and type = 'item.created'",
     [made.boardId],
   );
+  const proposalId = await seedProposal(db, {
+    boardId: made.boardId,
+    command: 'item.update',
+    input: {
+      itemId: one.itemId,
+      expectedVersion: 1,
+      changes: { title: 'alpha-confidential-title' },
+    },
+    actionTypes: ['edit_text'],
+    decidingActionType: 'edit_text',
+    itemId: one.itemId,
+    baseVersion: 1,
+    preview: [{ field: 'title', from: 'x', to: 'alpha-confidential-title' }],
+  });
   A = {
     key: 'ISOA',
     id: made.boardId,
@@ -131,6 +147,7 @@ beforeAll(async () => {
     sprintId: sprint.sprintId,
     sprint2Id: sprint2.sprintId,
     eventId: Number(rows[0]?.id),
+    proposalId,
     secrets: [],
   };
   A.secrets = [
@@ -141,6 +158,7 @@ beforeAll(async () => {
     A.linkId,
     A.sprintId,
     A.sprint2Id,
+    A.proposalId,
     'ISOA',
     'Alpha Secret',
     'alpha-confidential',
@@ -228,6 +246,8 @@ const INPUTS: Record<string, (a: BoardA) => unknown> = {
   'budget.set': () => ({ runTokens: 5000, dayTokens: 50_000 }),
   'anson.pause': () => ({}),
   'anson.resume': () => ({}),
+  'proposal.accept': (a) => ({ proposalId: a.proposalId }),
+  'proposal.reject': (a) => ({ proposalId: a.proposalId, reason: 'no' }),
   'undo.event': (a) => ({ eventId: a.eventId }),
   'undo.run': () => ({ runId: randomUUID() }),
 };
@@ -278,7 +298,10 @@ describe('every command, as a signed-in user who is not a member', () => {
     // The excluded ones really are not reachable.
     const reachable = new Set(httpCommands());
     for (const def of COMMAND_DEFINITIONS) {
-      if (!reachable.has(def.name)) expect(['board.create', 'rank.rebalance']).toContain(def.name);
+      if (!reachable.has(def.name))
+        expect(['board.create', 'rank.rebalance', 'proposal.create', 'proposal.expire']).toContain(
+          def.name,
+        );
     }
   });
 

@@ -1,5 +1,6 @@
 import { ANSON_USER_ID } from '../../shared/anson.js';
 import { assertIdsAndCounts, eventActorFields } from './events.js';
+import { mintOnBehalfOf } from './on-behalf-of.js';
 import type { Actor } from './types.js';
 
 const anson = (over: Partial<Extract<Actor, { type: 'anson' }>> = {}): Actor => ({
@@ -24,7 +25,7 @@ describe('eventActorFields (actor rules the schema does not enforce)', () => {
   });
 
   it('carries the approver on the approved path', () => {
-    const fields = eventActorFields(anson(), { approvedBy: 'u1', proposalId: 'p1' });
+    const fields = eventActorFields(anson(), mintOnBehalfOf('u1', 'p1'));
     expect(fields.approvedBy).toBe('u1');
     expect(fields.actorId).toBe(ANSON_USER_ID);
   });
@@ -59,7 +60,7 @@ describe('eventActorFields (actor rules the schema does not enforce)', () => {
     expect(() =>
       eventActorFields(
         { type: 'user', userId: 'u1', instanceRole: 'user' },
-        { approvedBy: 'u2', proposalId: 'p' },
+        mintOnBehalfOf('u2', 'p'),
       ),
     ).toThrow('onBehalfOf');
   });

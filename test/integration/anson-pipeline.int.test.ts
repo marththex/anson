@@ -20,6 +20,7 @@ import type { BoardCreateInput } from '../../src/shared/commands/boards';
 import { ok } from '../../src/shared/result';
 import { ansonMayDoAnything } from '../support/anson-autonomy';
 import { createTestDb } from '../support/db';
+import { ensureRun, seedProposal } from '../support/proposals';
 import type { TestDb } from '../support/db';
 
 const U = {
@@ -85,10 +86,9 @@ const fakeApprovals: ApprovedTypesCheck = (call) => {
 };
 
 interface Options {
-  /** Use the default services (the stub proposals module, no approvals) instead of the fakes. */
+  /** Use the default services (the real proposals module and approval check) instead of the fakes. */
   defaults?: boolean;
   limiter?: WriteLimiter;
-  onBehalfOf?: CommandContext['onBehalfOf'];
 }
 
 function ctxFor(actor: Actor, boardKey: string, options: Options = {}): CommandContext {
@@ -107,7 +107,6 @@ function ctxFor(actor: Actor, boardKey: string, options: Options = {}): CommandC
             proposals: fakeProposals,
             approvedTypes: fakeApprovals,
           },
-    ...(options.onBehalfOf === undefined ? {} : { onBehalfOf: options.onBehalfOf }),
   };
 }
 
@@ -202,6 +201,27 @@ const trailCount = async (boardId: string): Promise<number[]> => [
   await scalar<number>('select count(*)::int as v from items where board_id = $1', [boardId]),
   await scalar<number>('select count(*)::int as v from comments where board_id = $1', [boardId]),
 ];
+
+let acceptedRun = '';
+
+/** A call a person approved: the proposal as Anson's run stored it, then the owner's accept. */
+async function acceptedCall(
+  t: Fixture,
+  command: string,
+  input: Record<string, unknown>,
+  runId: string = randomUUID(),
+  limiterOverride?: WriteLimiter,
+): Promise<CommandResult> {
+  acceptedRun = runId;
+  const proposalId = await seedProposal(db, { boardId: t.id, command, input, runId });
+  return exec(
+    'proposal.accept',
+    { proposalId },
+    user(U.owner),
+    t.key,
+    limiterOverride === undefined ? {} : { limiter: limiterOverride },
+  );
+}
 
 function expectError(res: CommandResult, code: string): void {
   expect(res.ok ? 'applied' : res.error.code).toBe(code);
@@ -561,26 +581,63 @@ describe('step 2: autonomy outcomes', () => {
     ).toMatchObject({ ok: true, value: { status: 'proposed' } });
   });
 
-  it('uses the default seams: the production approval check confirms nothing without a quote, and the stub proposals module (until P3-16) is an internal error that rolls back', async () => {
+  it('uses the default seams: the production approval check confirms nothing without a quote, and the real proposals module stores a pending proposal', async () => {
+    const t = await teamBoard();
+    const item = await newItem(t);
+    const run = randomUUID();
+    await ensureRun(db, t.id, run);
+    const before = await trailCount(t.id);
+    const res = await exec(
+      'item.archive',
+      { itemId: item.itemId, expectedVersion: 1 },
+      anson({ runId: run }),
+      t.key,
+      { defaults: true },
+    );
+    expect(res).toMatchObject({ ok: true, value: { status: 'proposed' } });
+    const proposalId = (res as { value: { proposalId: string } }).value.proposalId;
+    expect(loggedErrors).toHaveLength(0);
+    expect(await trailCount(t.id)).toEqual([
+      (before[0] as number) + 1,
+      before[1],
+      before[2],
+      before[3],
+    ]);
+    expect(
+      await rows(
+        'select status, command_name, proposed_by, run_id::text as run_id, item_id::text as item_id from proposals where id = $1',
+        [proposalId],
+      ),
+    ).toEqual([
+      {
+        status: 'pending',
+        command_name: 'item.archive',
+        proposed_by: 'anson',
+        run_id: run,
+        item_id: item.itemId,
+      },
+    ]);
+    expect(
+      await scalar<string | null>('select archived_at::text as v from items where id = $1', [
+        item.itemId,
+      ]),
+    ).toBeNull();
+  });
+
+  it('fails loudly, rolled back, when the run of a proposal has no anson_runs row', async () => {
     const t = await teamBoard();
     const item = await newItem(t);
     const before = await trailCount(t.id);
     const res = await exec(
       'item.archive',
       { itemId: item.itemId, expectedVersion: 1 },
-      anson(),
+      anson({ runId: randomUUID() }),
       t.key,
       { defaults: true },
     );
     expectError(res, 'internal');
     expect(loggedErrors).toHaveLength(1);
-    expect(String(loggedErrors[0])).toContain('P3-16');
     expect(await trailCount(t.id)).toEqual(before);
-    expect(
-      await scalar<string | null>('select archived_at::text as v from items where id = $1', [
-        item.itemId,
-      ]),
-    ).toBeNull();
   });
 
   it('does not run the autonomy check for a user or the system, and not on the approved path', async () => {
@@ -599,18 +656,16 @@ describe('step 2: autonomy outcomes', () => {
       value: { status: 'applied' },
     });
     // A call a person approved applies although the matrix says ask, and records the approver.
-    const res = await exec(
-      'item.update',
-      { itemId: item.itemId, expectedVersion: 2, changes: { title: 'Approved' } },
-      anson(),
-      t.key,
-      { onBehalfOf: { approvedBy: U.owner, proposalId: randomUUID() } },
-    );
+    const res = await acceptedCall(t, 'item.update', {
+      itemId: item.itemId,
+      expectedVersion: 2,
+      changes: { title: 'Approved' },
+    });
     expect(res).toMatchObject({ ok: true, value: { status: 'applied' } });
     expect((await eventsOf(t.id)).at(-1)).toMatchObject({
       actor_type: 'anson',
       approved_by: U.owner,
-      run_id: RUN_ID,
+      run_id: acceptedRun,
     });
     expect(approvalCalls).toHaveLength(0);
     expect(proposalRequests).toHaveLength(0);
@@ -665,11 +720,12 @@ describe('pause (REQ-AUTO-10)', () => {
       await exec('comment.add', { itemId: item.itemId, body: 'no' }, anson(), t.key),
       'paused',
     );
-    const res = await exec('comment.add', { itemId: item.itemId, body: 'yes' }, anson(), t.key, {
-      onBehalfOf: { approvedBy: U.owner, proposalId: randomUUID() },
-    });
+    const res = await acceptedCall(t, 'comment.add', { itemId: item.itemId, body: 'yes' });
     expect(res).toMatchObject({ ok: true, value: { status: 'applied' } });
-    expect((await eventsOf(t.id)).at(-1)).toMatchObject({ approved_by: U.owner, run_id: RUN_ID });
+    expect((await eventsOf(t.id)).at(-1)).toMatchObject({
+      approved_by: U.owner,
+      run_id: acceptedRun,
+    });
   });
 
   it('returns paused, not a proposal, for an ask action on a Supervised board', async () => {
@@ -938,10 +994,13 @@ describe('write limits (REQ-TOOL-04)', () => {
       ).toMatchObject({ ok: true });
       expect(await exec('rank.rebalance', {}, system, t.key, o)).toMatchObject({ ok: true });
       expect(
-        await exec('comment.add', { itemId: item.itemId, body: `p${i}` }, anson(), t.key, {
-          limiter: none,
-          onBehalfOf: { approvedBy: U.owner, proposalId: randomUUID() },
-        }),
+        await acceptedCall(
+          t,
+          'comment.add',
+          { itemId: item.itemId, body: `p${i}` },
+          undefined,
+          none,
+        ),
       ).toMatchObject({ ok: true });
     }
     expect(none.size()).toEqual({ boards: 0, runs: 0 });
@@ -982,9 +1041,7 @@ describe('budget (design 4.2 step 2)', () => {
       await exec('comment.add', { itemId: item.itemId, body: 'p' }, user(U.member), t.key),
     ).toMatchObject({ ok: true });
     expect(
-      await exec('comment.add', { itemId: item.itemId, body: 'a' }, anson({ runId: over }), t.key, {
-        onBehalfOf: { approvedBy: U.owner, proposalId: randomUUID() },
-      }),
+      await acceptedCall(t, 'comment.add', { itemId: item.itemId, body: 'a' }, over),
     ).toMatchObject({ ok: true });
   });
 });

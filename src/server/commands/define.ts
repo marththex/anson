@@ -1,4 +1,5 @@
 import { ok } from '../../shared/result.js';
+import { plainPreview } from './field-diff.js';
 import type {
   AnyCommandDef,
   BoardCommandDef,
@@ -27,11 +28,16 @@ export function defineCommand<I, O, S = undefined>(def: BoardCommandDef<I, O, S>
     actionTypes: (input, state) => def.actionTypes?.(input as I, state as S) ?? [],
     declaresActionTypes: def.actionTypes !== undefined,
     approvalTarget: (input, state) => def.approvalTarget?.(input as I, state as S) ?? null,
+    preview: (input, state) => def.preview?.(input as I, state as S) ?? plainPreview(input),
+    declaresPreview: def.preview !== undefined,
+    proposalTarget: (input, state) => def.proposalTarget?.(input as I, state as S) ?? null,
+    changeKeys: def.changeKeys ?? null,
+    overwriteSkipsVersion: def.overwriteSkipsVersion ?? false,
     load: (tx, ctx, input) =>
       def.load === undefined ? Promise.resolve(ok(undefined)) : def.load(tx, ctx, input as I),
     lockUserIds: (input) => def.lockUserIds?.(input as I) ?? [],
-    lockUserIdsFrom: (tx, boardId, input) =>
-      def.lockUserIdsFrom?.(tx, boardId, input as I) ?? Promise.resolve([]),
+    lockUserIdsFrom: (tx, boardId, input, registry) =>
+      def.lockUserIdsFrom?.(tx, boardId, input as I, registry) ?? Promise.resolve([]),
     constraintErrors: def.constraintErrors ?? {},
     versioned: def.versionOf !== null,
     versionOf: (input, state) => def.versionOf?.(input as I, state as S) ?? null,
@@ -54,6 +60,11 @@ export function defineNewBoardCommand<I, O>(def: NewBoardCommandDef<I, O>): AnyC
     actionTypes: (input) => def.actionTypes?.(input as I, undefined) ?? [],
     declaresActionTypes: def.actionTypes !== undefined,
     approvalTarget: () => null,
+    preview: (input) => plainPreview(input),
+    declaresPreview: false,
+    proposalTarget: () => null,
+    changeKeys: null,
+    overwriteSkipsVersion: false,
     load: () => Promise.resolve(ok(undefined)),
     lockUserIds: (input) => def.lockUserIds?.(input as I) ?? [],
     lockUserIdsFrom: () => Promise.resolve([]),

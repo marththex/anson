@@ -8,6 +8,7 @@ import { commandError } from '../../src/shared/errors';
 import { err, ok } from '../../src/shared/result';
 import { ansonMayDoAnything } from '../support/anson-autonomy';
 import { createTestDb } from '../support/db';
+import { seedProposal } from '../support/proposals';
 import type { TestDb } from '../support/db';
 import {
   addUser,
@@ -111,6 +112,21 @@ const newItem = async (t: Team, title = 'First'): Promise<{ id: string; key: str
   expect(res.statusCode).toBe(200);
   const value = res.json<{ value: { itemId: string; key: string } }>().value;
   return { id: value.itemId, key: value.key };
+};
+
+/** A pending proposal to retitle a new item, written straight into the table. */
+const pendingProposal = async (t: Team): Promise<string> => {
+  const item = await newItem(t, 'To retitle');
+  return seedProposal(db, {
+    boardId: t.id,
+    command: 'item.update',
+    input: { itemId: item.id, expectedVersion: 1, changes: { title: 'Retitled' } },
+    actionTypes: ['edit_text'],
+    decidingActionType: 'edit_text',
+    itemId: item.id,
+    baseVersion: 1,
+    preview: [{ field: 'title', from: 'To retitle', to: 'Retitled' }],
+  });
 };
 
 const keysOf = (res: Res): string[] =>
@@ -594,6 +610,8 @@ describe('the route registry', () => {
 
   it('sends every writes:command route through executeCommand', async () => {
     const t = await team();
+    const toAccept = await pendingProposal(t);
+    const toReject = await pendingProposal(t);
     const commandRoutes = Object.entries(ROUTE_REGISTRY)
       .filter(([, e]) => e.mutates && e.writes === 'command')
       .map(([k]) => k)
@@ -603,6 +621,14 @@ describe('the route registry', () => {
       'POST /api/boards': () => post(owner, '/api/boards', { input: newBoardInput('SPYB') }),
       'POST /api/boards/:key/commands/:name': () =>
         command(member, t.key, 'item.create', { type: 'task', title: 'spy' }),
+      'POST /api/boards/:key/proposals/accept-batch': async () =>
+        post(member, `/api/boards/${t.key}/proposals/accept-batch`, {
+          input: { proposalIds: [toAccept] },
+        }),
+      'POST /api/boards/:key/proposals/reject-batch': async () =>
+        post(member, `/api/boards/${t.key}/proposals/reject-batch`, {
+          input: { proposalIds: [toReject] },
+        }),
     };
     expect(Object.keys(callers).sort()).toEqual(commandRoutes);
     for (const key of commandRoutes) {

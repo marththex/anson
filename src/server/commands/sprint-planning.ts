@@ -22,6 +22,7 @@ import {
 } from '../domain/rules.js';
 import type { SprintRange, SprintState } from '../domain/rules.js';
 import { defineCommand } from './define.js';
+import { fieldDiffs } from './field-diff.js';
 import { fieldError } from './items.js';
 import type { NewEvent } from './types.js';
 
@@ -289,6 +290,12 @@ export const sprintCreate = defineCommand({
   input: sprintCreateInput,
   minRole: 'member',
   ansonAllowed: true,
+  changeKeys: {
+    fixed: [],
+    groups: [{ name: 'start date', keys: ['startDate'], required: true }],
+  },
+  preview: (input) =>
+    fieldDiffs(Object.entries(input).map(([field, value]) => [field, null, value])),
   actionTypes: (): AutonomyActionType[] => ['plan_sprint'],
   versionOf: null,
   async run(tx, ctx, input) {
@@ -344,9 +351,22 @@ const COLUMN: Record<UpdateField, string> = {
  */
 export const sprintUpdate = defineCommand({
   name: 'sprint.update',
+  overwriteSkipsVersion: true,
   input: sprintUpdateInput,
   minRole: 'member',
   ansonAllowed: true,
+  changeKeys: {
+    fixed: ['sprintId', 'expectedVersion'],
+    groups: [{ name: 'dates', keys: ['startDate', 'endDate'] }],
+  },
+  preview: (input, state: SprintState_) =>
+    fieldDiffs(
+      UPDATE_FIELDS.filter((field) => input[field] !== undefined).map((field) => [
+        field,
+        state.sprint[field],
+        input[field],
+      ]),
+    ),
   actionTypes: (input, state: SprintState_): AutonomyActionType[] => {
     const datesChange = changedFields(input, state.sprint).some(
       (f) => f === 'startDate' || f === 'endDate',
@@ -445,6 +465,17 @@ export const sprintSetCapacity = defineCommand({
   input: sprintSetCapacityInput,
   minRole: 'member',
   ansonAllowed: true,
+  changeKeys: {
+    fixed: ['sprintId', 'userId'],
+    groups: [
+      { name: 'days off and focus factor', keys: ['daysOff', 'focusFactor'], required: true },
+    ],
+  },
+  preview: (input, state: CapacityState) =>
+    fieldDiffs([
+      ['daysOff', state.prior?.daysOff ?? 0, input.daysOff],
+      ['focusFactor', state.prior?.focusFactor ?? DEFAULT_FOCUS_FACTOR, input.focusFactor],
+    ]),
   actionTypes: (): AutonomyActionType[] => ['plan_sprint'],
   versionOf: null,
   lockUserIds: (input) => [input.userId],

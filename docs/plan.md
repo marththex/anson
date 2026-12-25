@@ -1214,6 +1214,7 @@ Commands, in order (all must pass):
   - Carry-over from P3-12 review B L4/L5: anson_messages.run_id must belong to the same conversation (checked in the writer, with a test); seq assignment locks the anson_conversations row (anson_app cannot lock anson_messages or model_calls rows).
   - Carry-over from P3-14 review B L2: the loop writes the anson_runs row before the first tool call and updates tokens after every model call; once the run writer exists, an Anson write whose run_id has no anson_runs row on this board fails closed (budget check), with a test.
   - Carry-over from P3-15 reviews: the loop builds requestMessage only via requestMessageFromStoredUserMessage from the stored user message row that triggered the run (id equals trigger.ref), never from tool output, comments or model text; a test proves tool or comment text cannot reach requestMessage.
+  - Carry-over from P3-16: proposals.run_id is a foreign key, so an Anson "ask" fails as internal until the anson_runs row exists; the loop creates the run row before the first tool call (test: an ask during a run creates a pending proposal). The P3-20 forward migration also adds an index on anson_proposals (board_id, created_at) for the per-board strictly increasing created_at read in insertProposal.
 - Verify: `npx jest test/integration/agent-loop`.
 
 ### P3-21 · Prompt assembly: blocks, untrusted data, window fitting, caching
@@ -1352,6 +1353,7 @@ Commands, in order (all must pass):
   - Carry-over from P3-05 review: the outbound-HTTP AST guard (`src/server/providers/outbound-guard.test.ts`) also catches aliased `node:net` default or namespace imports used to connect (`import n from 'node:net'; n.connect()`), and scans `.mts`, `.cts`, `.js` and `.mjs` files under `src/server`; `typeof fetch` in type positions is not flagged.
   - Carry-over from P3-11 review A2 L2: harden the persist lock-order test so the lower provider id is physically second in the table (an ORDER BY id removal must fail a test); confirm the Admin test routes rely on the global per-IP rate limit plus Admin-only access, as recorded in decisions.
   - Carry-over from P3-14 review A L5: the "send data elsewhere" hard limit is proven against the real tool registry and the outbound allow-list (not only a name heuristic).
+  - Carry-over from P3-16 review B L5: behavioural tests for the proposal.accept approver check (checkApprover against the stored command minRole on the proposal board) and for overwrite skipping the version check only on commands with overwriteSkipsVersion; both mutations currently survive as equivalent.
 - Verify: `npx jest test/integration/outbound test/integration/log-privacy`; `npm test -- scripts/check-outbound`.
 
 ### P3-31 · Settings: Models tab (providers, tiers, presets, Test connection)
@@ -1407,6 +1409,7 @@ Commands, in order (all must pass):
   - "Needs you" lists proposal cards with summary, reason and the field-by-field diff (creates show the draft fields and criteria), actions accept, accept selected fields, edit then accept, reject with a reason, batch select with accept or reject all and per-proposal results; a "Changed since" conflict block with Overwrite choice; notices and suggestions render here (empty until P4 and Owner suggestions).
   - "What Anson did" shows runs with each change, reason, time, Undo for one change and "Undo run", undone state, and a visible conflict list when undo cannot apply.
   - Below 1100 px the panel becomes a tab list under the chat; live regions announce new proposals; tests cover accept partial, conflict, batch and undo flows.
+  - Carry-over from P3-16 reviews: GET proposals gets a keyset cursor (oldest first, currently capped at 200) used by Needs you; batch accept/reject treats proposal ids case-insensitively (an upper-case id must not also come back as not_found); a pending proposal whose item was archived since is shown as stale with reject as the only action; an item.archive proposal with archiveChildren shows the current child count; sprint and comment proposals blocked by an unrelated edit show the conflict with an explicit overwrite choice (known limit: no field-level conflicts for sprints and comments).
 - Verify: `npm test -- src/web/features/panel`.
 
 ### P3-35 · Command-K palette and direct command grammar (no model needed)
@@ -1692,6 +1695,7 @@ Commands, in order (all must pass):
   - `enqueue` is idempotent per `dedupe_key`; `claim(workerId)` uses `FOR UPDATE SKIP LOCKED` with `$now` from the injected Clock (no `now()` in SQL), so two workers never run the same job (concurrency test with several workers); finished jobs are kept with status `succeeded`, `failed`, `cancelled` or `skipped`.
   - `fail(id, code, message)` requeues with `run_at = now + 30s * 2^attempts` until `max_attempts`, then `failed` with a redacted message of at most 300 chars; the reaper (every 60 s) requeues `running` rows whose heartbeat is older than 2 minutes (or fails them at max attempts); heartbeat every 15 s; concurrency 2 with a mutex for PDF jobs; wakes on `LISTEN anson_jobs` or every 2 s; `ANSON_WORKER=0` disables it.
   - Paused or archived boards: the handler marks the job `skipped`; all tests drive time with the fake clock.
+  - Carry-over from P3-16: a daily housekeeping job calls expireStaleProposals (proposal.expire, actor system, 14 days) for every board, with a test using the injectable clock.
 - Verify: `npx jest test/integration/jobs-queue`.
 
 ### P4-13 · Scheduler: local times, DST, missed runs, dedupe
@@ -2051,6 +2055,7 @@ Commands, in order (all must pass):
   - `proposal.accept` with edits and `proposal.reject` on draft creates insert a `draft_feedback` row with field diffs (each value truncated to 500 chars), the reason and `edit_ratio` in the same transaction; a human `item.update` or `item.assign` of an Anson-created item within 7 days inserts one row per command (actor is a user, item `created_by` is Anson).
   - Capture happens inside the command transaction (rolled back with it); the hook lives under `src/server/commands` and reads nothing from retro tables; accepted-unchanged drafts record a zero ratio for warm-up statistics.
   - Integration tests: accept with edits, reject with reason, edit within and after 7 days, truncation.
+  - Carry-over from P3-16 review B L6: draft_feedback uses only edits to keys that were actually applied (decision.edits and the edited flag currently also record edits to keys that `fields` excluded).
 - Verify: `npx jest test/integration/feedback`.
 
 ### P6-04 · Similar stories (Postgres full-text) and find_similar_stories tool

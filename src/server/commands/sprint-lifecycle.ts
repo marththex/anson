@@ -13,6 +13,7 @@ import {
   validateSprintStart,
 } from '../domain/rules.js';
 import { defineCommand } from './define.js';
+import { fieldDiffs } from './field-diff.js';
 import { compareByNumber, fieldError, loadItems, touch } from './items.js';
 import type { ItemRecord } from './items.js';
 import {
@@ -93,9 +94,11 @@ interface StartState {
  */
 export const sprintStart = defineCommand({
   name: 'sprint.start',
+  overwriteSkipsVersion: true,
   input: sprintStartInput,
   minRole: 'member',
   ansonAllowed: true,
+  preview: () => fieldDiffs([['state', 'planned', 'active']]),
   constraintErrors: LIFECYCLE_CONSTRAINT_ERRORS,
   actionTypes: (): AutonomyActionType[] => ['commit_sprint'],
   approvalTarget: (_input, state: StartState) => ({
@@ -259,9 +262,11 @@ function boardToday(now: Date, timezone: string): string {
  */
 export const sprintComplete = defineCommand({
   name: 'sprint.complete',
+  overwriteSkipsVersion: true,
   input: sprintCompleteInput,
   minRole: 'member',
   ansonAllowed: true,
+  preview: () => fieldDiffs([['state', 'active', 'completed']]),
   constraintErrors: LIFECYCLE_CONSTRAINT_ERRORS,
   actionTypes: (): AutonomyActionType[] => ['complete_sprint'],
   approvalTarget: (_input, state: CompleteState) => ({

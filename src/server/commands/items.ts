@@ -16,10 +16,17 @@ import type { Tx } from '../db/tx.js';
 import { itemKey } from '../domain/keys.js';
 import { doneAtChange, validateParent } from '../domain/rules.js';
 import { defineCommand } from './define.js';
+import { fieldDiffs } from './field-diff.js';
 import { placeRank, ranksRebalancedEvent } from './rebalance.js';
 import type { PlacedRank, RankTarget } from './rebalance.js';
 import { itemSnap } from './snap.js';
-import type { ApprovalDestination, NewEvent, RunContext } from './types.js';
+import type {
+  ApprovalDestination,
+  FieldDiff,
+  NewEvent,
+  ProposalTarget,
+  RunContext,
+} from './types.js';
 
 /** An acceptance criterion as stored in `items.criteria`. */
 export interface StoredCriterion {
@@ -223,6 +230,37 @@ async function assigneeNames(
 /** Keeps the first of each label: labels are a set. */
 const dedupe = (labels: readonly string[]): string[] => [...new Set(labels)];
 
+/** The values of an item's fields under the names its events and previews use. */
+export const itemFieldValues = (i: ItemRecord): Record<string, unknown> => ({
+  title: i.title,
+  description: i.description,
+  criteria: i.criteria,
+  points: i.points,
+  priority: i.priority,
+  labels: i.labels,
+  parentId: i.parentId,
+  blockedReason: i.blockedReason,
+  assigneeId: i.assigneeId,
+  columnId: i.columnId,
+  sprintId: i.sprintId,
+  rank: i.rank,
+  archived: i.archived,
+});
+
+/** What a proposal on one item is based on: the item and its version now. */
+export const itemProposalTarget = (state: { item: ItemRecord }): ProposalTarget => ({
+  itemId: state.item.id,
+  itemKey: state.item.key,
+  version: state.item.version,
+});
+
+/** The preview of a command that sets some of an item's fields: each named field from the item's
+ * value to the one given. */
+export function itemFieldPreview(item: ItemRecord, to: Record<string, unknown>): FieldDiff[] {
+  const now = itemFieldValues(item);
+  return fieldDiffs(Object.entries(to).map(([field, value]) => [field, now[field] ?? null, value]));
+}
+
 /** A key for comparing criteria lists regardless of the key order `jsonb` gives back. */
 const criteriaKey = (list: readonly StoredCriterion[]): string =>
   JSON.stringify(list.map((c) => [c.id, c.text, c.done]));
@@ -305,6 +343,12 @@ export const itemCreate = defineCommand({
   input: itemCreateInput,
   minRole: 'member',
   ansonAllowed: true,
+  changeKeys: {
+    fixed: [],
+    groups: [{ name: 'type and title', keys: ['type', 'title'], required: true }],
+  },
+  preview: (input) =>
+    fieldDiffs(Object.entries(input).map(([field, value]) => [field, null, value])),
   versionOf: null,
   lockUserIds: (input) => (input.assigneeId === undefined ? [] : [input.assigneeId]),
   constraintErrors: ITEM_CONSTRAINT_ERRORS,
@@ -510,6 +554,9 @@ export const itemUpdate = defineCommand({
   input: itemUpdateInput,
   minRole: 'member',
   ansonAllowed: true,
+  changeKeys: { container: 'changes', fixed: ['itemId', 'expectedVersion'] },
+  proposalTarget: (_input, state: ItemState) => itemProposalTarget(state),
+  preview: (input, state: ItemState) => itemFieldPreview(state.item, input.changes),
   constraintErrors: ITEM_CONSTRAINT_ERRORS,
   actionTypes: (input, state: ItemState): AutonomyActionType[] => {
     const c = input.changes;
@@ -673,6 +720,18 @@ export const itemToggleCriterion = defineCommand({
   input: itemToggleCriterionInput,
   minRole: 'member',
   ansonAllowed: true,
+  proposalTarget: (_input, state: ItemState) => itemProposalTarget(state),
+  // The line names the criterion, so two toggles of different criteria do not supersede each other.
+  preview: (input, state: ItemState) =>
+    fieldDiffs([
+      [
+        'criteria',
+        state.item.criteria,
+        state.item.criteria.map((c) =>
+          c.id === input.criterionId ? { ...c, done: input.done } : c,
+        ),
+      ],
+    ]).map((d) => ({ ...d, target: input.criterionId })),
   actionTypes: (): AutonomyActionType[] => ['edit_fields'],
   async load(tx, ctx, input): Promise<Result<ItemState>> {
     const item = (await loadItems(tx, ctx.board.id, [input.itemId])).get(input.itemId);
@@ -726,6 +785,13 @@ export const itemAssign = defineCommand({
   input: itemAssignInput,
   minRole: 'member',
   ansonAllowed: true,
+  changeKeys: {
+    fixed: ['itemId', 'expectedVersion'],
+    groups: [{ name: 'assignee', keys: ['assigneeId'], required: true }],
+  },
+  proposalTarget: (_input, state: AssignState) => itemProposalTarget(state),
+  preview: (input, state: AssignState) =>
+    itemFieldPreview(state.item, { assigneeId: input.assigneeId }),
   lockUserIds: (input) => (input.assigneeId === null ? [] : [input.assigneeId]),
   actionTypes: (_input, state: ItemState): AutonomyActionType[] => [
     state.item.assigneeId !== null &&

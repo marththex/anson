@@ -6,6 +6,7 @@ import type { Tx } from '../db/tx.js';
 import { confirmsUserRequest } from './approval.js';
 import { effectiveLevel, resolveAutonomy } from './autonomy.js';
 import { loadAutonomyState } from './autonomy-commands.js';
+import { proposalCreator } from './proposals.js';
 import type { AutonomyState } from './autonomy-commands.js';
 import { sharedWriteLimiter } from './write-limits.js';
 import type { WriteLimiter } from './write-limits.js';
@@ -54,7 +55,7 @@ export interface ApprovalCall {
 export type ApprovedTypesCheck = (call: ApprovalCall) => Promise<ReadonlySet<AutonomyActionType>>;
 
 // ---------------------------------------------------------------------------------------------
-// Seam for P3-16: the proposals module.
+// The proposals module (proposals.ts).
 // ---------------------------------------------------------------------------------------------
 
 /** What the proposals module needs to store a proposal (design 8.3). The pipeline has already
@@ -80,19 +81,11 @@ export interface CreatedProposal {
   events: NewEvent[];
 }
 
-/** Stores a proposal inside the caller's transaction. Implemented by P3-16. */
+/** Stores a proposal inside the caller's transaction. The real one is `proposalCreator` in
+ * `proposals.ts`; tests may replace it through `AnsonServices.proposals`. */
 export interface ProposalCreator {
   create(tx: Tx, request: ProposalRequest): Promise<Result<CreatedProposal>>;
 }
-
-/** The stub until P3-16. Reaching it means the autonomy matrix asked for a proposal before the
- * proposals module exists: a wiring bug, so it throws (the transaction rolls back and the caller
- * gets `internal`) rather than apply the change or drop it silently. */
-export const unimplementedProposals: ProposalCreator = {
-  create() {
-    return Promise.reject(new Error('proposals are not implemented until P3-16'));
-  },
-};
 
 // ---------------------------------------------------------------------------------------------
 // Services a context may replace (tests, later phases).
@@ -113,7 +106,7 @@ export interface ResolvedAnsonServices {
 export function ansonServices(ctx: Pick<CommandContext, 'anson'>): ResolvedAnsonServices {
   return {
     writeLimiter: ctx.anson?.writeLimiter ?? sharedWriteLimiter,
-    proposals: ctx.anson?.proposals ?? unimplementedProposals,
+    proposals: ctx.anson?.proposals ?? proposalCreator,
     approvedTypes: ctx.anson?.approvedTypes ?? confirmsUserRequest,
   };
 }

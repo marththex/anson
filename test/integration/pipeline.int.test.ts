@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
+import { mintOnBehalfOf } from '../../src/server/commands/on-behalf-of';
+import type { OnBehalfOf } from '../../src/server/commands/on-behalf-of';
 import { executeCommand } from '../../src/server/commands/pipeline';
 import { WriteLimiter } from '../../src/server/commands/write-limits';
 import type { CommandRegistry } from '../../src/server/commands/registry';
@@ -21,6 +23,7 @@ import {
 } from '../support/pipeline-commands';
 import type { FaultMode } from '../support/pipeline-commands';
 import { createTestDb } from '../support/db';
+import { seedProposal } from '../support/proposals';
 import type { TestDb } from '../support/db';
 
 const ID = {
@@ -466,6 +469,11 @@ describe('Anson callers', () => {
   });
 
   it('returns paused while the board is paused, and skips the pause when a person approved', async () => {
+    const proposalId = await seedProposal(db, {
+      boardId: ID.board,
+      command: 'test.touchItem',
+      input: { itemId: ID.item },
+    });
     await setBoard('update board_state set anson_paused = true where board_id = $1', [ID.board]);
     try {
       expect(await exec('test.touchItem', { itemId: ID.item }, anson())).toMatchObject({
@@ -474,39 +482,49 @@ describe('Anson callers', () => {
       });
       // A user is not affected by the pause.
       expect((await exec('test.touchItem', { itemId: ID.item }, user(ID.member))).ok).toBe(true);
-      const approved = await executeCommand(
-        'test.touchItem',
-        { itemId: ID.item },
-        ctxFor(anson(), 'PIPE', {
-          onBehalfOf: { approvedBy: ID.member, proposalId: randomUUID() },
-        }),
-        registry,
-      );
+      const approved = await exec('proposal.accept', { proposalId }, user(ID.member));
       expect(approved.ok).toBe(true);
+      expect((await allEvents()).filter((e) => e.type === 'test.touched').at(-1)).toMatchObject({
+        actor_type: 'anson',
+        approved_by: ID.member,
+        run_id: expect.any(String) as string,
+      });
     } finally {
       await setBoard('update board_state set anson_paused = false where board_id = $1', [ID.board]);
     }
   });
 
   it('checks the approver against the stored command’s minRole', async () => {
-    const run = (approvedBy: string, name = 'test.touchItem') =>
-      executeCommand(
-        name,
-        name === 'test.touchItem' ? { itemId: ID.item } : {},
-        ctxFor(anson(), 'PIPE', { onBehalfOf: { approvedBy, proposalId: randomUUID() } }),
-        registry,
-      );
-    expect(await run(ID.viewer)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
-    expect(await run(ID.stranger)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
-    expect(await run(ID.inactive)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
-    expect((await run(ID.member)).ok).toBe(true);
-    // The approver does not make an Anson-forbidden command allowed.
-    expect(await run(ID.member, 'test.ansonDenied')).toMatchObject({
-      ok: false,
-      error: { code: 'forbidden' },
+    const accept = async (approver: Actor, command = 'test.ansonOwnerOnly') => {
+      const proposalId = await seedProposal(db, { boardId: ID.board, command, input: {} });
+      return { proposalId, res: await exec('proposal.accept', { proposalId }, approver) };
+    };
+    const status = (id: string): Promise<string> =>
+      scalar<string>('select status as v from proposals where id = $1', [id]);
+
+    // A Viewer cannot decide proposals at all; a stranger or a deactivated user finds no board.
+    const viewer = await accept(user(ID.viewer));
+    expect(viewer.res).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(await accept(user(ID.stranger))).toMatchObject({
+      res: { ok: false, error: { code: 'not_found' } },
     });
-    const row = (await allEvents()).filter((e) => e.approved_by === ID.member).at(-1);
-    expect(row).toMatchObject({ actor_type: 'anson', approved_by: ID.member });
+    expect((await accept(user(ID.inactive))).res.ok).toBe(false);
+    // A Member can decide proposals but not run an Owner-only stored command.
+    const member = await accept(user(ID.member));
+    expect(member.res).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(await status(member.proposalId)).toBe('pending');
+    // An Owner can, and so can an instance Admin (who acts as Owner).
+    for (const approver of [user(ID.owner), user(ID.admin, 'admin')]) {
+      const done = await accept(approver);
+      expect(done.res.ok).toBe(true);
+      expect(await status(done.proposalId)).toBe('accepted');
+    }
+    // The approver does not make an Anson-forbidden command allowed.
+    const denied = await accept(user(ID.owner), 'test.ansonDenied');
+    expect(denied.res).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(await status(denied.proposalId)).toBe('pending');
+    const row = (await allEvents()).filter((e) => e.type === 'test.owned').at(-1);
+    expect(row).toMatchObject({ actor_type: 'anson', approved_by: ID.admin });
   });
 });
 
@@ -1074,41 +1092,50 @@ describe('review fixes', () => {
     expect(res).toMatchObject({ ok: false, error: { code: 'internal' } });
   });
 
-  it('refuses onBehalfOf on a user command with forbidden, before anything runs', async () => {
+  it('refuses an approval handed to executeCommand, made or forged, before anything runs', async () => {
+    const forged = { approvedBy: ID.owner, proposalId: randomUUID() } as unknown as OnBehalfOf;
+    const made = mintOnBehalfOf(ID.owner, randomUUID());
     const events = await eventCount();
-    const res = await executeCommand(
-      'test.touchItem',
-      { itemId: ID.item },
-      ctxFor(user(ID.member), 'PIPE', {
-        onBehalfOf: { approvedBy: ID.owner, proposalId: randomUUID() },
-      }),
-      registry,
-    );
-    expect(res).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    for (const actor of [user(ID.member), anson(), system]) {
+      for (const onBehalfOf of [made, forged]) {
+        const res = await executeCommand(
+          'test.touchItem',
+          { itemId: ID.item },
+          ctxFor(actor, 'PIPE', { onBehalfOf }),
+          registry,
+        );
+        expect(res).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+      }
+    }
     expect(await eventCount()).toBe(events);
   });
 
   it('runs a proposable command as the system on behalf of an Owner, and only that', async () => {
-    const res = await executeCommand(
-      'test.proposable',
-      {},
-      ctxFor(system, 'PIPE', { onBehalfOf: { approvedBy: ID.owner, proposalId: randomUUID() } }),
-      registry,
-    );
+    const proposalId = await seedProposal(db, {
+      boardId: ID.board,
+      proposedBy: 'system',
+      command: 'test.proposable',
+      input: {},
+    });
+    const res = await exec('proposal.accept', { proposalId }, user(ID.owner));
     expect(res.ok).toBe(true);
-    expect((await allEvents()).at(-1)).toMatchObject({
+    expect((await allEvents()).filter((e) => e.type === 'test.proposed').at(-1)).toMatchObject({
       actor_type: 'system',
       actor_id: null,
       approved_by: ID.owner,
     });
-    for (const name of ['test.systemOnly', 'test.rename']) {
+    for (const [command, input] of [
+      ['test.systemOnly', {}],
+      ['test.rename', { name: 'x', expectedVersion: 1 }],
+    ] as const) {
       // Not proposable: an approver does not let the system run it.
-      const refused = await executeCommand(
-        name,
-        name === 'test.rename' ? { name: 'x', expectedVersion: 1 } : {},
-        ctxFor(system, 'PIPE', { onBehalfOf: { approvedBy: ID.owner, proposalId: randomUUID() } }),
-        registry,
-      );
+      const stored = await seedProposal(db, {
+        boardId: ID.board,
+        proposedBy: 'system',
+        command,
+        input,
+      });
+      const refused = await exec('proposal.accept', { proposalId: stored }, user(ID.owner));
       expect(refused).toMatchObject({ ok: false, error: { code: 'forbidden' } });
     }
     // Proposable, but without an approver the system is refused.
@@ -1116,13 +1143,16 @@ describe('review fixes', () => {
       ok: false,
       error: { code: 'forbidden' },
     });
-    const viewerApproval = await executeCommand(
-      'test.proposable',
-      {},
-      ctxFor(system, 'PIPE', { onBehalfOf: { approvedBy: ID.member, proposalId: randomUUID() } }),
-      registry,
-    );
-    expect(viewerApproval).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    // A Member cannot approve an Owner-level stored command.
+    const ownerLevel = await seedProposal(db, {
+      boardId: ID.board,
+      proposedBy: 'system',
+      command: 'test.proposable',
+      input: {},
+    });
+    expect(
+      await exec('proposal.accept', { proposalId: ownerLevel }, user(ID.member)),
+    ).toMatchObject({ ok: false, error: { code: 'forbidden' } });
   });
 
   it('re-runs the whole command after a serialization failure: one event set, one notify', async () => {

@@ -8,7 +8,12 @@ import type { LockedUser } from '../auth/users.js';
 import type { Pool } from '../db/pool.js';
 import type { Tx } from '../db/tx.js';
 import type { AnsonServices } from './anson-actor.js';
+import type { InsertedEvent } from './events.js';
+import type { OnBehalfOf } from './on-behalf-of.js';
+import type { CommandRegistry } from './registry.js';
 import type { UserRequestMessage } from './request-message.js';
+
+export type { OnBehalfOf } from './on-behalf-of.js';
 
 /** Board roles, lowest first in `ROLE_ORDER` (permissions.ts). */
 export type BoardRoleName = 'owner' | 'member' | 'viewer';
@@ -89,11 +94,6 @@ export type ApprovalTarget =
     }
   | { kind: 'sprint'; name: string; keywords: readonly ApprovalKeyword[] };
 
-export interface OnBehalfOf {
-  approvedBy: string;
-  proposalId: string;
-}
-
 export interface CommandContext {
   actor: Actor;
   /** The board's key. Ignored by `new_board` commands (pass an empty string). */
@@ -101,6 +101,9 @@ export interface CommandContext {
   clock: Clock;
   requestId: string;
   pool: Pool;
+  /** Set only on the child context that `proposal.accept` builds for the stored command (the one
+   * place an `OnBehalfOf` is made, `proposals.ts`). `executeCommand` refuses a context that
+   * arrives with one. */
   onBehalfOf?: OnBehalfOf;
   /** Receives unexpected exceptions (already turned into `internal`). The caller redacts and logs. */
   logError?: (error: unknown) => void;
@@ -126,6 +129,8 @@ export interface BoardContext {
 /** What the pipeline hands to `load` and `run` of a board command. Inside the transaction, with the
  * board lock held. */
 export interface RunContext extends CommandContext {
+  /** The registry the pipeline runs against: `proposal.accept` finds the stored command in it. */
+  registry: CommandRegistry;
   board: BoardContext;
   commandId: string;
   /** `clock.now()`, read once: every event of the command carries this time. */
@@ -138,8 +143,13 @@ export interface RunContext extends CommandContext {
   /** Every user id the pipeline locked for this command, including ids with no row (those are
    * absent from `users`). `applyParsed` checks a child's `lockUserIds` against it. */
   lockedUserIds: ReadonlySet<string>;
-  /** The approver's standing on this board on the approved path, otherwise null. */
+  /** The approver's standing on this board on the approved path (the child context of
+   * `proposal.accept`), otherwise null. */
   approver: BoardContext | null;
+  /** Set only by `proposal.accept` for an overwrite: the stored `expectedVersion` of a command
+   * that is not on an item (a sprint, a comment) is not compared, because the person chose to
+   * apply the proposal over what changed since. */
+  skipVersionCheck?: boolean;
 }
 
 /** The context of a `new_board` command (`board.create`): there is no board yet. */
@@ -205,9 +215,28 @@ export interface ControlNotification {
   boardId?: string;
 }
 
+/**
+ * The stored command of an accepted proposal (design 4.2, "Approved-proposal path"): its events
+ * are written with the actor that proposed it (Anson, or the system) and `approved_by` the person
+ * who accepted, while the parent run's own events (`proposal.accepted`) carry that person as actor.
+ * Only `proposal.accept` makes one, and the pipeline refuses an `onBehalfOf` that
+ * `on-behalf-of.ts` did not make.
+ */
+export interface DelegatedRun {
+  /** The proposer: `anson` or `system`, never a user. */
+  actor: Actor;
+  onBehalfOf: OnBehalfOf;
+  run: CommandRun<unknown>;
+  /** Runs in the same transaction right after the events of `run` are inserted, with their ids
+   * in order (`proposal.accept` stores them on the proposal row). */
+  afterInsert?(tx: Tx, inserted: readonly InsertedEvent[]): Promise<void>;
+}
+
 export interface CommandRun<O> {
   value: O;
   events: NewEvent[];
+  /** The stored command of an accepted proposal; see `DelegatedRun`. */
+  delegated?: DelegatedRun;
   /** One audit row, or several when `mergeRuns` joined the audit rows of child commands. */
   audit?: NewAudit | readonly NewAudit[];
   notifications?: BoardNotification[];
@@ -236,6 +265,50 @@ export type CommandOutcome<T> =
 
 export type SystemMode = 'never' | 'allowed' | 'only';
 
+/** One line of a proposal preview (design 8.3): a field, what it is now and what it would become.
+ * `field` is the name the command's events use in `payload.before` and `payload.after`, so the
+ * conflict check can compare them. */
+export interface FieldDiff {
+  field: string;
+  from: unknown;
+  to: unknown;
+  /** The part of the field the line is about when the field holds a list (the id of the
+   * criterion of `item.toggleCriterion`). Two proposals on the same field overlap only when
+   * neither names a part or both name the same one. */
+  target?: string;
+}
+
+/** The entity a proposal is about, for its base version and base event (design 8.3). Only commands
+ * on one item have one; creates, sprints and comments leave it out. */
+export interface ProposalTarget {
+  itemId: string;
+  itemKey: string;
+  /** The item's version now (the proposal's `base_version`). */
+  version: number;
+}
+
+/** How a command's input splits into fields a person may accept one by one (`fields` of
+ * `proposal.accept`). The change keys are the keys of `input.changes` when `container` is
+ * 'changes', otherwise the top-level keys of the input that are not in `fixed` (the keys that name
+ * the target row and its version). A command without it is accepted whole. */
+export interface ChangeKeys {
+  container?: 'changes';
+  fixed: readonly string[];
+  /** Change keys that belong together. A group is applied whole or not at all: when any key of it
+   * changed since the proposal was made the whole group is left out (a conflict when it is
+   * `required`, because the command cannot run without it), and `fields` may not name part of
+   * it. A `required` group must be named by `fields`. Keys the stored input does not have are
+   * ignored (`position` of an `item.move` without one). */
+  groups?: readonly KeyGroup[];
+}
+
+export interface KeyGroup {
+  /** For messages: "column and position". */
+  name: string;
+  keys: readonly string[];
+  required?: boolean;
+}
+
 interface CommandDefBase<I, S> {
   /** `area.verb`, for example `item.create`. */
   name: string;
@@ -253,6 +326,20 @@ interface CommandDefBase<I, S> {
   /** What the call targets, for the approval quote of design 7.6 (item keys or a sprint name).
    * Absent or null: no quote can approve the call. */
   approvalTarget?(input: I, state: S): ApprovalTarget | null;
+  /** The field-by-field preview of a proposal (design 8.3, `[{field, from, to}]`): what the call
+   * would change, from the loaded `state`. Declared by every command Anson may call and every
+   * `proposable` one; one without it gets a plain list of the input's keys. */
+  preview?(input: I, state: S): FieldDiff[];
+  /** The item a proposal of this call is about, with its version now. Absent or null: no base
+   * version and no conflict check. */
+  proposalTarget?(input: I, state: S): ProposalTarget | null;
+  /** How the input splits into fields that can be accepted one by one. Absent: all or nothing. */
+  changeKeys?: ChangeKeys;
+  /** True for a command on a sprint or a comment, which has no field-level conflict check: an
+   * accept with `overwrite` does not compare its stored `expectedVersion`. Never set it on a
+   * command on an item (those declare a `proposalTarget` and are checked against the item's
+   * current version); a unit test holds the allow-list to that. */
+  overwriteSkipsVersion?: boolean;
   /** Other users the command touches (a member, an assignee, a facilitator). The pipeline locks
    * them in its one ascending `lockUsers` call with the actor and approver, so the lock order
    * holds; read them from `ctx.users`. Never call `lockUsers` yourself. */
@@ -260,7 +347,7 @@ interface CommandDefBase<I, S> {
   /** Like `lockUserIds`, for a command whose users are named by stored rows (`undo.*` reads them
    * from events). Called by the pipeline inside the transaction, after the board lock and before
    * the users are locked; `boardId` is the locked board. Read immutable rows only. */
-  lockUserIdsFrom?(tx: Tx, boardId: string, input: I): Promise<string[]>;
+  lockUserIdsFrom?(tx: Tx, boardId: string, input: I, registry: CommandRegistry): Promise<string[]>;
   /** Constraints this command expects to hit, on top of `DEFAULT_CONSTRAINT_ERRORS`. */
   constraintErrors?: ConstraintErrors;
 }
@@ -305,12 +392,25 @@ export interface AnyCommandDef {
   declaresActionTypes: boolean;
   /** What the call targets, for the approval quote; null when no quote can approve it. */
   approvalTarget(input: unknown, state: unknown): ApprovalTarget | null;
+  /** The preview of a proposal; a plain list of the input's keys when the definition has none. */
+  preview(input: unknown, state: unknown): FieldDiff[];
+  /** True when the definition declared `preview`. */
+  declaresPreview: boolean;
+  proposalTarget(input: unknown, state: unknown): ProposalTarget | null;
+  /** Null: the command is accepted whole. */
+  changeKeys: ChangeKeys | null;
+  overwriteSkipsVersion: boolean;
   load(tx: Tx, ctx: RunContext, input: unknown): Promise<Result<unknown>>;
   /** False when the definition declared `versionOf: null`. */
   versioned: boolean;
   versionOf(input: unknown, state: unknown): VersionChecks;
   lockUserIds(input: unknown): string[];
-  lockUserIdsFrom(tx: Tx, boardId: string, input: unknown): Promise<string[]>;
+  lockUserIdsFrom(
+    tx: Tx,
+    boardId: string,
+    input: unknown,
+    registry: CommandRegistry,
+  ): Promise<string[]>;
   constraintErrors: ConstraintErrors;
   run(
     tx: Tx,

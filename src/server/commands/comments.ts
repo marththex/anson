@@ -8,6 +8,7 @@ import { err, ok } from '../../shared/result.js';
 import type { Result } from '../../shared/result.js';
 import type { Tx } from '../db/tx.js';
 import { defineCommand } from './define.js';
+import { fieldDiffs } from './field-diff.js';
 import { archivedItem, itemNotFound, loadItems } from './items.js';
 import type { ItemRecord } from './items.js';
 import type { RunContext } from './types.js';
@@ -98,6 +99,8 @@ export const commentAdd = defineCommand({
   input: commentAddInput,
   minRole: 'member',
   ansonAllowed: true,
+  changeKeys: { fixed: ['itemId'], groups: [{ name: 'text', keys: ['body'], required: true }] },
+  preview: (input) => fieldDiffs([['body', null, input.body]]),
   actionTypes: () => ['comment'],
   versionOf: null,
   async load(tx, ctx, input): Promise<Result<{ item: ItemRecord }>> {
@@ -143,9 +146,15 @@ export const commentAdd = defineCommand({
  */
 export const commentEdit = defineCommand({
   name: 'comment.edit',
+  overwriteSkipsVersion: true,
   input: commentEditInput,
   minRole: 'member',
   ansonAllowed: true,
+  changeKeys: {
+    fixed: ['commentId', 'expectedVersion'],
+    groups: [{ name: 'text', keys: ['body'], required: true }],
+  },
+  preview: (input, state: CommentState) => fieldDiffs([['body', state.comment.body, input.body]]),
   actionTypes: () => ['comment'],
   async load(tx, ctx, input): Promise<Result<CommentState>> {
     const comment = await loadComment(tx, ctx.board.id, input.commentId);

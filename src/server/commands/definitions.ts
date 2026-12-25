@@ -13,6 +13,7 @@ import { itemMove, itemRank, itemSetSprint } from './item-moves.js';
 import { itemAssign, itemCreate, itemToggleCriterion, itemUpdate } from './items.js';
 import { itemLink, itemUnlink } from './links.js';
 import { memberAdd, memberRemove, memberSetRole } from './members.js';
+import { proposalAccept, proposalCreate, proposalExpire, proposalReject } from './proposals.js';
 import { rankRebalance } from './rebalance.js';
 import { sprintComplete, sprintStart } from './sprint-lifecycle.js';
 import { sprintCreate, sprintSetCapacity, sprintUpdate } from './sprint-planning.js';
@@ -61,6 +62,10 @@ export const COMMAND_DEFINITIONS: readonly AnyCommandDef[] = [
   budgetSet,
   ansonPause,
   ansonResume,
+  proposalCreate,
+  proposalAccept,
+  proposalReject,
+  proposalExpire,
   undoEvent,
   undoRun,
 ];

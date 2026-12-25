@@ -8,11 +8,14 @@ import type { Result } from '../../shared/result.js';
 import type { Tx } from '../db/tx.js';
 import { crossesParkingLot, doneAtChange, isOverWipLimit } from '../domain/rules.js';
 import { defineCommand } from './define.js';
+import { fieldDiffs } from './field-diff.js';
 import {
   ITEM_CONSTRAINT_ERRORS,
   archivedItem,
   fieldError,
+  itemFieldPreview,
   itemNotFound,
+  itemProposalTarget,
   itemVersion,
   loadItems,
   noChange,
@@ -128,6 +131,16 @@ export const itemMove = defineCommand({
   input: itemMoveInput,
   minRole: 'member',
   ansonAllowed: true,
+  changeKeys: {
+    fixed: ['itemId', 'expectedVersion'],
+    groups: [{ name: 'column and position', keys: ['columnId', 'position'], required: true }],
+  },
+  proposalTarget: (_input, state: MoveState) => itemProposalTarget(state),
+  preview: (input, state: MoveState) =>
+    fieldDiffs([
+      ['columnId', state.item.columnId, input.columnId],
+      ['position', null, input.position ?? null],
+    ]),
   constraintErrors: ITEM_CONSTRAINT_ERRORS,
   actionTypes: (_input, state: MoveState): AutonomyActionType[] => [
     'move_item',
@@ -283,6 +296,12 @@ export const itemRank = defineCommand({
   input: itemRankInput,
   minRole: 'member',
   ansonAllowed: true,
+  changeKeys: {
+    fixed: ['itemId', 'expectedVersion'],
+    groups: [{ name: 'position', keys: ['position'], required: true }],
+  },
+  proposalTarget: (_input, state: RankState) => itemProposalTarget(state),
+  preview: (input) => fieldDiffs([['position', null, input.position]]),
   actionTypes: (): AutonomyActionType[] => ['rank_item'],
   async load(tx, ctx, input): Promise<Result<RankState>> {
     const loaded = await loadWithAnchor(tx, ctx.board.id, input.itemId, input.position);
@@ -357,6 +376,13 @@ export const itemSetSprint = defineCommand({
   input: itemSetSprintInput,
   minRole: 'member',
   ansonAllowed: true,
+  changeKeys: {
+    fixed: ['itemId', 'expectedVersion'],
+    groups: [{ name: 'sprint', keys: ['sprintId'], required: true }],
+  },
+  proposalTarget: (_input, state: SprintState) => itemProposalTarget(state),
+  preview: (input, state: SprintState) =>
+    itemFieldPreview(state.item, { sprintId: input.sprintId }),
   constraintErrors: ITEM_CONSTRAINT_ERRORS,
   actionTypes: (_input, state: SprintState): AutonomyActionType[] => [
     state.item.sprintState === 'active' || state.sprint?.state === 'active'

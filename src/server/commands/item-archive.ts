@@ -6,7 +6,14 @@ import type { Result } from '../../shared/result.js';
 import type { Tx } from '../db/tx.js';
 import { validateArchiveTransition } from '../domain/rules.js';
 import { defineCommand } from './define.js';
-import { compareByNumber, itemNotFound, itemVersion, loadItems } from './items.js';
+import { fieldDiffs } from './field-diff.js';
+import {
+  compareByNumber,
+  itemNotFound,
+  itemProposalTarget,
+  itemVersion,
+  loadItems,
+} from './items.js';
 import type { ItemRecord } from './items.js';
 import { itemSnap } from './snap.js';
 import type { NewEvent } from './types.js';
@@ -159,6 +166,8 @@ export const itemArchive = defineCommand({
   input: itemArchiveInput,
   minRole: 'member',
   ansonAllowed: true,
+  proposalTarget: (_input, state: ArchiveState) => itemProposalTarget(state),
+  preview: () => fieldDiffs([['archived', false, true]]),
   actionTypes: (input, state: ArchiveState): AutonomyActionType[] => [
     'archive_item',
     ...(affected(state, input.archiveChildren === true, true).some(
@@ -224,6 +233,8 @@ export const itemUnarchive = defineCommand({
   input: itemUnarchiveInput,
   minRole: 'member',
   ansonAllowed: true,
+  proposalTarget: (_input, state: ArchiveState) => itemProposalTarget(state),
+  preview: () => fieldDiffs([['archived', true, false]]),
   actionTypes: (input, state: ArchiveState): AutonomyActionType[] => [
     'edit_fields',
     ...(affected(state, input.archiveChildren === true, false).some(

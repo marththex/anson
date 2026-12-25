@@ -16,6 +16,7 @@ import {
 import { resolveAutonomy } from './autonomy.js';
 import type { AutonomyBoard, AutonomyDecision, AutonomySettings } from './autonomy.js';
 import type { Actor } from './types.js';
+import { mintOnBehalfOf } from './on-behalf-of.js';
 
 const ID = '3f2a9c1e-7b4d-4e8a-9c55-1d6e0a7b2c10';
 
@@ -28,7 +29,7 @@ const anson = (type: 'request' | 'schedule' | 'event' = 'request'): Actor => ({
   trigger: { type, ref: 'x' },
   reason: 'because',
 });
-const approvedBy = { approvedBy: ID, proposalId: ID };
+const approvedBy = mintOnBehalfOf(ID, ID);
 
 const board = (over: Partial<AutonomyBoard> = {}): AutonomyBoard => ({
   autonomyMode: 'autopilot',

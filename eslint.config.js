@@ -47,15 +47,27 @@ function dynamicImportGuard(side) {
   };
 }
 
+// An approval (`OnBehalfOf`) skips the autonomy resolver, the pause, the budget and the write
+// limits, so `proposal.accept` (src/server/commands/proposals.ts) is the only code that makes one,
+// through `mintOnBehalfOf`. A cast would make an unregistered object, which `isOnBehalfOf` and the
+// pipeline refuse; the selectors keep the cast out of the code anyway.
+const onBehalfOfCastGuards = ['TSAsExpression', 'TSTypeAssertion', 'TSSatisfiesExpression'].map(
+  (node) => ({
+    selector: `${node}[typeAnnotation.typeName.name='OnBehalfOf']`,
+    message: 'An OnBehalfOf is made only by mintOnBehalfOf, called from proposals.ts.',
+  }),
+);
+
 /**
- * @param {{ importMeta?: boolean, clock?: boolean, dynamicBans?: string[] }} options
+ * @param {{ importMeta?: boolean, clock?: boolean, dynamicBans?: string[], onBehalfOf?: boolean }} options
  */
-function guards({ importMeta = true, clock = false, dynamicBans = [] } = {}) {
+function guards({ importMeta = true, clock = false, dynamicBans = [], onBehalfOf = false } = {}) {
   return [
     exportDefault,
     snapshotGuard,
     ...(importMeta ? [importMetaGuard] : []),
     ...(clock ? clockGuards : []),
+    ...(onBehalfOf ? onBehalfOfCastGuards : []),
     ...dynamicBans.map(dynamicImportGuard),
   ];
 }
@@ -126,7 +138,10 @@ export default tseslint.config(
     files: ['src/server/**/*.ts'],
     ignores: ['src/server/**/*.test.ts'],
     rules: {
-      'no-restricted-syntax': ['error', ...guards({ clock: true, dynamicBans: ['web'] })],
+      'no-restricted-syntax': [
+        'error',
+        ...guards({ clock: true, dynamicBans: ['web'], onBehalfOf: true }),
+      ],
     },
   },
   {
@@ -135,8 +150,15 @@ export default tseslint.config(
     rules: {
       'no-restricted-syntax': [
         'error',
-        ...guards({ importMeta: false, clock: true, dynamicBans: ['web'] }),
+        ...guards({ importMeta: false, clock: true, dynamicBans: ['web'], onBehalfOf: true }),
       ],
+    },
+  },
+  {
+    // The module that makes an OnBehalfOf registers it, which is the one cast.
+    files: ['src/server/commands/on-behalf-of.ts'],
+    rules: {
+      'no-restricted-syntax': ['error', ...guards({ clock: true, dynamicBans: ['web'] })],
     },
   },
   {
@@ -202,6 +224,25 @@ export default tseslint.config(
   },
   {
     files: ['src/server/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            { group: ['**/web', '**/web/**'], message: 'Server code cannot import src/web.' },
+            {
+              group: ['**/on-behalf-of', '**/on-behalf-of.js'],
+              importNames: ['mintOnBehalfOf'],
+              message: 'Only proposals.ts (proposal.accept) makes an OnBehalfOf.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // proposal.accept is the one maker; unit tests may build one to test what takes it.
+    files: ['src/server/commands/proposals.ts', 'src/server/**/*.test.ts'],
     rules: {
       'no-restricted-imports': [
         'error',

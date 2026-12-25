@@ -4,6 +4,12 @@ import { z } from 'zod';
 import { applyCommand } from '../../src/server/commands/apply';
 import { lockBoard } from '../../src/server/commands/context';
 import { defineCommand, defineNewBoardCommand } from '../../src/server/commands/define';
+import {
+  proposalAccept,
+  proposalCreate,
+  proposalExpire,
+  proposalReject,
+} from '../../src/server/commands/proposals';
 import { createRegistry } from '../../src/server/commands/registry';
 import type { CommandRegistry } from '../../src/server/commands/registry';
 import type { NewEvent } from '../../src/server/commands/types';
@@ -413,12 +419,32 @@ export const proposable = defineCommand({
   minRole: 'owner',
   proposable: true,
   versionOf: null,
+  actionTypes: () => ['update_style_guide'],
   run: (_tx, ctx) =>
     Promise.resolve(
       ok({
         value: null,
         events: [
           { entityType: 'board', entityId: ctx.board.id, type: 'test.proposed', undoable: false },
+        ],
+      }),
+    ),
+});
+
+/** Anson may run it, and only an Owner may approve it (the stored command's minRole). */
+export const ansonOwnerOnly = defineCommand({
+  name: 'test.ansonOwnerOnly',
+  input: z.strictObject({}),
+  minRole: 'owner',
+  ansonAllowed: true,
+  actionTypes: () => ['pin_chart'],
+  versionOf: null,
+  run: (_tx, ctx) =>
+    Promise.resolve(
+      ok({
+        value: null,
+        events: [
+          { entityType: 'board', entityId: ctx.board.id, type: 'test.owned', undoable: false },
         ],
       }),
     ),
@@ -515,10 +541,14 @@ export const TEST_COMMANDS = [
   touchImplicit,
   lockUsersCommand,
   proposable,
+  ansonOwnerOnly,
   composite,
   dbError,
 ];
 
+/** The proposal commands, for a registry that runs the approved path. */
+export const PROPOSAL_COMMANDS = [proposalCreate, proposalAccept, proposalReject, proposalExpire];
+
 export function testRegistry(): CommandRegistry {
-  return createRegistry(TEST_COMMANDS);
+  return createRegistry([...TEST_COMMANDS, ...PROPOSAL_COMMANDS]);
 }

@@ -30,6 +30,7 @@ import {
   notifyBoard,
   notifyControl,
 } from './events.js';
+import { isOnBehalfOf } from './on-behalf-of.js';
 import { commandRegistry } from './registry.js';
 import type { CommandRegistry } from './registry.js';
 import type {
@@ -164,6 +165,7 @@ async function transaction(
   input: unknown,
   ctx: CommandContext,
   commandId: string,
+  registry: CommandRegistry,
 ): Promise<CommandResult> {
   // Lock order (AGENTS.md): the per-board lock first, so event ids of one board are
   // commit-ordered; then the users rows; then dependent rows. `board.create` has no board yet: it
@@ -176,10 +178,9 @@ async function transaction(
   // Users: once, ascending id, after the board lock and before any dependent row. The command
   // names the other users it touches (`lockUserIds`), so they join this one statement.
   const actorId = actorUserId(ctx);
-  const approverId = ctx.onBehalfOf?.approvedBy;
   const namedByRows =
-    lockedBoardId === null ? [] : await def.lockUserIdsFrom(tx, lockedBoardId, input);
-  const lockIds = [actorId ?? undefined, approverId, ...def.lockUserIds(input), ...namedByRows];
+    lockedBoardId === null ? [] : await def.lockUserIdsFrom(tx, lockedBoardId, input, registry);
+  const lockIds = [actorId ?? undefined, ...def.lockUserIds(input), ...namedByRows];
   const users = await lockUsers(tx, lockIds, 'share');
   const lockedUserIds: ReadonlySet<string> = new Set(
     lockIds.filter((id): id is string => id !== undefined),
@@ -211,31 +212,20 @@ async function transaction(
     const loaded = await loadBoardContext(tx, ctx.boardKey, principal.value);
     if (!loaded.ok) return loaded;
     board = loaded.value;
-    let approver: BoardContext | null = null;
-    if (ctx.onBehalfOf !== undefined) {
-      const approving = users.get(ctx.onBehalfOf.approvedBy);
-      if (approving === undefined || approving.kind !== 'human' || !approving.isActive) {
-        return err(commandError('forbidden', 'The approver is not an active user.'));
-      }
-      const approverBoard = await loadBoardContext(tx, ctx.boardKey, {
-        kind: 'user',
-        userId: ctx.onBehalfOf.approvedBy,
-        isAdmin: approving.role === 'admin',
-      });
-      if (!approverBoard.ok) {
-        return err(commandError('forbidden', 'The approver is not a member of this board.'));
-      }
-      approver = approverBoard.value;
-    }
+    // No caller arrives with an approval (`executeCommand` refuses one): the approved path is the
+    // child context `proposal.accept` builds, so a command here has no approver.
     const rc: RunContext = {
       ...ctx,
+      registry,
       board,
       commandId,
       now,
       actorUserId: actorId,
       users,
       lockedUserIds,
-      approver,
+      approver: null,
+      // Only the child context of `proposal.accept` may skip the version check.
+      skipVersionCheck: false,
     };
     if (isAnsonRun(rc) && isDirectAnson(rc)) {
       // Anson's own call (not one a person approved): permission, the per-run budget, load and
@@ -270,14 +260,40 @@ async function transaction(
     boardId: board?.id ?? null,
     commandId,
     now,
-    actor: eventActorFields(ctx.actor, ctx.onBehalfOf),
+    actor: eventActorFields(ctx.actor),
     events: run.events,
   });
   // A proposal changes nothing on the item, so it is not an Anson edit to mark.
   if (ctx.actor.type === 'anson' && proposalId === null) await markAnsonEvents(tx, inserted);
-  for (const audit of auditRows(run)) await writeAuditRow(tx, ctx, now, audit);
-  await notifyBoard(tx, inserted, run.notifications ?? [], board?.id ?? lockedBoardId);
-  await notifyControl(tx, run.control ?? []);
+  const notifications = [...(run.notifications ?? [])];
+  const control = [...(run.control ?? [])];
+  const audits = auditRows(run);
+  // The stored command of an accepted proposal: written with its proposer as the actor and the
+  // person who accepted as `approved_by`, after the parent's own events (`proposal.accepted`).
+  const delegated = run.delegated;
+  if (delegated !== undefined) {
+    if (board === null || delegated.actor.type === 'user' || !isOnBehalfOf(delegated.onBehalfOf)) {
+      throw new Error(
+        'a delegated run needs a board, a proposer that is not a user and an approval',
+      );
+    }
+    const stored = await insertEvents(tx, {
+      boardId: board.id,
+      commandId,
+      now,
+      actor: eventActorFields(delegated.actor, delegated.onBehalfOf),
+      events: delegated.run.events,
+    });
+    if (delegated.actor.type === 'anson') await markAnsonEvents(tx, stored);
+    await delegated.afterInsert?.(tx, stored);
+    inserted.push(...stored);
+    notifications.push(...(delegated.run.notifications ?? []));
+    control.push(...(delegated.run.control ?? []));
+    audits.push(...auditRows(delegated.run));
+  }
+  for (const audit of audits) await writeAuditRow(tx, ctx, now, audit);
+  await notifyBoard(tx, inserted, notifications, board?.id ?? lockedBoardId);
+  await notifyControl(tx, control);
 
   const outcome: CommandOutcome<unknown> =
     proposalId === null
@@ -303,22 +319,23 @@ export async function executeCommand(
   try {
     const def = registry.get(name);
     if (def === undefined) throw new Error(`Unknown command ${name}`);
+    // An approval is made inside `proposal.accept`, after it has locked the proposal and seen it
+    // pending on this board (design 4.2). No caller passes one in, whoever the actor is: a caller
+    // bug, refused before anything runs.
+    if (ctx.onBehalfOf !== undefined) {
+      return err(commandError('forbidden', 'A command cannot carry an approval.'));
+    }
     // Every Anson attempt counts against the write limits, whatever its outcome (design 7.6):
     // before validation, so an invalid or rejected call is counted too.
     const charged = chargeWriteAttempt(ctx);
     if (!charged.ok) return err(scrubError(charged.error));
     const input = validate(def, rawInput, ctx);
     if (!input.ok) return input;
-    // A person's own command is never approved on behalf of someone else: a caller bug, refused
-    // before anything runs.
-    if (ctx.actor.type === 'user' && ctx.onBehalfOf !== undefined) {
-      return err(commandError('forbidden', 'A user command cannot carry an approval.'));
-    }
     const hidden = await precheckMembership(def, ctx);
     if (hidden !== null) return hidden;
     const commandId = randomUUID();
     const result = await withTx(ctx.pool, (tx) =>
-      transaction(tx, def, input.value, ctx, commandId),
+      transaction(tx, def, input.value, ctx, commandId, registry),
     );
     // Whatever a command returned, an error leaves with only the fields a client may see.
     return result.ok ? result : err(scrubError(result.error));

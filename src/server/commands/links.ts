@@ -8,6 +8,7 @@ import type { Tx } from '../db/tx.js';
 import { validateLink } from '../domain/rules.js';
 import type { LinkEdge } from '../domain/rules.js';
 import { defineCommand } from './define.js';
+import { fieldDiffs } from './field-diff.js';
 import { itemNotFound, loadItems } from './items.js';
 import type { ItemRecord } from './items.js';
 import { itemSnap } from './snap.js';
@@ -86,6 +87,10 @@ export const itemLink = defineCommand({
   input: itemLinkInput,
   minRole: 'member',
   ansonAllowed: true,
+  preview: (input) =>
+    fieldDiffs([
+      ['links', null, { fromItemId: input.fromItemId, toItemId: input.toItemId, type: input.type }],
+    ]),
   versionOf: null,
   constraintErrors: LINK_CONSTRAINT_ERRORS,
   actionTypes: (): AutonomyActionType[] => ['link_items'],
@@ -178,6 +183,18 @@ export const itemUnlink = defineCommand({
   input: itemUnlinkInput,
   minRole: 'member',
   ansonAllowed: true,
+  preview: (_input, state: UnlinkState) =>
+    fieldDiffs([
+      [
+        'links',
+        {
+          fromItemId: state.link.fromItemId,
+          toItemId: state.link.toItemId,
+          type: state.link.type,
+        },
+        null,
+      ],
+    ]),
   versionOf: null,
   actionTypes: (): AutonomyActionType[] => ['link_items'],
   load: (tx, ctx, input) => loadLink(tx, ctx.board.id, input.linkId),

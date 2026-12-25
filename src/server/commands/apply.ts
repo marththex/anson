@@ -5,6 +5,7 @@ import type { Result } from '../../shared/result.js';
 import type { NewAudit } from '../audit/audit.js';
 import type { Tx } from '../db/tx.js';
 import { mapConstraintError } from './constraints.js';
+import { isOnBehalfOf } from './on-behalf-of.js';
 import { checkApprover, checkPermission } from './permissions.js';
 import type {
   AnyCommandDef,
@@ -100,6 +101,11 @@ export function checkAccess(def: AnyCommandDef, input: unknown, ctx: RunContext)
       `${def.name}: ${unlocked.length} user(s) it touches were not locked by the calling command (add them to its lockUserIds)`,
     );
   }
+  // An approval that `proposal.accept` did not make (a cast object) skips every Anson check, so it
+  // is a bug, not a Result: throw.
+  if (ctx.onBehalfOf !== undefined && !isOnBehalfOf(ctx.onBehalfOf)) {
+    throw new Error(`${def.name}: onBehalfOf was not made by proposal.accept`);
+  }
   const allowed = checkPermission(def, ctx.actor, ctx.board, ctx.onBehalfOf !== undefined);
   if (!allowed.ok) return allowed;
   if (ctx.onBehalfOf !== undefined) {
@@ -121,6 +127,7 @@ export async function loadChecked(
 ): Promise<Result<unknown>> {
   const state = await mapped(def, () => def.load(tx, ctx, input));
   if (!state.ok) return state;
+  if (ctx.skipVersionCheck === true) return state;
   const conflict = versionConflict(def.versionOf(input, state.value));
   if (!conflict.ok) return conflict;
   return state;
