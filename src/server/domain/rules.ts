@@ -64,6 +64,10 @@ export function isBlocked(
   return incomingBlockers.some((b) => b.archived !== true && b.statusGroup !== 'done');
 }
 
+/** Item types that carry an estimate: a task is part of its story, an epic sums its children. The
+ * "missing estimate" rule (`anson/rules/estimates.ts`, `boardOverview`) looks at these only. */
+export const ESTIMABLE_TYPES: readonly ItemTypeName[] = ['story', 'bug', 'spike'];
+
 export interface LinkEdge {
   fromItemId: string;
   toItemId: string;

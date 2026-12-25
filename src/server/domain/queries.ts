@@ -13,6 +13,7 @@ import type { Queryable } from '../commands/context.js';
 import type { BoardRoleName } from '../commands/types.js';
 import { MEMORY_EVENT_SQL, canReadMemory } from './memory.js';
 import {
+  ESTIMABLE_TYPES,
   countWorkingDays,
   countsAsCompleted,
   isBlocked,
@@ -24,6 +25,7 @@ import {
 import type { IncomingBlocker } from './rules.js';
 import type { SearchPlan } from './search.js';
 import { undoneSql } from './undone.js';
+import { staleCutoff } from './working-time.js';
 
 type StatusGroup = 'todo' | 'in_progress' | 'review' | 'done' | 'parking_lot';
 
@@ -1173,28 +1175,14 @@ export interface BoardOverview {
     limit: number;
     count: number;
   }[];
-  /** Stories still to do with no points. */
+  /** Committed items (in the active sprint) of an estimable type, not done, with no points. */
   unestimated: { count: number; keys: string[] };
   /** Work in progress or in review whose last event is older than the cutoff. */
   stale: { count: number; keys: string[] };
   pendingProposals: number;
 }
 
-/**
- * The working-day cutoff of the stale rule: `staleDays` working days before `now` (UTC), so an item
- * with no event since then is stale. A board with no working day falls back to calendar days.
- */
-export function staleCutoff(now: Date, staleDays: number, workingDays: readonly number[]): Date {
-  const days = new Set(workingDays);
-  const cutoff = new Date(now);
-  let left = Math.max(0, staleDays);
-  for (let guard = 0; left > 0 && guard < 400; guard++) {
-    cutoff.setUTCDate(cutoff.getUTCDate() - 1);
-    const weekday = cutoff.getUTCDay() === 0 ? 7 : cutoff.getUTCDay();
-    if (days.size === 0 || days.has(weekday)) left--;
-  }
-  return cutoff;
-}
+export { staleCutoff };
 
 /** Counts and key lists of one board for a first look; every list is cut by SQL to `OVERVIEW_KEYS`. */
 export async function boardOverview(
@@ -1202,11 +1190,16 @@ export async function boardOverview(
   boardId: string,
   now: Date,
 ): Promise<BoardOverview> {
-  const board = await db.query<{ stale_days: number; working_days: number[] }>(
-    'SELECT stale_days, working_days::int[] AS working_days FROM boards WHERE id = $1',
+  const board = await db.query<{ stale_days: number; working_days: number[]; timezone: string }>(
+    'SELECT stale_days, working_days::int[] AS working_days, timezone FROM boards WHERE id = $1',
     [boardId],
   );
-  const cutoff = staleCutoff(now, board[0]?.stale_days ?? 3, board[0]?.working_days ?? []);
+  const cutoff = staleCutoff(
+    now,
+    board[0]?.stale_days ?? 3,
+    board[0]?.working_days ?? [],
+    board[0]?.timezone ?? 'UTC',
+  );
   const [sprint, counts, blocked, wip, unestimated, stale, pending] = await Promise.all([
     listSprints(
       { query: (t, v) => db.query(t, v) },
@@ -1239,10 +1232,12 @@ export async function boardOverview(
     db.query<{ key: string; n: number }>(
       `SELECT i.key, count(*) OVER ()::int AS n
          FROM items i JOIN columns c ON c.board_id = i.board_id AND c.id = i.column_id
-        WHERE i.board_id = $1 AND i.archived_at IS NULL AND i.type = 'story' AND i.points IS NULL
+        JOIN sprints sp ON sp.board_id = i.board_id AND sp.id = i.sprint_id
+        WHERE i.board_id = $1 AND i.archived_at IS NULL AND i.points IS NULL
+          AND sp.state = 'active' AND sp.archived_at IS NULL AND i.type = ANY($2::text[])
           AND c.status_group IN ('todo', 'in_progress', 'review')
         ORDER BY i.number LIMIT ${OVERVIEW_KEYS}`,
-      [boardId],
+      [boardId, [...ESTIMABLE_TYPES]],
     ),
     db.query<{ key: string; n: number }>(
       `SELECT i.key, count(*) OVER ()::int AS n

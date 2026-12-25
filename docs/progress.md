@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-26 — Rules layer: stale, WIP, missing estimates, blocked
-- Last updated: 2026-12-25 (tasks done: 80/162)
+- Current task: P3-27 — Chat service: conversations, streaming messages endpoint, cancel, local replies
+- Last updated: 2026-12-25 (tasks done: 81/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

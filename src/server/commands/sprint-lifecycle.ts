@@ -28,6 +28,7 @@ import {
 import type { SprintRecord } from './sprint-planning.js';
 import { itemSnap } from './snap.js';
 import type { NewEvent } from './types.js';
+import { localDate } from '../domain/working-time.js';
 
 /** A second start racing the first would hit the partial unique index of design 3.2
  * (`sprints_one_active_idx`); it means the same as the pre-check under the board lock. */
@@ -210,12 +211,7 @@ interface CompleteState {
 
 /** Today's date in the board's time zone (`YYYY-MM-DD`). */
 function boardToday(now: Date, timezone: string): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: timezone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(now);
+  return localDate(now, timezone);
 }
 
 /**

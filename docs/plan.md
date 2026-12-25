@@ -1589,6 +1589,7 @@ Commands, in order (all must pass):
   - `loadTimelines(board, range)` reads `item.created|updated|moved|sprintSet|archived|unarchived`, `sprint.started|completed` events with `payload.snap` plus sprints, commitments, capacity, members, timezone and working days and builds `ItemTimeline` steps; `stateAt(item, t)` is the last step at or before `t` (none means not created); nothing reads the live `items` table.
   - `calendar.ts` (luxon) buckets days in the board time zone, lists working days, computes ideal-burn days (no ideal burn on non-working days) and sprint working-day counts; tests cover a DST change inside a sprint and a zone ahead of UTC.
   - Completed-sprint evaluation instants are taken before the completion command (so carried-over items still count as remaining on the last day); an integration test over the seed proves the timeline matches the items table at "now".
+  - Carry-over from P3-26: the board calendar reuses (or extends) src/server/domain/working-time.ts (zone fallback to UTC, working days, DST-safe cutoffs, today in the board zone) rather than adding a second calendar; one definition of working days for rules, triggers and metrics, with tests.
 - Verify: `npm test -- src/server/metrics/calendar`; `npx jest test/integration/timeline`.
 
 ### P4-02 · Burndown and burnup
@@ -1789,6 +1790,10 @@ Commands, in order (all must pass):
   - Rule findings (stale in progress over the stale limit, column over WIP, story in the active sprint with no points, blocked over 1 day) are written through `notice.upsert` and resolved through `notice.resolve` as the `system` actor; a repeated finding does not duplicate while open; dismissed notices stay dismissed; `GET /api/boards/:key/notices` feeds "Needs you" under "Heads up".
   - Housekeeping job (`board_id` null) runs `proposal.expire` for 14-day-old proposals, `rank.rebalance` when needed, the hourly stale sweep and the earned-autonomy sweep, only through system commands (never direct table writes); a WIP breach finding is also created inline after `item.move` into an over-limit column.
   - Integration tests with the fake clock for each finding kind and the dedupe behaviour.
+  - Carry-over from P3-26 review A (L1): REQ-JOB-07 says blocked over 1 day; add blocked-since data to the rule state (from the event that set the blocked reason or added the open blocks link) and an age threshold before a blocked notice, with a test.
+  - Carry-over from P3-26 review A (L3): an event written for a notice (if notices write events.item_id) must not count as movement for the stale rule, in both src/server/anson/rules/load.ts and the boardOverview SQL, so raising a stale notice cannot reset staleness and resolve itself; test the no flip-flop case.
+  - Carry-over from P3-26 review A (L4): rule fingerprints (stale_item:<item>:<column>, wip_breach:<column>:<limit>, missing_estimate:<item>, blocked_item:<item>) repeat after a notice is dismissed, and the notices unique index covers open notices only; a dismissed notice must not be re-created on the next pass for the same situation (remember dismissed fingerprints until the situation clears), with a test.
+  - Carry-over from P3-26 review A (L9): the post-move WIP check of design 7.10 uses a column-scoped query (count of unarchived items in the target column against its limit) instead of loadRuleState, which loads every unarchived item and link of the board.
 - Verify: `npx jest test/integration/housekeeping`.
 
 ### P4-18 · Report builder, report job, summary with number check, report API

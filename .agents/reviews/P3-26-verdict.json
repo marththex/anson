@@ -1,0 +1,1 @@
+{"task":"P3-26","approved":true,"reviewers":{"a":{"round":1,"high":0,"medium":0,"low":9}},"lowFixed":["L2","L5","L6","L7","L8"],"carried":{"L1":"P4-17","L3":"P4-17","L4":"P4-17","L9":"P4-17","calendar":"P4-01"},"verify":{"suites":185,"passed":6520,"skipped":2,"lines":96.24},"leftovers":"none"}
