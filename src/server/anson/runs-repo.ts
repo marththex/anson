@@ -251,6 +251,30 @@ export async function addRunWrites(
 }
 
 /**
+ * Adds the tokens a sub-task run spent to the run that called it, so the caller's per-run budget
+ * (design 7.7) counts them. The sub-task's own `model_calls` rows already count for the day; this
+ * only moves the run's total (`tokens_in`, `tokens_out`, `tokens_cached`).
+ */
+export async function addRunUsage(
+  pool: Pool,
+  boardId: string,
+  runId: string,
+  usage: { input: number; output: number; cached: number },
+): Promise<void> {
+  if (usage.input + usage.output + usage.cached <= 0) return;
+  await withTx(pool, async (tx) => {
+    await tx.query(
+      `UPDATE anson_runs
+          SET tokens_in = tokens_in + $3, tokens_out = tokens_out + $4,
+              tokens_cached = tokens_cached + $5
+        WHERE board_id = $1 AND id = $2`,
+      [boardId, runId, usage.input, usage.output, usage.cached],
+    );
+    return ok(undefined);
+  });
+}
+
+/**
  * Closes the run once (a run that is no longer `running` is left alone): `closed`, `not_running`
  * (it was closed before), or `error` when the transaction failed and the row may still say `running`.
  */

@@ -51,7 +51,7 @@ import { BoardLookup, fail } from './write-common.js';
 // Who reads
 // ---------------------------------------------------------------------------------------------
 
-interface Reader {
+export interface Reader {
   db: Queryable;
   board: BoardContext;
   /** The reader may read Anson memory (a Member or an Owner; the system, for a board's own run). */
@@ -100,7 +100,7 @@ type Body<N extends ToolName> = (
 ) => Promise<ToolOutcome>;
 
 /** A read handler: the run is alive and its reader may read the board, then `body`. */
-function reading<N extends ToolName>(body: Body<N>): ToolHandler<N> {
+export function reading<N extends ToolName>(body: Body<N>): ToolHandler<N> {
   return async (args, ctx) => {
     if (ctx.signal.aborted) return fail('cancelled', 'The run was cancelled.');
     const reader = await readerOf(ctx);

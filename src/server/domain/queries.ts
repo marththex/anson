@@ -295,6 +295,19 @@ export async function findItemId(
   return rows[0]?.id;
 }
 
+/** The type and title of a live (not archived) item of the board by its key, for a prompt that quotes it. */
+export async function findLiveItemBrief(
+  db: Queryable,
+  boardId: string,
+  key: string,
+): Promise<{ type: string; title: string } | undefined> {
+  const rows = await db.query<{ type: string; title: string }>(
+    'SELECT type, title FROM items WHERE board_id = $1 AND key = $2 AND archived_at IS NULL',
+    [boardId, key],
+  );
+  return rows[0];
+}
+
 export const LINK_LABELS = {
   blocks: { outgoing: 'blocks', incoming: 'is blocked by' },
   relates: { outgoing: 'relates to', incoming: 'relates to' },

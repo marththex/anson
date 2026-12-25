@@ -60,6 +60,7 @@ import type { Origin, RunMessage } from './history.js';
 import { CALL_WALL_CLOCK_MS, callModel } from './model-call.js';
 import type { Reply } from './model-call.js';
 import {
+  addRunUsage,
   addRunWrites,
   appendMessage,
   closeRun,
@@ -338,7 +339,14 @@ class RunDriver {
       this.tierSetup = current;
       const setup = current;
       const origin: Origin = { providerId: setup.providerId, model: setup.model };
-      const inputs = await loadGuardInputs(this.db, this.boardId, this.runId, deps.clock.now());
+      // A sub-task is held to its caller's per-run budget: it reads the caller's tokens, which
+      // already hold what this child has spent (`persistRows`).
+      const inputs = await loadGuardInputs(
+        this.db,
+        this.boardId,
+        task.subtaskOf?.runId ?? this.runId,
+        deps.clock.now(),
+      );
       if (inputs === undefined) return this.end('failed', 'internal', this.internalNotice());
       const key = calibrationKey(setup);
       const room = usable(
@@ -807,6 +815,16 @@ class RunDriver {
     if (!saved.ok) throw new Error(`The model calls were not recorded (${saved.error.code}).`);
     const total = sumUsage([this.counters.usage, ...rows.map((r) => r.usage)]);
     this.counters.usage = total;
+    const parent = this.task.subtaskOf;
+    if (parent !== undefined) {
+      const spent = sumUsage(rows.map((r) => r.usage));
+      await addRunUsage(this.deps.pool, this.boardId, parent.runId, spent);
+      try {
+        parent.charge?.(spent);
+      } catch {
+        // The caller's counter must not stop the sub-task from closing.
+      }
+    }
   }
 
   // -------------------------------------------------------------------------------------------
@@ -863,7 +881,8 @@ class RunDriver {
     response?: ModelResponse,
     value?: unknown,
   ): Promise<RunResult> {
-    if (notice !== undefined) {
+    // A sub-task is silent: its caller decides what the person is told.
+    if (notice !== undefined && this.task.subtaskOf === undefined) {
       await this.postNotice(notice);
       this.emit({ type: 'notice', text: notice });
     }
@@ -1000,6 +1019,9 @@ class RunDriver {
       pool: deps.pool,
       clock: deps.clock,
       signal: deps.signal ?? new AbortController().signal,
+      chargeSubtask: (spent) => {
+        this.counters.usage = sumUsage([this.counters.usage, { ...spent, estimated: false }]);
+      },
       access: this.access,
       commandContext: (call): CommandContext => ({
         actor: {

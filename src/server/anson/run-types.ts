@@ -48,6 +48,17 @@ export interface TaskSpec {
   stream?: boolean;
   /** The task's own text, the first user message of a run that has no thread (a scheduled run). */
   input?: string;
+  /**
+   * Set for a sub-task of the sub-task tools (P3-25): this run is a child of the run `runId`. It is
+   * silent (no notice in the board channel, no event: only the caller decides what the person
+   * sees), its budget guard reads the caller's tokens (the caller's per-run budget is the limit,
+   * so a child never has a budget of its own), and the tokens of each of its calls are added to the
+   * caller's row at once and reported to `charge` (the caller's in-memory totals).
+   */
+  subtaskOf?: {
+    runId: string;
+    charge?: (usage: { input: number; output: number; cached: number }) => void;
+  };
 }
 
 /** Events a chat run sends to its client (design 7.1). `delta` text is provisional. */
@@ -173,6 +184,8 @@ export interface ToolContext {
   clock: Clock;
   /** Aborted when the person cancels the run. */
   signal: AbortSignal;
+  /** Adds tokens a sub-task of this run spent to the run's own totals (P3-25, `TaskSpec.subtaskOf`). */
+  chargeSubtask?: (usage: { input: number; output: number; cached: number }) => void;
   /** Which tools this run may call now; `request_tools` asks it for more groups. */
   access: ToolAccess;
   /**

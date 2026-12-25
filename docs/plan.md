@@ -1327,6 +1327,7 @@ Commands, in order (all must pass):
   - Carry-over from P3-21 review B: every request-triggered run is started with its conversation id (the context builder treats a run with no conversation like the board channel, which includes team notes); the chat service never starts a request run without a conversation, with a test.
   - Carry-over from P3-21 review B2: add an agent-loop test that the context builder receives the loop own calibration instance through ContextRequest.calibration (run.ts), and a capToolResult shrink-loop test with an astral character at the cut so no lone surrogate is sent.
   - Carry-over from P3-22 review B (L6): the chat service builds tool access with createAnsonToolAccess (src/server/anson/tools) so request_tools, auto-grant and pregrant work; never pass a hand-made tool list for chat.
+  - Carry-over from P3-25 review A (L5): the production tool registry passes createSubtaskHandlers({client, tiers, calibration}) as `extra` to createAnsonToolRegistry, so draft_story_text, extract_tasks and write_summary work in chat runs (they answer not_available without it); an integration test through the chat endpoint drafts a story with the fake model server.
 - Verify: `npx jest test/integration/chat`.
 
 ### P3-28 · Drafting tasks: clarifying questions, draft fallback, epic breakdown, text extraction
@@ -1390,6 +1391,7 @@ Commands, in order (all must pass):
   - Carry-over from P3-11: Test results show notStoredReason (provider_changed / tier_changed: "settings changed while the test ran, run it again"); testing an archived provider shows the 409 "Restore the provider first" message; validation errors highlight the field named by the field path (extraHeaders / extraBody paths stop at the field name and never echo keys or values); tiers are listed triage, writer, planner.
   - Carry-over from P3-11: the extra_body help text says it is not secret, that credential-like keys are refused (put keys in API key / Extra headers), and that known non-secret names such as prompt_cache_key and stop_token are allowed; capabilities shown are from the latest test (a later single-model provider test replaces an earlier tier merge), so show when they were last tested.
   - Carry-over from P3-20 review B2: budget settings (per-run and per-day token budgets) are validated with an upper bound that keeps anson_runs.tokens_in/tokens_out sums inside a Postgres integer even with the per-call clamp of 100,000,000 (or the columns move to bigint in a forward migration), with a test at the bound.
+  - Carry-over from P3-25 review A (L9): sub-task child runs (trigger_ref starting with run:) carry token totals that are also charged to their caller run; any usage figure that sums anson_runs tokens must skip child rows (sum model_calls for spend instead), with a test.
 - Verify: `npm test -- src/web/features/settings/ModelsTab`.
 
 ### P3-32 · Wizard steps 2 (connect a model, skippable) and 5 (Tell Anson about the project)

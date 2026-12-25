@@ -2,8 +2,9 @@
  * The tool registry of Anson (design 7.4, REQ-TOOL-01): the fixed list of `catalog.ts`, each tool
  * with its strict Zod arguments converted to JSON Schema, plus its handler: the 17 write tools of
  * P3-23 (items, sprints, memory) are built in as `WRITE_HANDLERS`, the nine read tools of P3-24 as
- * `READ_HANDLERS`. A tool with no handler yet (`find_similar_stories`, `get_retro`, the metric and
- * sub-task tools, the retro and helper tools)
+ * `READ_HANDLERS`, and `check_story_style` of P3-25 as `STYLE_HANDLERS` (the three sub-task tools that
+ * call a model come from `createSubtaskHandlers`). A tool with no handler yet (`find_similar_stories`,
+ * `get_retro`, the metric tools, the retro and helper tools)
  * answers `not_available`; `request_tools` is built in here because it only talks to the run's
  * tool access. `groups.ts` holds the groups, the per-task table and the chat access; `exec.ts` what
  * happens to a result; `pregrant.ts` the keyword rules.
@@ -16,6 +17,7 @@ import { systemText } from './exec.js';
 import { READ_HANDLERS } from './read.js';
 import { ITEM_WRITE_HANDLERS } from './write-items.js';
 import { MEMORY_WRITE_HANDLERS } from './write-memory.js';
+import { STYLE_HANDLERS } from './subtasks.js';
 import { SPRINT_WRITE_HANDLERS } from './write-sprints.js';
 
 export {
@@ -74,6 +76,16 @@ export const WRITE_HANDLERS: ToolHandlers = {
 /** The handlers of the nine read tools (read.ts): they read through the REST query layer. */
 export { READ_HANDLERS };
 
+/**
+ * The sub-task tools (P3-25, `subtasks.ts`): `check_story_style` is built in (it has no guide to
+ * check against yet); `draft_story_text`, `extract_tasks` and `write_summary` call a model, so
+ * `createSubtaskHandlers(deps)` makes them from the loop's client and tiers and they are passed to
+ * `createAnsonToolRegistry` as its `handlers` argument. Without them those three answer
+ * `not_available`.
+ */
+export { STYLE_HANDLERS };
+export { createSubtaskHandlers } from './subtasks.js';
+
 const NOT_AVAILABLE: ToolOutcome = {
   value: {
     error: 'not_available',
@@ -123,7 +135,12 @@ const requestTools: ToolHandler<'request_tools'> = (args, ctx) => {
  * `definitions`. Which tools a run may call is the task's access, not the registry.
  */
 export function createAnsonToolRegistry(extra: ToolHandlers = {}): ToolRegistry {
-  const handlers: ToolHandlers = { ...READ_HANDLERS, ...WRITE_HANDLERS, ...extra };
+  const handlers: ToolHandlers = {
+    ...READ_HANDLERS,
+    ...WRITE_HANDLERS,
+    ...STYLE_HANDLERS,
+    ...extra,
+  };
   const specs: ToolSpec[] = TOOL_NAMES.map((name) => {
     const entry = TOOL_CATALOG[name];
     const given =

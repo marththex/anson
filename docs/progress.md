@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-25 — Sub-task tools: draft_story_text, extract_tasks, check_story_style, write_summary
-- Last updated: 2026-12-25 (tasks done: 79/162)
+- Current task: P3-26 — Rules layer: stale, WIP, missing estimates, blocked
+- Last updated: 2026-12-25 (tasks done: 80/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 
