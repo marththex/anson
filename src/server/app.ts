@@ -14,6 +14,7 @@ import { registerAdminUserRoutes } from './api/admin-users.js';
 import { registerBoardInviteRoutes } from './api/board-invites.js';
 import { registerBoardRoutes } from './api/boards.js';
 import { registerCommandRoute } from './api/commands.js';
+import { registerActivityRoutes } from './api/activity.js';
 import { registerEventRoutes } from './api/events.js';
 import { registerItemRoutes } from './api/items.js';
 import { registerProposalRoutes } from './api/proposals.js';
@@ -192,6 +193,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     registerProposalRoutes(app, deps.auth);
     registerSprintRoutes(app, deps.auth);
     registerEventRoutes(app, deps.auth);
+    registerActivityRoutes(app, deps.auth);
     registerResetRoutes(app, deps.auth, links);
     registerAdminUserRoutes(app, deps.auth);
     if (deps.providers) registerAdminProviderRoutes(app, deps.providers);

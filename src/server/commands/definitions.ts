@@ -18,7 +18,8 @@ import { rankRebalance } from './rebalance.js';
 import { sprintComplete, sprintStart } from './sprint-lifecycle.js';
 import { sprintCreate, sprintSetCapacity, sprintUpdate } from './sprint-planning.js';
 import type { AnyCommandDef } from './types.js';
-import { undoEvent, undoRun } from './undo.js';
+import { undoEvent } from './undo.js';
+import { undoRun } from './undo-run.js';
 
 /**
  * Every command of the production registry. Each command module exports its definitions built

@@ -1,5 +1,6 @@
 import { auditRows, mergeRuns, versionConflict } from './apply.js';
 import type { NewAudit } from '../audit/audit.js';
+import type { InsertedEvent } from './events.js';
 import type { CommandRun, NewEvent } from './types.js';
 
 describe('versionConflict', () => {
@@ -74,6 +75,26 @@ describe('mergeRuns', () => {
     ]);
     expect(auditRows(many)).toEqual([audit(1), audit(2), audit(3)]);
     expect(auditRows({})).toEqual([]);
+  });
+
+  it('refuses a child run that carries written events, which would be lost or inserted twice', () => {
+    const written: InsertedEvent[] = [
+      {
+        id: 5,
+        type: 'item.updated',
+        entityType: 'item',
+        entityId: null,
+        itemId: null,
+        boardId: 'b1',
+      },
+    ];
+    expect(() => mergeRuns(null, [{ value: 1, events: [event('a')], written }])).toThrow(
+      /written events/,
+    );
+    // An empty list is nothing to lose.
+    expect(mergeRuns(null, [{ value: 1, events: [event('a')], written: [] }]).events).toHaveLength(
+      1,
+    );
   });
 
   it('rewrites every child event with mapEvent, leaving the inputs alone', () => {

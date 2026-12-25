@@ -1,14 +1,16 @@
 import { z } from 'zod';
 import { ANSON_USER_ID } from '../../shared/anson.js';
-import { Id } from '../../shared/commands/common.js';
+import { Id, ItemRef } from '../../shared/commands/common.js';
 import { ok } from '../../shared/result.js';
 import type { Result } from '../../shared/result.js';
 import type { Tx } from '../db/tx.js';
 import { countsAsCompleted, validateSprintOverlap } from '../domain/rules.js';
+import { undoneSql } from '../domain/undone.js';
 import { defineCommand } from './define.js';
 import { loadComment, updateComment } from './comments.js';
 import type { CommentRecord } from './comments.js';
-import { loadItems, touch } from './items.js';
+import { loadFamily, unarchiveFamily } from './item-archive.js';
+import { itemVersion, loadItems, touch } from './items.js';
 import type { ItemRecord } from './items.js';
 import { itemSnap } from './snap.js';
 import { loadSprint, openSprintRanges } from './sprint-planning.js';
@@ -25,6 +27,28 @@ import type { NewEvent, RunContext } from './types.js';
  * Anson tool can reach them (`ansonAllowed` stays false, and the registry has no entry to look up).
  * Each refuses with `undo_conflict` and a plain reason when the state is not what the event left.
  */
+
+// ---------------------------------------------------------------------------------------------
+// Items
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Brings back an item that a cascade archive took along with its children, and exactly the
+ * children `childIds` names (the ones the cascade's own events list that are archived now). The
+ * public `item.unarchive` with `archiveChildren` finds the children again from the `command_id`
+ * of each one's latest archive event, which is right for a person but wrong in an undo: an earlier
+ * reversal of the same `undo.run` may have archived the root and another item with the call's
+ * `command_id`, so they would look as if they went together. A child that is not under the item,
+ * or not archived, is ignored. Undo of `item.archived` with `childCount`.
+ */
+export const undoItemUnarchive = defineCommand({
+  name: 'undo.itemUnarchive',
+  input: ItemRef.extend({ childIds: z.array(Id).max(1000) }),
+  minRole: 'member',
+  versionOf: itemVersion,
+  load: (tx, ctx, input) => loadFamily(tx, ctx.board.id, input.itemId, new Set(input.childIds)),
+  run: (tx, ctx, _input, state) => unarchiveFamily(tx, ctx, state, true),
+});
 
 // ---------------------------------------------------------------------------------------------
 // Comments
@@ -383,25 +407,19 @@ async function loadEventAndSprint(
   return sprint.ok ? ok({ event, sprint: sprint.value }) : undoConflict('The sprint was removed.');
 }
 
-/** Leaves out the events of the window after the start that cancelled out: a change that has a live
- * undo, the undo events of a change inside the window, and the carry-over `item.sprintSet` events
- * of a completion that was undone (the completion's undo restores them under its own events). An undo of a change from before the
- * start (`undo_of <= $2`) is a real change and stays. Uses the alias `e` and the parameter `$2`. */
+/** Leaves out the events of the window after the start that cancelled out: a change that is undone
+ * (`undoneSql`, the one definition, at any depth), the undo events of a change inside the window,
+ * and the carry-over `item.sprintSet` events of a completion that was undone (the completion's
+ * undo restores them under its own events). An undo of a change from before the start
+ * (`undo_of <= $2`) is a real change and stays. Uses the alias `e` and the parameter `$2`. */
 const NET_EFFECT = `(e.undo_of IS NULL OR e.undo_of <= $2)
-  AND NOT EXISTS (
-    SELECT 1 FROM events u
-     WHERE u.board_id = e.board_id AND u.undo_of = e.id
-       AND NOT EXISTS (SELECT 1 FROM events r WHERE r.board_id = u.board_id AND r.undo_of = u.id))
+  AND NOT ${undoneSql('e')}
   AND NOT (
     e.type = 'item.sprintSet' AND e.payload #> '{extra,carryOver}' IS NOT NULL
     AND EXISTS (
       SELECT 1 FROM events c
        WHERE c.board_id = e.board_id AND c.command_id = e.command_id AND c.type = 'sprint.completed'
-         AND EXISTS (
-           SELECT 1 FROM events u
-            WHERE u.board_id = c.board_id AND u.undo_of = c.id
-              AND NOT EXISTS (
-                SELECT 1 FROM events r WHERE r.board_id = u.board_id AND r.undo_of = u.id))))`;
+         AND ${undoneSql('c')}))`;
 
 /** Whether anything after the start moved items into or out of the sprint, or created or archived
  * one there (item events carry the sprint in `snap`, and `item.sprintSet` in `before`/`after`). */
@@ -719,6 +737,7 @@ export const undoCompleteRevert = defineCommand({
 
 /** Every internal-only inverse, by the name the plans use. Never registered as a public command. */
 export const INTERNAL_UNDO_COMMANDS = [
+  undoItemUnarchive,
   undoCommentArchive,
   undoCommentRestore,
   undoCommentEdit,

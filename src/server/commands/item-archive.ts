@@ -16,9 +16,9 @@ import {
 } from './items.js';
 import type { ItemRecord } from './items.js';
 import { itemSnap } from './snap.js';
-import type { NewEvent } from './types.js';
+import type { CommandRun, NewEvent, RunContext } from './types.js';
 
-interface ArchiveState {
+export interface ArchiveState {
   item: ItemRecord;
   /** Ids of the descendants archived by the same command as `item` (the latest `item.archived`
    * event of each has the same `command_id`). Only filled for an archived item. */
@@ -64,7 +64,15 @@ async function archivedTogether(
   return new Set(rows.filter((r) => r.command_id === parent).map((r) => r.item_id));
 }
 
-async function loadFamily(tx: Tx, boardId: string, itemId: string): Promise<Result<ArchiveState>> {
+/** The item with its descendants, locked. `together` names the descendants that went with the item
+ * when it was archived (an undo knows them from the original cascade's own events); without it they
+ * are derived from the events, by the `command_id` of the latest archive of each. */
+export async function loadFamily(
+  tx: Tx,
+  boardId: string,
+  itemId: string,
+  together?: ReadonlySet<string>,
+): Promise<Result<ArchiveState>> {
   const ids = await descendantIds(tx, boardId, itemId);
   const items = await loadItems(tx, boardId, [itemId, ...ids]);
   const item = items.get(itemId);
@@ -73,14 +81,12 @@ async function loadFamily(tx: Tx, boardId: string, itemId: string): Promise<Resu
     .map((id) => items.get(id))
     .filter((i): i is ItemRecord => i !== undefined)
     .sort(compareByNumber);
-  const withParent = item.archived
-    ? await archivedTogether(
-        tx,
-        boardId,
-        item.id,
-        descendants.filter((d) => d.archived).map((d) => d.id),
-      )
-    : new Set<string>();
+  const archivedKids = descendants.filter((d) => d.archived).map((d) => d.id);
+  const withParent = !item.archived
+    ? new Set<string>()
+    : together !== undefined
+      ? new Set(archivedKids.filter((id) => together.has(id)))
+      : await archivedTogether(tx, boardId, item.id, archivedKids);
   return ok({ item, descendants, withParent });
 }
 
@@ -147,6 +153,38 @@ async function setArchived(
     };
   });
   return { versions, events };
+}
+
+/**
+ * Brings back an archived item and, with `withChildren`, the descendants in `state.withParent`, in
+ * one UPDATE with one event each. Shared by `item.unarchive` and the undo of a cascade archive
+ * (`undo.itemUnarchive`), which differ only in how `withParent` was decided.
+ */
+export async function unarchiveFamily(
+  tx: Tx,
+  ctx: RunContext,
+  state: ArchiveState,
+  withChildren: boolean,
+): Promise<Result<CommandRun<{ itemId: string; version: number; unarchivedChildIds: string[] }>>> {
+  const allowed = validateArchiveTransition(state.item.archived, 'unarchive');
+  if (!allowed.ok) return allowed;
+  const items = affected(state, withChildren, false);
+  const { versions, events } = await setArchived(
+    tx,
+    ctx.board.id,
+    items,
+    false,
+    ctx.now,
+    state.item,
+  );
+  return ok({
+    value: {
+      itemId: state.item.id,
+      version: versions.get(state.item.id) ?? state.item.version + 1,
+      unarchivedChildIds: items.slice(1).map((i) => i.id),
+    },
+    events,
+  });
 }
 
 /**
@@ -247,25 +285,5 @@ export const itemUnarchive = defineCommand({
   // as "add DEMO-4"), so an unarchive that asks (an item of the active sprint) is a proposal.
   load: (tx, ctx, input) => loadFamily(tx, ctx.board.id, input.itemId),
   versionOf: itemVersion,
-  async run(tx, ctx, input, state) {
-    const allowed = validateArchiveTransition(state.item.archived, 'unarchive');
-    if (!allowed.ok) return allowed;
-    const items = affected(state, input.archiveChildren === true, false);
-    const { versions, events } = await setArchived(
-      tx,
-      ctx.board.id,
-      items,
-      false,
-      ctx.now,
-      state.item,
-    );
-    return ok({
-      value: {
-        itemId: state.item.id,
-        version: versions.get(state.item.id) ?? state.item.version + 1,
-        unarchivedChildIds: items.slice(1).map((i) => i.id),
-      },
-      events,
-    });
-  },
+  run: (tx, ctx, input, state) => unarchiveFamily(tx, ctx, state, input.archiveChildren === true),
 });

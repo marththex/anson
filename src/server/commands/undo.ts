@@ -1,6 +1,5 @@
-import { undoEventInput, undoRunInput } from '../../shared/commands/undo.js';
+import { undoEventInput } from '../../shared/commands/undo.js';
 import { commandError } from '../../shared/errors.js';
-import type { FieldError } from '../../shared/errors.js';
 import { err, ok } from '../../shared/result.js';
 import type { Result } from '../../shared/result.js';
 import type { Tx } from '../db/tx.js';
@@ -14,16 +13,16 @@ import { sprintUpdate } from './sprint-planning.js';
 import { INTERNAL_UNDO_COMMANDS } from './undo-commands.js';
 import {
   asUndoConflict,
+  cascadeChildren,
   hasLiveUndo,
   planUndo,
-  plainReason,
   readEvent,
-  readRunEvents,
+  restoredExactly,
   undoConflict,
   usersOf,
 } from './undo-inverse.js';
 import type { StoredEvent } from './undo-inverse.js';
-import type { AnyCommandDef, CommandRun, RunContext } from './types.js';
+import type { AnyCommandDef, CommandRun, NewEvent, RunContext } from './types.js';
 
 /**
  * Undo as a new command (design 4.4, REQ-CMD-07). `undo.event` builds the inverse of one event
@@ -63,6 +62,9 @@ export interface UndoneEvent {
   runs: CommandRun<unknown>[];
   /** Fields left alone because they changed again since the event. */
   skippedFields: string[];
+  /** For an archive or unarchive that took its children along: item id to the id of that child's
+   * own event of the same command, which this undo covers. */
+  covers: ReadonlyMap<string, number>;
 }
 
 /**
@@ -71,7 +73,7 @@ export interface UndoneEvent {
  * runs of the inverse steps, or an `undo_conflict` with a plain reason: not undoable, already
  * undone, nothing restorable, or a replay the current rules refuse (an assignee who left, an
  * archived parent, an archived end of a link, a completed or archived sprint, an archived column).
- * Reusable: `undo.run` calls it once per event (Phase 3 undoes Anson runs through it).
+ * Reusable: `undo.run` (`undo-run.ts`) calls it once per event of an Anson run.
  */
 export async function undoStoredEvent(
   tx: Tx,
@@ -82,7 +84,8 @@ export async function undoStoredEvent(
   if (await hasLiveUndo(tx, ctx.board.id, ev.id)) {
     return undoConflict('This change was undone already.');
   }
-  const planned = await planUndo(tx, ctx, ev);
+  const covers = await cascadeChildren(tx, ctx.board.id, ev);
+  const planned = await planUndo(tx, ctx, ev, covers);
   if (!planned.ok) return planned;
   const runs: CommandRun<unknown>[] = [];
   for (const step of planned.value.steps) {
@@ -95,13 +98,34 @@ export async function undoStoredEvent(
   if (runs.every((r) => r.events.length === 0)) {
     return undoConflict('There is nothing left to undo.');
   }
-  return ok({ eventId: ev.id, runs, skippedFields: planned.value.skippedFields });
+  // The safety net of a cascade restore: exactly the children the plan named came back.
+  const { restores } = planned.value;
+  if (
+    restores !== undefined &&
+    !restoredExactly(
+      restores,
+      runs.flatMap((r) => r.events),
+      ev.entityId ?? '',
+    )
+  ) {
+    return undoConflict(
+      'The items archived together with this one are not all under it any more, so it cannot be restored as one.',
+    );
+  }
+  return ok({ eventId: ev.id, runs, skippedFields: planned.value.skippedFields, covers });
 }
 
-/** Every event an undo writes names the event it undoes. */
-const undoing =
-  (eventId: number) =>
-  <E extends { undoOf?: number | null }>(event: E): E => ({ ...event, undoOf: eventId });
+/** Every event an undo writes names the event it undoes. The event of a child that went with a
+ * cascade names the child's own original instead of the root's, so that original counts as undone
+ * too (and the feeds, and a second `undo.run`, agree). */
+export const undoing =
+  (done: Pick<UndoneEvent, 'eventId' | 'covers'>) =>
+  <E extends NewEvent>(event: E): E => {
+    const viaParent = event.payload?.extra?.viaParentId;
+    const item = event.itemId ?? event.entityId;
+    const own = typeof viaParent === 'string' && item != null ? done.covers.get(item) : undefined;
+    return { ...event, undoOf: own ?? done.eventId };
+  };
 
 /**
  * `undo.event` (member): undoes one event. Value `{eventId, skippedFields}`; the new events are in
@@ -123,80 +147,6 @@ export const undoEvent = defineCommand({
     const undone = await undoStoredEvent(tx, ctx, ev);
     if (!undone.ok) return undone;
     const { runs, skippedFields } = undone.value;
-    return ok(mergeRuns({ eventId: ev.id, skippedFields }, runs, undoing(ev.id)));
+    return ok(mergeRuns({ eventId: ev.id, skippedFields }, runs, undoing(undone.value)));
   },
-});
-
-export interface UndoRunValue {
-  runId: string;
-  /** The events that were undone, newest first. */
-  undoneEventIds: number[];
-  skipped: { eventId: number; fields: string[] }[];
-}
-
-/**
- * Undoes every undoable event of one run, newest first, in the caller's transaction: all or
- * nothing. An event that was undone already is left out. Each event is tried under a savepoint, so
- * one conflict does not hide the next: when any event conflicts the result is an `undo_conflict`
- * whose `fields` list every conflicting event (`events.<id>` and the reason), and the caller's
- * transaction rolls back, so nothing is applied. Phase 3 calls this for an Anson run.
- */
-export async function undoRunEvents(
-  tx: Tx,
-  ctx: RunContext,
-  runId: string,
-): Promise<Result<CommandRun<UndoRunValue>>> {
-  const events = await readRunEvents(tx, ctx.board.id, runId);
-  const pending: StoredEvent[] = [];
-  for (const ev of events) {
-    if (!(await hasLiveUndo(tx, ctx.board.id, ev.id))) pending.push(ev);
-  }
-  if (pending.length === 0) return undoConflict('There is nothing to undo in this run.');
-
-  const done: UndoneEvent[] = [];
-  const conflicts: FieldError[] = [];
-  for (const [n, ev] of pending.entries()) {
-    await tx.query(`SAVEPOINT undo_event_${n}`);
-    const res = await undoStoredEvent(tx, ctx, ev);
-    if (res.ok) {
-      await tx.query(`RELEASE SAVEPOINT undo_event_${n}`);
-      done.push(res.value);
-    } else {
-      await tx.query(`ROLLBACK TO SAVEPOINT undo_event_${n}`);
-      conflicts.push({ path: `events.${ev.id}`, message: plainReason(res.error) });
-    }
-  }
-  if (conflicts.length > 0) {
-    return err(
-      commandError(
-        'undo_conflict',
-        `${conflicts.length} of ${pending.length} changes cannot be undone, so nothing was undone.`,
-        { fields: conflicts },
-      ),
-    );
-  }
-  const value: UndoRunValue = {
-    runId,
-    undoneEventIds: done.map((d) => d.eventId),
-    skipped: done
-      .filter((d) => d.skippedFields.length > 0)
-      .map((d) => ({ eventId: d.eventId, fields: d.skippedFields })),
-  };
-  // Each event's steps are merged in order, every event naming the original it undoes.
-  const merged = done.map((d) => mergeRuns(null, d.runs, undoing(d.eventId)));
-  return ok(mergeRuns(value, merged));
-}
-
-/**
- * `undo.run` (member): reverses every undoable event of one run (REQ-CMD-07#3), newest first, in
- * one transaction. Any conflict applies nothing and lists the conflicts (see `undoRunEvents`).
- */
-export const undoRun = defineCommand({
-  name: 'undo.run',
-  input: undoRunInput,
-  minRole: 'member',
-  versionOf: null,
-  lockUserIdsFrom: async (tx, boardId, input) =>
-    (await readRunEvents(tx, boardId, input.runId)).flatMap(usersOf),
-  run: (tx, ctx, input) => undoRunEvents(tx, ctx, input.runId),
 });

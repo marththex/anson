@@ -9,6 +9,7 @@ import {
   movePieces,
   plainReason,
   restorableFields,
+  restoredExactly,
   sameAnchor,
   sameValue,
   usersOf,
@@ -109,6 +110,38 @@ describe('anchors', () => {
     expect(sameAnchor({ beforeItemId: 'a' }, { afterItemId: 'a' })).toBe(false);
     expect(sameAnchor(null, { afterItemId: 'a' })).toBe(false);
     expect(sameAnchor({ afterItemId: 'a' }, null)).toBe(false);
+  });
+});
+
+describe('restoredExactly', () => {
+  const unarchived = (id: string) => ({ type: 'item.unarchived', entityId: id });
+
+  it('accepts the root and exactly the children that were promised, in any order', () => {
+    const events = [unarchived('root'), unarchived('k2'), unarchived('k1')];
+    expect(restoredExactly(new Set(['k1', 'k2']), events, 'root')).toBe(true);
+    expect(restoredExactly(new Set(), [unarchived('root')], 'root')).toBe(true);
+  });
+
+  it('refuses an item the cascade did not archive', () => {
+    const events = [unarchived('root'), unarchived('k1'), unarchived('stranger')];
+    expect(restoredExactly(new Set(['k1']), events, 'root')).toBe(false);
+  });
+
+  it('refuses a child that was promised and not restored', () => {
+    expect(
+      restoredExactly(new Set(['k1', 'k2']), [unarchived('root'), unarchived('k1')], 'root'),
+    ).toBe(false);
+    expect(restoredExactly(new Set(['k1']), [unarchived('root')], 'root')).toBe(false);
+  });
+
+  it('counts only item.unarchived events of an item', () => {
+    const events = [
+      unarchived('root'),
+      { type: 'item.updated', entityId: 'k1' },
+      { type: 'item.unarchived', entityId: null },
+    ];
+    expect(restoredExactly(new Set(), events, 'root')).toBe(true);
+    expect(restoredExactly(new Set(['k1']), events, 'root')).toBe(false);
   });
 });
 

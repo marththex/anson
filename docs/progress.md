@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-17 — Undo of Anson changes and runs, and the activity feed API
-- Last updated: 2026-12-25 (tasks done: 71/162)
+- Current task: P3-18 — Anson memory commands (always proposals) and 50-entry cap
+- Last updated: 2026-12-25 (tasks done: 72/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

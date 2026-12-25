@@ -170,7 +170,7 @@ export function registerBoardRoutes(app: FastifyInstance, auth: AuthService): vo
       ),
       db.query<ColumnRow>(
         `SELECT id::text AS id, name, status_group, wip_limit, rank, version
-           FROM columns WHERE board_id = $1 AND archived_at IS NULL ORDER BY rank, id`,
+           FROM columns WHERE board_id = $1 AND archived_at IS NULL ORDER BY rank, columns.id`,
         [board.id],
       ),
       currentSprint(db, board.id),

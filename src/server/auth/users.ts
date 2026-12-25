@@ -94,7 +94,7 @@ export async function lockUsers(
     is_active: boolean;
   }>(
     `SELECT id::text AS id, kind, role, is_active FROM users
-      WHERE id = ANY($1::uuid[]) ORDER BY id ${lock}`,
+      WHERE id = ANY($1::uuid[]) ORDER BY users.id ${lock}`,
     [unique],
   );
   return new Map(rows.map((r) => [r.id, { kind: r.kind, role: r.role, isActive: r.is_active }]));
@@ -149,7 +149,7 @@ export async function updateUser(
       `SELECT id::text AS id, kind, role, is_active, display_name
          FROM users
         WHERE id = $1 OR id = $2 OR (kind = 'human' AND role = 'admin' AND is_active)
-        ORDER BY id
+        ORDER BY users.id
           FOR UPDATE`,
       [targetId, actorId],
     );

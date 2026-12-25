@@ -156,12 +156,20 @@ export function auditRows(run: Pick<CommandRun<unknown>, 'audit'>): NewAudit[] {
  * audit rows, notifications and control messages are concatenated; `value` is the parent's own.
  * `mapEvent` rewrites every child event first (`undo.*` stamps `undoOf` with it). Nothing is
  * inserted here: the pipeline writes the merged run once, in the parent's transaction.
+ *
+ * A child run must not carry `written` events (events a command inserted itself, only `undo.run`
+ * does). They are already in the table, so joining them into the parent's `events` would insert
+ * them twice, and dropping them would lose their ids and notifications. A child that has them is a
+ * bug, so this throws and the transaction rolls back.
  */
 export function mergeRuns<V>(
   value: V,
   runs: readonly CommandRun<unknown>[],
   mapEvent: (event: NewEvent) => NewEvent = (e) => e,
 ): CommandRun<V> {
+  if (runs.some((r) => r.written !== undefined && r.written.length > 0)) {
+    throw new Error('mergeRuns: a child run carries written events, which cannot be merged');
+  }
   const audit = runs.flatMap((r) => auditRows(r));
   const notifications = runs.flatMap((r) => r.notifications ?? []);
   const control = runs.flatMap((r) => r.control ?? []);

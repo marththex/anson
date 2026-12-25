@@ -197,6 +197,28 @@ export async function markAnsonEvents(tx: Tx, inserted: readonly InsertedEvent[]
   }
 }
 
+/** The commands that may return `CommandRun.written` (events they inserted themselves). `undo.run`
+ * does, so each reversal is visible to the guards of the next one; no other command may. */
+export const WRITES_OWN_EVENTS: ReadonlySet<string> = new Set(['undo.run']);
+
+/** Checks a run's `written` events before the pipeline trusts them: only a command on the list
+ * above may return any, and every one must belong to the command's board (a notification is sent
+ * for each, so a made-up or foreign id must never get through). A violation is a bug: it throws and
+ * the transaction rolls back. */
+export function assertWritten(
+  commandName: string,
+  boardId: string | null,
+  written: readonly InsertedEvent[],
+): void {
+  if (written.length === 0) return;
+  if (!WRITES_OWN_EVENTS.has(commandName)) {
+    throw new Error(`${commandName}: this command may not return written events`);
+  }
+  if (boardId === null || written.some((w) => w.boardId !== boardId)) {
+    throw new Error(`${commandName}: a written event does not belong to the command's board`);
+  }
+}
+
 export const BOARD_CHANNEL = 'anson_board';
 /** Closes a user's live streams at once (design 4.5): payload `{userId, boardId?}`, ids only. */
 export const CONTROL_CHANNEL = 'anson_control';

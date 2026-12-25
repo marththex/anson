@@ -235,6 +235,11 @@ export interface DelegatedRun {
 export interface CommandRun<O> {
   value: O;
   events: NewEvent[];
+  /** Events the command wrote itself, in order, before they are listed here: `undo.run` must make
+   * each reversal visible to the guards of the next one (they read the `events` table). The
+   * pipeline adds them to the outcome's `eventIds` and notifies for them; they are not inserted
+   * again. Only `undo.run` uses it, and a child run must not carry it (`mergeRuns` throws). */
+  written?: InsertedEvent[];
   /** The stored command of an accepted proposal; see `DelegatedRun`. */
   delegated?: DelegatedRun;
   /** One audit row, or several when `mergeRuns` joined the audit rows of child commands. */

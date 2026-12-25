@@ -3,11 +3,12 @@ import type { CommandError } from '../../shared/errors.js';
 import { err, ok } from '../../shared/result.js';
 import type { Result } from '../../shared/result.js';
 import type { Tx } from '../db/tx.js';
+import { undoneSql } from '../domain/undone.js';
 import { loadItems } from './items.js';
 import type { ItemRecord } from './items.js';
 import { currentAnchor } from './rebalance.js';
 import { loadSprint } from './sprint-planning.js';
-import type { RunContext } from './types.js';
+import type { NewEvent, RunContext } from './types.js';
 
 /**
  * Inverse builders for `undo.event` (design 4.4). An undo is a new command: for an event, the
@@ -87,7 +88,9 @@ export async function readEvent(
   return rows[0] === undefined ? null : toStored(rows[0]);
 }
 
-/** The undoable events of one run, newest first. */
+/** The undoable events of one Anson run on this board, newest first. Only Anson's events carry a
+ * run id; the actor filter keeps that true here whatever else writes events. `events.id` is
+ * spelled out in ORDER BY: a bare `id` would sort the `id::text` output column as text. */
 export async function readRunEvents(
   tx: Tx,
   boardId: string,
@@ -95,22 +98,51 @@ export async function readRunEvents(
 ): Promise<StoredEvent[]> {
   const rows = await tx.query<EventSqlRow>(
     `SELECT ${EVENT_COLUMNS} FROM events
-      WHERE board_id = $1 AND run_id = $2 AND undoable ORDER BY id DESC`,
+      WHERE board_id = $1 AND run_id = $2 AND actor_type = 'anson' AND undoable
+      ORDER BY events.id DESC`,
     [boardId, runId],
   );
   return rows.map(toStored);
 }
 
+/** One event of an Anson run as `undo.run` sorts it: whether it can be undone at all and whether it
+ * was undone already (a live undo, see `undoneSql`). */
+export interface RunEventRef {
+  id: number;
+  type: string;
+  undoable: boolean;
+  undone: boolean;
+}
+
+/** Every event of one Anson run on this board (undoable or not), newest first. */
+export async function readRunEventRefs(
+  tx: Tx,
+  boardId: string,
+  runId: string,
+): Promise<RunEventRef[]> {
+  const rows = await tx.query<{ id: string; type: string; undoable: boolean; undone: boolean }>(
+    `SELECT e.id::text AS id, e.type, e.undoable, ${undoneSql('e')} AS undone
+       FROM events e
+      WHERE e.board_id = $1 AND e.run_id = $2 AND e.actor_type = 'anson'
+      ORDER BY e.id DESC`,
+    [boardId, runId],
+  );
+  return rows.map((r) => ({
+    id: Number(r.id),
+    type: r.type,
+    undoable: r.undoable,
+    undone: r.undone,
+  }));
+}
+
 /** True when an undo of the event exists that nobody has undone in turn. A first undo that was
  * itself undone leaves the original undoable again ("undo of an undo restores the first change"). */
 export async function hasLiveUndo(tx: Tx, boardId: string, eventId: number): Promise<boolean> {
-  const rows = await tx.query<{ n: number }>(
-    `SELECT count(*)::int AS n FROM events u
-      WHERE u.board_id = $1 AND u.undo_of = $2
-        AND NOT EXISTS (SELECT 1 FROM events r WHERE r.board_id = $1 AND r.undo_of = u.id)`,
+  const rows = await tx.query<{ undone: boolean }>(
+    `SELECT ${undoneSql('e')} AS undone FROM events e WHERE e.board_id = $1 AND e.id = $2`,
     [boardId, eventId],
   );
-  return (rows[0]?.n ?? 0) > 0;
+  return rows[0]?.undone ?? false;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -128,6 +160,9 @@ export interface UndoStep {
 export interface UndoPlan {
   steps: UndoStep[];
   skippedFields: string[];
+  /** For the undo of a cascade archive: the child items the steps bring back with the root. The
+   * undo checks that exactly these came back (`restoredExactly`). */
+  restores?: ReadonlySet<string>;
 }
 
 export const undoConflict = (message: string): Result<never> =>
@@ -157,8 +192,12 @@ export function asUndoConflict(error: CommandError): CommandError {
   return REFUSALS.has(error.code) ? commandError('undo_conflict', plainReason(error)) : error;
 }
 
-const plan = (steps: UndoStep[], skippedFields: string[] = []): Result<UndoPlan> =>
-  ok({ steps, skippedFields });
+const plan = (
+  steps: UndoStep[],
+  skippedFields: string[] = [],
+  restores?: ReadonlySet<string>,
+): Result<UndoPlan> =>
+  ok({ steps, skippedFields, ...(restores === undefined ? {} : { restores }) });
 
 // ---------------------------------------------------------------------------------------------
 // Pure helpers
@@ -235,6 +274,23 @@ export function movePieces(facts: {
   if (!column) skipped.push('columnId');
   if (facts.hadRank && !rank) skipped.push('rank');
   return { column, rank, skipped };
+}
+
+/** Whether the events of an unarchive brought back exactly the children the plan promised (and the
+ * root, which is not a child): the safety net behind `undo.itemUnarchive`, so an undo of a cascade
+ * archive can never restore an item the cascade did not archive, or leave one of its children out.
+ * Pure. */
+export function restoredExactly(
+  expected: ReadonlySet<string>,
+  events: readonly Pick<NewEvent, 'type' | 'entityId'>[],
+  rootId: string,
+): boolean {
+  const restored = new Set(
+    events
+      .filter((e) => e.type === 'item.unarchived' && e.entityId != null && e.entityId !== rootId)
+      .map((e) => e.entityId as string),
+  );
+  return restored.size === expected.size && [...expected].every((id) => restored.has(id));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -431,23 +487,61 @@ async function undoSprintSet(tx: Tx, ctx: RunContext, ev: StoredEvent): Promise<
   ]);
 }
 
+/** The own events of the children a cascade archive or unarchive took along (`extra.viaParentId` is
+ * the root, the root's event carries `childCount`), by child item id. Empty for any other event. */
+export async function cascadeChildren(
+  tx: Tx,
+  boardId: string,
+  ev: StoredEvent,
+): Promise<ReadonlyMap<string, number>> {
+  const isCascadeRoot =
+    (ev.type === 'item.archived' || ev.type === 'item.unarchived') &&
+    Number(ev.extra.childCount ?? 0) > 0 &&
+    ev.entityId !== null;
+  if (!isCascadeRoot) return new Map();
+  const rows = await tx.query<{ id: string; item_id: string }>(
+    `SELECT id::text AS id, item_id::text AS item_id FROM events e
+      WHERE e.board_id = $1 AND e.command_id = $2 AND e.type = $3
+        AND e.payload #>> '{extra,viaParentId}' = $4 AND e.item_id IS NOT NULL`,
+    [boardId, ev.commandId, ev.type, ev.entityId],
+  );
+  return new Map(rows.map((r) => [r.item_id, Number(r.id)]));
+}
+
+/** Of `ids`, those that are archived now. Not locked (the board lock is held; `loadItems` locks the
+ * rows when the step runs). */
+async function archivedAmong(tx: Tx, boardId: string, ids: readonly string[]): Promise<string[]> {
+  if (ids.length === 0) return [];
+  const rows = await tx.query<{ id: string }>(
+    `SELECT id::text AS id FROM items
+      WHERE board_id = $1 AND id = ANY($2::uuid[]) AND archived_at IS NOT NULL ORDER BY id`,
+    [boardId, ids],
+  );
+  return rows.map((r) => r.id);
+}
+
 /** `item.archived`: unarchive. The event of the item that took its children along (`childCount`)
- * brings back the children archived by the same command; a child's own event brings back the child. */
-async function undoArchived(tx: Tx, ctx: RunContext, ev: StoredEvent): Promise<Result<UndoPlan>> {
+ * brings back exactly the children that cascade archived (`covers`, from its own child events) and
+ * are still archived: never a child found by comparing `command_id`s, which an earlier reversal of
+ * the same `undo.run` can make look alike. A child's own event brings back the child. */
+async function undoArchived(
+  tx: Tx,
+  ctx: RunContext,
+  ev: StoredEvent,
+  covers: ReadonlyMap<string, number>,
+): Promise<Result<UndoPlan>> {
   const item = await itemOf(tx, ctx, ev);
   if (!item.ok) return item;
   if (!item.value.archived) return undoConflict('The item is not archived any more.');
-  const withChildren = Number(ev.extra.childCount ?? 0) > 0;
-  return plan([
-    {
-      command: 'item.unarchive',
-      input: {
-        itemId: item.value.id,
-        expectedVersion: item.value.version,
-        ...(withChildren ? { archiveChildren: true } : {}),
-      },
-    },
-  ]);
+  const ref = { itemId: item.value.id, expectedVersion: item.value.version };
+  if (Number(ev.extra.childCount ?? 0) === 0)
+    return plan([{ command: 'item.unarchive', input: ref }]);
+  const childIds = await archivedAmong(tx, ctx.board.id, [...covers.keys()]);
+  return plan(
+    [{ command: 'undo.itemUnarchive', input: { ...ref, childIds } }],
+    [],
+    new Set(childIds),
+  );
 }
 
 /** `item.unarchived`: archive again. Children that came back with it (same command) go with it;
@@ -625,11 +719,12 @@ function undoCapacity(ev: StoredEvent): Result<UndoPlan> {
 }
 
 /** Builds the undo of a stored event, or an `undo_conflict` that says why there is none. The event
- * is already known to be undoable and not undone. */
+ * is already known to be undoable and not undone. `covers` is `cascadeChildren` of the event. */
 export async function planUndo(
   tx: Tx,
   ctx: RunContext,
   ev: StoredEvent,
+  covers: ReadonlyMap<string, number>,
 ): Promise<Result<UndoPlan>> {
   switch (ev.type) {
     case 'item.created':
@@ -647,7 +742,7 @@ export async function planUndo(
     case 'item.sprintSet':
       return undoSprintSet(tx, ctx, ev);
     case 'item.archived':
-      return undoArchived(tx, ctx, ev);
+      return undoArchived(tx, ctx, ev, covers);
     case 'item.unarchived':
       return undoUnarchived(tx, ctx, ev);
     case 'item.linked':

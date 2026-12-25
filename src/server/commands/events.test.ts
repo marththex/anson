@@ -1,5 +1,5 @@
 import { ANSON_USER_ID } from '../../shared/anson.js';
-import { assertIdsAndCounts, eventActorFields } from './events.js';
+import { assertIdsAndCounts, assertWritten, eventActorFields } from './events.js';
 import { mintOnBehalfOf } from './on-behalf-of.js';
 import type { Actor } from './types.js';
 
@@ -99,5 +99,34 @@ describe('assertIdsAndCounts (retro events hold ids and counts only)', () => {
       expect(() => assertIdsAndCounts({ extra: { text } })).toThrow('free text');
       expect(() => assertIdsAndCounts({ before: [{ deep: { text } }] })).toThrow('free text');
     }
+  });
+});
+
+describe('assertWritten (events a command inserted itself)', () => {
+  const written = (boardId: string) => ({
+    id: 1,
+    type: 'item.archived',
+    entityType: 'item',
+    entityId: null,
+    itemId: null,
+    boardId,
+  });
+
+  it('accepts none, from any command, and some from undo.run on its own board', () => {
+    expect(() => assertWritten('item.update', 'b1', [])).not.toThrow();
+    expect(() => assertWritten('undo.run', 'b1', [written('b1')])).not.toThrow();
+  });
+
+  it('throws for any other command, however well formed', () => {
+    for (const name of ['item.update', 'undo.event', 'proposal.accept', 'board.create']) {
+      expect(() => assertWritten(name, 'b1', [written('b1')])).toThrow(/may not return written/);
+    }
+  });
+
+  it('throws when an event is of another board, or the command has no board', () => {
+    expect(() => assertWritten('undo.run', 'b1', [written('b1'), written('b2')])).toThrow(
+      /does not belong/,
+    );
+    expect(() => assertWritten('undo.run', null, [written('b1')])).toThrow(/does not belong/);
   });
 });

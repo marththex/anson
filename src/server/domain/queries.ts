@@ -20,6 +20,7 @@ import {
 } from './rules.js';
 import type { IncomingBlocker } from './rules.js';
 import type { SearchPlan } from './search.js';
+import { undoneSql } from './undone.js';
 
 type StatusGroup = 'todo' | 'in_progress' | 'review' | 'done' | 'parking_lot';
 
@@ -498,7 +499,7 @@ export async function getItemDetail(
 // Events: item history and the board feed
 // ---------------------------------------------------------------------------------------------
 
-interface EventRow {
+export interface EventRow {
   id: string;
   occurred_at: Date;
   type: string;
@@ -558,14 +559,14 @@ export interface EventEntry {
   extra?: unknown;
 }
 
-const EVENT_SELECT = `
+export const EVENT_SELECT = `
   e.id::text AS id, e.occurred_at, e.type, e.entity_type, e.entity_id::text AS entity_id,
   e.item_id::text AS item_id, it.key AS item_key, e.sprint_id::text AS sprint_id,
   e.entity_version, e.actor_type, e.actor_id::text AS actor_id, au.display_name AS actor_name,
   e.approved_by::text AS approved_by, e.trigger_type, e.trigger_ref, e.reason,
   e.run_id::text AS run_id, e.command_id::text AS command_id, e.undo_of::text AS undo_of,
   e.undoable,
-  EXISTS (SELECT 1 FROM events u WHERE u.board_id = e.board_id AND u.undo_of = e.id) AS undone,
+  ${undoneSql('e')} AS undone,
   ARRAY(
     SELECT k FROM jsonb_object_keys(
       CASE WHEN jsonb_typeof(e.payload->'before') = 'object' THEN e.payload->'before' ELSE '{}'::jsonb END
@@ -573,10 +574,12 @@ const EVENT_SELECT = `
     ) k ORDER BY k
   ) AS changed_fields`;
 
-const EVENT_FROM = `
-  events e
+/** The joins an event row needs for its item key and actor name (the alias of events is `e`). */
+export const EVENT_JOINS = `
   LEFT JOIN items it ON it.board_id = e.board_id AND it.id = e.item_id
   LEFT JOIN users au ON au.id = e.actor_id`;
+
+const EVENT_FROM = `events e${EVENT_JOINS}`;
 
 function objectOf(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -584,7 +587,7 @@ function objectOf(value: unknown): Record<string, unknown> {
     : {};
 }
 
-function mapEvent(r: EventRow, withChanges: boolean): EventEntry {
+export function mapEvent(r: EventRow, withChanges: boolean): EventEntry {
   const entry: EventEntry = {
     id: Number(r.id),
     occurredAt: r.occurred_at.toISOString(),

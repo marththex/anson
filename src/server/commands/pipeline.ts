@@ -24,6 +24,7 @@ import { scrubError } from './constraints.js';
 import { loadBoardContext, lockBoardByKey, poolQueryable } from './context.js';
 import type { Principal } from './context.js';
 import {
+  assertWritten,
   eventActorFields,
   insertEvents,
   markAnsonEvents,
@@ -256,13 +257,17 @@ async function transaction(
   // Only the command's own SQL maps constraint errors to Result codes. A failing event or audit
   // insert is a bug in the pipeline or the command: it throws, rolls everything back and surfaces
   // as `internal`.
-  const inserted = await insertEvents(tx, {
-    boardId: board?.id ?? null,
-    commandId,
-    now,
-    actor: eventActorFields(ctx.actor),
-    events: run.events,
-  });
+  assertWritten(def.name, board?.id ?? null, run.written ?? []);
+  const inserted = [...(run.written ?? [])];
+  inserted.push(
+    ...(await insertEvents(tx, {
+      boardId: board?.id ?? null,
+      commandId,
+      now,
+      actor: eventActorFields(ctx.actor),
+      events: run.events,
+    })),
+  );
   // A proposal changes nothing on the item, so it is not an Anson edit to mark.
   if (ctx.actor.type === 'anson' && proposalId === null) await markAnsonEvents(tx, inserted);
   const notifications = [...(run.notifications ?? [])];

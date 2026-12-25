@@ -2818,7 +2818,7 @@
       "verify": [
         "npx jest test/integration/undo-run"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P3-18",
@@ -2937,7 +2937,8 @@
         "Carry-over from P3-12 review B L4/L5: anson_messages.run_id must belong to the same conversation (checked in the writer, with a test); seq assignment locks the anson_conversations row (anson_app cannot lock anson_messages or model_calls rows).",
         "Carry-over from P3-14 review B L2: the loop writes the anson_runs row before the first tool call and updates tokens after every model call; once the run writer exists, an Anson write whose run_id has no anson_runs row on this board fails closed (budget check), with a test.",
         "Carry-over from P3-15 reviews: the loop builds requestMessage only via requestMessageFromStoredUserMessage from the stored user message row that triggered the run (id equals trigger.ref), never from tool output, comments or model text; a test proves tool or comment text cannot reach requestMessage.",
-        "Carry-over from P3-16: proposals.run_id is a foreign key, so an Anson \"ask\" fails as internal until the anson_runs row exists; the loop creates the run row before the first tool call (test: an ask during a run creates a pending proposal). The P3-20 forward migration also adds an index on anson_proposals (board_id, created_at) for the per-board strictly increasing created_at read in insertProposal."
+        "Carry-over from P3-16: proposals.run_id is a foreign key, so an Anson \"ask\" fails as internal until the anson_runs row exists; the loop creates the run row before the first tool call (test: an ask during a run creates a pending proposal). The P3-20 forward migration also adds an index on anson_proposals (board_id, created_at) for the per-board strictly increasing created_at read in insertProposal.",
+        "Carry-over from P3-17 reviews: the P3-20 forward migration also adds an index on events (board_id, run_id, id) so the activity page query no longer scans every Anson event of the board."
       ],
       "verify": [
         "npx jest test/integration/agent-loop"
@@ -3472,7 +3473,8 @@
         "\"Needs you\" lists proposal cards with summary, reason and the field-by-field diff (creates show the draft fields and criteria), actions accept, accept selected fields, edit then accept, reject with a reason, batch select with accept or reject all and per-proposal results; a \"Changed since\" conflict block with Overwrite choice; notices and suggestions render here (empty until P4 and Owner suggestions).",
         "\"What Anson did\" shows runs with each change, reason, time, Undo for one change and \"Undo run\", undone state, and a visible conflict list when undo cannot apply.",
         "Below 1100 px the panel becomes a tab list under the chat; live regions announce new proposals; tests cover accept partial, conflict, batch and undo flows.",
-        "Carry-over from P3-16 reviews: GET proposals gets a keyset cursor (oldest first, currently capped at 200) used by Needs you; batch accept/reject treats proposal ids case-insensitively (an upper-case id must not also come back as not_found); a pending proposal whose item was archived since is shown as stale with reject as the only action; an item.archive proposal with archiveChildren shows the current child count; sprint and comment proposals blocked by an unrelated edit show the conflict with an explicit overwrite choice (known limit: no field-level conflicts for sprints and comments)."
+        "Carry-over from P3-16 reviews: GET proposals gets a keyset cursor (oldest first, currently capped at 200) used by Needs you; batch accept/reject treats proposal ids case-insensitively (an upper-case id must not also come back as not_found); a pending proposal whose item was archived since is shown as stale with reject as the only action; an item.archive proposal with archiveChildren shows the current child count; sprint and comment proposals blocked by an unrelated edit show the conflict with an explicit overwrite choice (known limit: no field-level conflicts for sprints and comments).",
+        "Carry-over from P3-17 reviews: \"Undo run\" warns (or is disabled) while the run status is running; a run whose remaining events are not undoable (a covered cascade child a person already restored, link then unlink in one run, a reparented cascade child) shows the conflict reason instead of a stale undo button; the item History offers Undo for every live undo event of an undo.run (not only the lowest id per command_id); skippedEvents reasons (not_undoable, already_undone, via_parent) are shown in plain words."
       ],
       "verify": [
         "npm test -- src/web/features/panel"
@@ -3540,7 +3542,8 @@
       ],
       "acceptance": [
         "Items created or last changed by Anson show a `<button class=\"anson-marker\">` named \"Created by Anson\" or \"Changed by Anson\" (data from `items.last_anson_event_id` joined to the event, included in item reads); activating it opens a `popover` with the reason, the trigger (with a link to the chat message or job), time and Undo when allowed.",
-        "The marker appears on Board cards, Backlog rows and the item drawer; keyboard operable with visible focus; tests cover created vs changed wording, Undo availability and popover focus."
+        "The marker appears on Board cards, Backlog rows and the item drawer; keyboard operable with visible focus; tests cover created vs changed wording, Undo availability and popover focus.",
+        "Carry-over from P3-17 review A L4: items.last_anson_event_id is not reset by undo, so the Anson marker shows the undone state (and offers no undo) when that event is undone."
       ],
       "verify": [
         "npm test -- src/web/features/anson"
