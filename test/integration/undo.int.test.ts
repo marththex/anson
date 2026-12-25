@@ -14,6 +14,7 @@ import type { FakeClock } from '../../src/shared/clock';
 import { DEFAULT_BOARD_COLUMNS, DEFAULT_BOARD_SETTINGS } from '../../src/shared/commands/boards';
 import { ansonMayDoAnything } from '../support/anson-autonomy';
 import { createTestDb } from '../support/db';
+import { withRun } from '../support/runs';
 import type { TestDb } from '../support/db';
 import { listen } from '../support/listen';
 
@@ -51,8 +52,14 @@ const ansonActor = (runId = RUN_ID): Actor => ({
 });
 const system: Actor = { type: 'system', job: 'housekeeping' };
 
-function exec(name: string, input: unknown, actor: Actor, boardKey: string) {
-  const ctx: CommandContext = { actor, boardKey, clock, requestId: 'req-undo', pool: db.app };
+async function exec(name: string, input: unknown, actor: Actor, boardKey: string) {
+  const ctx: CommandContext = {
+    actor: await withRun(db, actor, boardKey),
+    boardKey,
+    clock,
+    requestId: 'req-undo',
+    pool: db.app,
+  };
   return executeCommand(name, input, ctx, commandRegistry);
 }
 

@@ -22,6 +22,7 @@ import { fakeClock } from '../../src/shared/clock';
 import { DEFAULT_BOARD_COLUMNS, DEFAULT_BOARD_SETTINGS } from '../../src/shared/commands/boards';
 import { ok } from '../../src/shared/result';
 import { createTestDb } from '../support/db';
+import { withRun } from '../support/runs';
 import type { TestDb } from '../support/db';
 
 /**
@@ -107,7 +108,7 @@ function ansonSaying(said: Said): Actor {
   };
 }
 
-function exec(
+async function exec(
   name: string,
   input: unknown,
   actor: Actor,
@@ -115,7 +116,7 @@ function exec(
   registry: CommandRegistry = commandRegistry,
 ): Promise<CommandResult> {
   const ctx: CommandContext = {
-    actor,
+    actor: await withRun(db, actor, boardKey),
     boardKey,
     clock: fakeClock(START),
     requestId: 'req-approval',

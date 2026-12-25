@@ -9,6 +9,7 @@ import type { FakeClock } from '../../src/shared/clock';
 import { DEFAULT_BOARD_COLUMNS, DEFAULT_BOARD_SETTINGS } from '../../src/shared/commands/boards';
 import { ansonMayDoAnything } from '../support/anson-autonomy';
 import { createTestDb } from '../support/db';
+import { runIdOn, withRun } from '../support/runs';
 import type { TestDb } from '../support/db';
 
 const U = {
@@ -45,8 +46,14 @@ const anson: Actor = {
 };
 const system: Actor = { type: 'system', job: 'housekeeping' };
 
-function exec(name: string, input: unknown, actor: Actor, boardKey: string) {
-  const ctx: CommandContext = { actor, boardKey, clock, requestId: 'req-life', pool: db.app };
+async function exec(name: string, input: unknown, actor: Actor, boardKey: string) {
+  const ctx: CommandContext = {
+    actor: await withRun(db, actor, boardKey),
+    boardKey,
+    clock,
+    requestId: 'req-life',
+    pool: db.app,
+  };
   return executeCommand(name, input, ctx, commandRegistry);
 }
 
@@ -621,7 +628,7 @@ describe('sprint.start', () => {
       await must('sprint.start', { sprintId: sprint.sprintId, expectedVersion: 1 }, t, actor);
       const [ev] = await boardEvents(t.id, 'sprint.started');
       expect(ev?.actor_type).toBe(actor.type);
-      if (actor.type === 'anson') expect(ev?.run_id).toBe(RUN_ID);
+      if (actor.type === 'anson') expect(ev?.run_id).toBe(runIdOn(t.key, RUN_ID));
     }
   });
 
@@ -1398,7 +1405,7 @@ describe('sprint.complete', () => {
       expect(events.length).toBeGreaterThan(1);
       expect(new Set(events.map((e) => e.actor_type))).toEqual(new Set([actor.type]));
       if (actor.type === 'anson') {
-        expect(new Set(events.map((e) => e.run_id))).toEqual(new Set([RUN_ID]));
+        expect(new Set(events.map((e) => e.run_id))).toEqual(new Set([runIdOn(t.key, RUN_ID)]));
       }
     }
   });

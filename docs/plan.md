@@ -1231,6 +1231,8 @@ Commands, in order (all must pass):
   - Memory text appears only in the quoted team-notes block (asserted by scanning the instruction block).
   - Carry-over from P3-15 reviews: the system prompt tells the model to quote the user's plain imperative exactly and to expect a proposal otherwise (any extra text, a question mark or a condition); the bare word "sprint" with two planned sprints and estimate without comparing the points value are known limits to cover in prompts.
   - Carry-over from P3-18 reviews: the team-notes block is built only from listMemory, in its created_at, id order, every line passed through escapeForTeamNotes (src/server/domain/memory.ts); before escaping, match on an NFKC-folded copy with joiners, selectors and direction marks (U+200C to U+200F, U+FE0F) and any Cf character stripped so full-width, entity, joiner or direction-mark variants of the delimiter cannot close the block (or use a per-prompt random delimiter); the approver display name, kind and source are escaped the same way; a test proves memory text never reaches the instruction block.
+  - Carry-over from P3-20 review A (L3): the context builder output goes through repairToolPairs; add a builder-level test where trimming or stored history leaves an orphaned tool call or tool output and prove the model request has none.
+  - Carry-over from P3-20: the P3-03 half-window silent-truncation rule can fire on a coincidental prompt count (seen at a 1250-token window in the P3-20 trimming test); window fitting should keep prompts clear of that boundary or the rule should require confirmation (for example two consecutive trips) before reporting provider_context_overflow, with a test.
 - Verify: `npm test -- src/server/anson/context`; `npx jest test/integration/context-fit`.
 
 ### P3-22 · Tool registry, golden list, groups, request_tools, size budget, result caps
@@ -1245,6 +1247,7 @@ Commands, in order (all must pass):
   - Serialized tool definitions per task are at most 4,000 estimated tokens (6,000 for a chat that requested every group, else the request is refused), asserted for every task and the largest chat set; every tool result is capped at 25 rows and 4,000 estimated tokens with `truncated:true` and a narrowing hint.
   - `execTool` parses arguments with the tool schema, returns `validation_failed` fields to the model, wraps untrusted strings, records every result in the `ToolResultLog`.
   - Carry-over from P3-09 review B (L11): tool parameter and structured-output schemas are static code; no board-derived or user text in enum or description (the schema is copied into the system prompt in prompt_only mode); a test walks every registered schema and fails on a non-literal enum or description source.
+  - Carry-over from P3-20 review A (L5): runTask fixes the allowed tool set per run; request_tools and the REQ-TOOL-08 auto-grant need the loop to re-read the allowed set each step (add a small seam in run.ts/tool-exec.ts rather than a registry workaround), with a test that a tool granted mid-run is callable on the next step and an ungranted one is refused.
 - Verify: `npm test -- src/server/anson/tools`.
 
 ### P3-23 · Write tools wrapping commands (items, sprints, memory) with reasons and approval quotes
@@ -1357,6 +1360,7 @@ Commands, in order (all must pass):
   - Carry-over from P3-14 review A L5: the "send data elsewhere" hard limit is proven against the real tool registry and the outbound allow-list (not only a name heuristic).
   - Carry-over from P3-16 review B L5: behavioural tests for the proposal.accept approver check (checkApprover against the stored command minRole on the proposal board) and for overwrite skipping the version check only on commands with overwriteSkipsVersion; both mutations currently survive as equivalent.
   - Carry-over from P3-18 review A L5: Anson's model-written reason on non-memory events can quote a memory note, and Viewers can read reasons; decide and test (redact reasons for Viewers when they quote an active memory entry, or accept and document) as part of the log and data privacy checks.
+  - Carry-over from P3-20 review A (L11): add an upgrade test that applies migrations 0001-0006, writes Phase 2/3 style events (including events with and without run_id), then applies 0007 and checks it succeeds and the composite FK holds; document what an operator does if a stray run_id blocks the migration.
 - Verify: `npx jest test/integration/outbound test/integration/log-privacy`; `npm test -- scripts/check-outbound`.
 
 ### P3-31 · Settings: Models tab (providers, tiers, presets, Test connection)
@@ -1374,6 +1378,7 @@ Commands, in order (all must pass):
   - Carry-over from P3-10 review A (L5): the context-probe option shows the exported probe cost warning (the probe sends up to the whole context window and may cost money on paid providers) before the Admin starts it.
   - Carry-over from P3-11: Test results show notStoredReason (provider_changed / tier_changed: "settings changed while the test ran, run it again"); testing an archived provider shows the 409 "Restore the provider first" message; validation errors highlight the field named by the field path (extraHeaders / extraBody paths stop at the field name and never echo keys or values); tiers are listed triage, writer, planner.
   - Carry-over from P3-11: the extra_body help text says it is not secret, that credential-like keys are refused (put keys in API key / Extra headers), and that known non-secret names such as prompt_cache_key and stop_token are allowed; capabilities shown are from the latest test (a later single-model provider test replaces an earlier tier merge), so show when they were last tested.
+  - Carry-over from P3-20 review B2: budget settings (per-run and per-day token budgets) are validated with an upper bound that keeps anson_runs.tokens_in/tokens_out sums inside a Postgres integer even with the per-call clamp of 100,000,000 (or the columns move to bigint in a forward migration), with a test at the bound.
 - Verify: `npm test -- src/web/features/settings/ModelsTab`.
 
 ### P3-32 · Wizard steps 2 (connect a model, skippable) and 5 (Tell Anson about the project)
@@ -1691,6 +1696,7 @@ Commands, in order (all must pass):
   - Tasks flagged `numberCheck: true` (chat, standup, risk check, report summary, retro summary) run the check after the final text; on `fail` the loop appends the hidden user message from design 10.11 and regenerates once (`number_check: regenerated` if it then passes), on a second failure the message is stored with `number_check: flagged` and the offending numbers marked; streamed text is provisional and a `retract` event removes it before the regenerated text.
   - The outcome is stored on the message (`anson_messages.number_check` jsonb) and on the run; every tool result is recorded in the `ToolResultLog`; with no tool results the allowed set contains only the user's own numbers.
   - Integration tests with the fake LLM: pass first time, fail then pass, fail twice flagged, and a model-derived sum that must fail.
+  - Carry-over from P3-20 review B: runTask has no hook on the finish step; add a small seam in src/server/anson/run.ts (for example an optional onFinal(reply) check in RunDeps) for the number check, rather than wrapping runTask, and test that a regenerate counts toward the step and token budgets.
 - Verify: `npx jest test/integration/number-check-loop`.
 
 ### P4-12 · Postgres job queue: enqueue, claim, heartbeat, reaper, worker loop
@@ -1704,6 +1710,7 @@ Commands, in order (all must pass):
   - `fail(id, code, message)` requeues with `run_at = now + 30s * 2^attempts` until `max_attempts`, then `failed` with a redacted message of at most 300 chars; the reaper (every 60 s) requeues `running` rows whose heartbeat is older than 2 minutes (or fails them at max attempts); heartbeat every 15 s; concurrency 2 with a mutex for PDF jobs; wakes on `LISTEN anson_jobs` or every 2 s; `ANSON_WORKER=0` disables it.
   - Paused or archived boards: the handler marks the job `skipped`; all tests drive time with the fake clock.
   - Carry-over from P3-16: a daily housekeeping job calls expireStaleProposals (proposal.expire, actor system, 14 days) for every board, with a test using the injectable clock.
+  - Carry-over from P3-20 review A: the reaper also closes anson_runs rows left `running` by a crashed process (heartbeat or age based) as failed with a plain notice, so the fail-closed run check and day budget see them as finished; concurrent runs on one board can overshoot the per-day budget by at most one call each (known limit from P3-20), and the job claim should keep one Anson run per board at a time where the design asks for it.
 - Verify: `npx jest test/integration/jobs-queue`.
 
 ### P4-13 · Scheduler: local times, DST, missed runs, dedupe

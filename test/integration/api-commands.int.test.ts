@@ -8,7 +8,7 @@ import { commandError } from '../../src/shared/errors';
 import { err, ok } from '../../src/shared/result';
 import { ansonMayDoAnything } from '../support/anson-autonomy';
 import { createTestDb } from '../support/db';
-import { seedProposal } from '../support/proposals';
+import { ensureRun, seedProposal } from '../support/proposals';
 import type { TestDb } from '../support/db';
 import {
   addUser,
@@ -455,6 +455,7 @@ describe('POST /api/boards/:key/commands/:name', () => {
   it('answers 409 undo_conflict with its fields', async () => {
     const t = await team();
     const runId = randomUUID();
+    await ensureRun(db, t.id, runId);
     const created = await executeCommand(
       'item.create',
       { type: 'story', title: 'Draft' },

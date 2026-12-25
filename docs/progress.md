@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-20 — Agent loop: runs, steps, guard, budget, tier-up, conversation storage
-- Last updated: 2026-12-25 (tasks done: 74/162)
+- Current task: P3-21 — Prompt assembly: blocks, untrusted data, window fitting, caching
+- Last updated: 2026-12-25 (tasks done: 75/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

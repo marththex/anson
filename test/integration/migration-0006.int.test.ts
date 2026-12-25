@@ -508,7 +508,8 @@ describe('allowed values of the enum-style CHECKs (pinned exactly)', () => {
     anson_runs_trigger_type_check: ['event', 'manual', 'request', 'schedule'],
     autonomy_settings_level_check: ['ask', 'auto', 'never'],
     autonomy_suggestions_status_check: ['accepted', 'dismissed', 'open'],
-    model_calls_status_check: ['error', 'ok'],
+    // 0007 added 'cancelled' (a call the person cancelled is not an error).
+    model_calls_status_check: ['cancelled', 'error', 'ok'],
     model_calls_tier_check: ['planner', 'triage', 'writer'],
     proposals_proposed_by_check: ['anson', 'system'],
     proposals_status_check: ['accepted', 'expired', 'pending', 'rejected', 'superseded'],

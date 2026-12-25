@@ -137,7 +137,9 @@ export interface FakeLlmReply {
   /** Break the stream with an error event after some frames: Chat `{error}` chunk, Responses `error` plus
    * `response.failed` events, Ollama `{error}` line. The stream then ends normally. The error always
    * replaces the normal end: `afterFrames` is clamped so no finish chunk (Chat: with `include_usage`, the
-   * usage chunk too), `[DONE]`, `response.completed` or `done` line is sent. */
+   * usage chunk too), `[DONE]`, `response.completed` or `done` line is sent. In `json` mode the whole
+   * reply is the failure instead (HTTP 200 with a failed Responses object, or an error object on Chat
+   * Completions); `afterFrames` is ignored there. */
   streamError?: FakeLlmStreamError;
   /** Respond with an HTTP error instead of a model reply. */
   error?: FakeLlmError;
@@ -147,6 +149,15 @@ export interface FakeLlmReply {
   chunkDelayMs?: number;
   /** Never answer: the connection stays open until the client or `stop()` closes it. */
   hang?: boolean;
+  /** Streams only: send the headers and then nothing but keep-alive comments (SSE `: keep-alive`,
+   * NDJSON blank lines) every this many ms, until the client or `stop()` closes the connection.
+   * Provider idle timers never fire on such a reply (P3-08 B-L4). */
+  heartbeatMs?: number;
+  /** Send no usage at all (chat body, stream usage chunk, Responses usage), as some servers do. */
+  omitUsage?: boolean;
+  /** Streams only: after the last frame keep the connection open (no `end`) until the client or
+   * `stop()` closes it. */
+  holdOpen?: boolean;
   /** Kill the connection after this many stream frames (0 = before any). For `json` replies it
    * sends the headers and half the body, then kills the connection. */
   disconnectAfter?: number;

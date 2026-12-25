@@ -4,6 +4,7 @@ import { commandRegistry } from '../../src/server/commands/registry';
 import { isBlocked } from '../../src/server/domain/rules';
 import { systemClock } from '../../src/shared/clock';
 import { createTestDb } from '../support/db';
+import { withRun } from '../support/runs';
 import type { TestDb } from '../support/db';
 import {
   addUser,
@@ -984,12 +985,16 @@ describe('GET /items/:itemKey/history', () => {
         changes: { title: 'Filler 8 by Anson' },
       },
       {
-        actor: {
-          type: 'anson',
-          runId,
-          trigger: { type: 'request', ref: 'msg-9' },
-          reason: 'Tidying the title',
-        },
+        actor: await withRun(
+          db,
+          {
+            type: 'anson',
+            runId,
+            trigger: { type: 'request', ref: 'msg-9' },
+            reason: 'Tidying the title',
+          },
+          'RDA',
+        ),
         boardKey: 'RDA',
         clock: systemClock,
         requestId: 'req-reads',

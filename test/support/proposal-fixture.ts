@@ -11,6 +11,7 @@ import { fakeClock } from '../../src/shared/clock';
 import type { FakeClock } from '../../src/shared/clock';
 import { DEFAULT_BOARD_COLUMNS, DEFAULT_BOARD_SETTINGS } from '../../src/shared/commands/boards';
 import { ensureRun } from './proposals';
+import { withRun } from './runs';
 import type { TestDb } from './db';
 
 /** Users of a proposal test file; `prefix` keeps the ids of the files apart. */
@@ -150,9 +151,10 @@ export function createFixture(db: TestDb, U: Users, keyPrefix: string): Proposal
       trigger: { type: 'request', ref: 'msg-1' },
       reason,
     }),
-    exec(name, input, actor, boardKey, registry = commandRegistry) {
+    async exec(name, input, actor, boardKey, registry = commandRegistry) {
       const ctx: CommandContext = {
-        actor,
+        // An Anson actor needs its run row on the board (P3-20).
+        actor: await withRun(db, actor, boardKey),
         boardKey,
         clock,
         requestId: 'req-proposals',

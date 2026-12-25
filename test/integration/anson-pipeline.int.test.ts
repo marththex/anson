@@ -20,6 +20,7 @@ import type { BoardCreateInput } from '../../src/shared/commands/boards';
 import { ok } from '../../src/shared/result';
 import { ansonMayDoAnything } from '../support/anson-autonomy';
 import { createTestDb } from '../support/db';
+import { runIdOn, withRun } from '../support/runs';
 import { ensureRun, seedProposal } from '../support/proposals';
 import type { TestDb } from '../support/db';
 
@@ -86,6 +87,8 @@ const fakeApprovals: ApprovedTypesCheck = (call) => {
 };
 
 interface Options {
+  /** Do not insert the actor's `anson_runs` row (a write of a run that was never started). */
+  noRun?: boolean;
   /** Use the default services (the real proposals module and approval check) instead of the fakes. */
   defaults?: boolean;
   limiter?: WriteLimiter;
@@ -110,14 +113,19 @@ function ctxFor(actor: Actor, boardKey: string, options: Options = {}): CommandC
   };
 }
 
-const exec = (
+const exec = async (
   name: string,
   input: unknown,
   actor: Actor,
   boardKey: string,
   options: Options = {},
 ): Promise<CommandResult> =>
-  executeCommand(name, input, ctxFor(actor, boardKey, options), commandRegistry);
+  executeCommand(
+    name,
+    input,
+    ctxFor(options.noRun === true ? actor : await withRun(db, actor, boardKey), boardKey, options),
+    commandRegistry,
+  );
 
 async function rows<T extends QueryResultRow>(sql: string, values: unknown[] = []): Promise<T[]> {
   return (await db.owner.query<T>(sql, values)).rows;
@@ -385,7 +393,12 @@ describe('step 2: allow-list', () => {
       }),
     ]);
     const t = await teamBoard({ autonomy: 'open' });
-    const res = await executeCommand('test.empty', {}, ctxFor(anson(), t.key), registry);
+    const res = await executeCommand(
+      'test.empty',
+      {},
+      ctxFor(await withRun(db, anson(), t.key), t.key),
+      registry,
+    );
     expectError(res, 'autonomy_blocked');
     // A user is not subject to autonomy.
     const asUser = await executeCommand('test.empty', {}, ctxFor(user(U.member), t.key), registry);
@@ -537,7 +550,7 @@ describe('step 2: autonomy outcomes', () => {
     expect(approvalCalls[0]).toMatchObject({
       actionTypes: ['comment'],
       def: { name: 'comment.add' },
-      ctx: { actor: { runId: RUN_ID } },
+      ctx: { actor: { runId: runIdOn(t.key, RUN_ID) } },
     });
     // A scheduled run, or a Supervised board, can never be approved by a quote: not asked.
     await exec(
@@ -624,7 +637,7 @@ describe('step 2: autonomy outcomes', () => {
     ).toBeNull();
   });
 
-  it('fails loudly, rolled back, when the run of a proposal has no anson_runs row', async () => {
+  it('fails closed, writing no proposal, when the run has no anson_runs row (P3-20)', async () => {
     const t = await teamBoard();
     const item = await newItem(t);
     const before = await trailCount(t.id);
@@ -633,11 +646,14 @@ describe('step 2: autonomy outcomes', () => {
       { itemId: item.itemId, expectedVersion: 1 },
       anson({ runId: randomUUID() }),
       t.key,
-      { defaults: true },
+      { defaults: true, noRun: true },
     );
-    expectError(res, 'internal');
-    expect(loggedErrors).toHaveLength(1);
+    expectError(res, 'invalid_state');
+    expect(loggedErrors).toHaveLength(0);
     expect(await trailCount(t.id)).toEqual(before);
+    expect(
+      await scalar<number>('select count(*)::int as v from proposals where board_id = $1', [t.id]),
+    ).toBe(0);
   });
 
   it('does not run the autonomy check for a user or the system, and not on the approved path', async () => {
@@ -1043,6 +1059,41 @@ describe('budget (design 4.2 step 2)', () => {
     expect(
       await acceptedCall(t, 'comment.add', { itemId: item.itemId, body: 'a' }, over),
     ).toMatchObject({ ok: true });
+  });
+
+  it('fails closed for a run with no row, the run of another board, and a run that is not running', async () => {
+    const t = await teamBoard({ autonomy: 'open' });
+    const other = await teamBoard({ autonomy: 'open' });
+    const item = await newItem(t);
+    const before = await trailCount(t.id);
+    const write = (runId: string) =>
+      exec('comment.add', { itemId: item.itemId, body: 'x' }, anson({ runId }), t.key, {
+        noRun: true,
+      });
+    // No row at all: a made-up id.
+    expect(await write(randomUUID())).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_state' },
+    });
+    // A row on another board does not count on this one.
+    const foreign = randomUUID();
+    await runRow(other.id, foreign, 0, 0);
+    expect(await write(foreign)).toMatchObject({ ok: false, error: { code: 'invalid_state' } });
+    // A run that finished (cancelled, paused, budget stop) cannot write any more.
+    for (const status of ['succeeded', 'failed', 'cancelled', 'budget_exceeded', 'paused']) {
+      const done = randomUUID();
+      await db.owner.query(
+        `insert into anson_runs (id, board_id, trigger_type, trigger_ref, task, tier, status, finished_at)
+         values ($1, $2, 'request', 'msg-1', 'chat', 'planner', $3, now())`,
+        [done, t.id, status],
+      );
+      expect(await write(done)).toMatchObject({ ok: false, error: { code: 'invalid_state' } });
+    }
+    expect(await trailCount(t.id)).toEqual(before);
+    // A running run of this board writes.
+    const live = randomUUID();
+    await runRow(t.id, live, 0, 0);
+    expect(await write(live)).toMatchObject({ ok: true });
   });
 });
 

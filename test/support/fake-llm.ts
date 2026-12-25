@@ -132,6 +132,7 @@ interface Resolved {
   reasoningTokens: number;
   chunkSize: number;
   includeUsage: boolean;
+  omitUsage: boolean;
   toolCallStyle: 'incremental' | 'single';
 }
 
@@ -330,7 +331,7 @@ function chatBody(r: Resolved): unknown {
     created: r.created,
     model: r.model,
     choices: [{ index: 0, message, finish_reason: chatFinish(r) }],
-    usage: chatUsage(r),
+    ...(r.omitUsage ? {} : { usage: chatUsage(r) }),
   };
 }
 
@@ -371,7 +372,8 @@ function chatFrames(r: Resolved): Frame[] {
     }
   });
   frames.push(chunk({}, chatFinish(r)));
-  if (r.includeUsage) frames.push({ data: { ...base, choices: [], usage: chatUsage(r) } });
+  if (r.includeUsage && !r.omitUsage)
+    frames.push({ data: { ...base, choices: [], usage: chatUsage(r) } });
   return frames;
 }
 
@@ -440,7 +442,9 @@ function responsesEnvelope(
     output,
     error: error ?? null,
     incomplete_details: status === 'incomplete' ? { reason } : null,
-    ...(status === 'in_progress' || status === 'failed' ? {} : { usage: responsesUsage(r) }),
+    ...(status === 'in_progress' || status === 'failed' || r.omitUsage
+      ? {}
+      : { usage: responsesUsage(r) }),
   };
 }
 
@@ -813,6 +817,7 @@ export async function startFakeLlm(options: FakeLlmOptions = {}): Promise<FakeLl
       reasoningTokens: reasoning.reduce((n, x) => n + countTokens(x.text), 0),
       chunkSize: reply.chunkSize ?? 4,
       includeUsage: streamOptions.include_usage === true,
+      omitUsage: reply.omitUsage === true,
       toolCallStyle: reply.toolCallStyle ?? 'incremental',
     };
   }
@@ -850,7 +855,15 @@ export async function startFakeLlm(options: FakeLlmOptions = {}): Promise<FakeLl
     const mode: FakeLlmStreamMode = reply.mode ?? (record.stream ? streamMode : 'json');
     if (mode === 'json') {
       let body: unknown;
-      if (record.format === 'responses') {
+      if (reply.streamError) {
+        // A whole reply that says it failed: HTTP 200 with a failed Responses object or an error object.
+        const code = reply.streamError.code ?? 'server_error';
+        const message = reply.streamError.message ?? 'fake-llm stream error';
+        body =
+          record.format === 'responses'
+            ? responsesEnvelope(resolved, [], 'failed', { code, message })
+            : { error: { message, type: 'server_error', code } };
+      } else if (record.format === 'responses') {
         body = responsesBody(resolved, record.includesEncryptedReasoning);
       } else if (record.format === 'ollama_chat') {
         body = ollamaBody(resolved);
@@ -883,6 +896,15 @@ export async function startFakeLlm(options: FakeLlmOptions = {}): Promise<FakeLl
       'Content-Type': mode === 'sse' ? 'text/event-stream' : 'application/x-ndjson',
       'Cache-Control': 'no-cache',
     });
+    if (reply.heartbeatMs !== undefined) {
+      // Only keep-alive comments, for ever (until the client or stop() closes the connection): a
+      // stuck upstream that keeps the idle timer re-armed. No event ever follows.
+      const ping = mode === 'sse' ? ': keep-alive\n\n' : '\n';
+      do {
+        await writeChunk(res, ping);
+      } while (await sleep(reply.heartbeatMs, signal));
+      return;
+    }
     const framing: FakeLlmFraming = reply.framing ?? {};
     const rng = seededRng(12345);
     if (reply.streamError) {
@@ -919,7 +941,13 @@ export async function startFakeLlm(options: FakeLlmOptions = {}): Promise<FakeLl
       sent += 1;
     }
     if (reply.disconnectAfter !== undefined) res.socket?.destroy();
-    else res.end();
+    else if (reply.holdOpen === true) {
+      // The reply is complete but the connection stays open (a gateway that does not close the
+      // body): the client must act on the terminal event without waiting for the end.
+      await new Promise<void>((resolve) =>
+        signal.addEventListener('abort', () => resolve(), { once: true }),
+      );
+    } else res.end();
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {

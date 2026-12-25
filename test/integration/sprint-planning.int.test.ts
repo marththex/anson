@@ -14,6 +14,7 @@ import { fakeClock } from '../../src/shared/clock';
 import type { FakeClock } from '../../src/shared/clock';
 import { DEFAULT_BOARD_COLUMNS, DEFAULT_BOARD_SETTINGS } from '../../src/shared/commands/boards';
 import { createTestDb } from '../support/db';
+import { withRun } from '../support/runs';
 import type { TestDb } from '../support/db';
 
 const U = {
@@ -47,8 +48,14 @@ const anson: Actor = {
 };
 const system: Actor = { type: 'system', job: 'housekeeping' };
 
-function exec(name: string, input: unknown, actor: Actor, boardKey: string) {
-  const ctx: CommandContext = { actor, boardKey, clock, requestId: 'req-plan', pool: db.app };
+async function exec(name: string, input: unknown, actor: Actor, boardKey: string) {
+  const ctx: CommandContext = {
+    actor: await withRun(db, actor, boardKey),
+    boardKey,
+    clock,
+    requestId: 'req-plan',
+    pool: db.app,
+  };
   return executeCommand(name, input, ctx, commandRegistry);
 }
 

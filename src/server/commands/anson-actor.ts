@@ -147,22 +147,29 @@ export function chargeWriteAttempt(ctx: CommandContext): Result<void> {
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Refuses a write when the run has already used its token budget (`boards.budget_run_tokens`):
- * the committed `anson_runs` counts of this run on this board (a run with no row has used none).
- * The agent loop stops before a model call that would cross the line (7.7); this is the backstop
- * for a write that still arrives afterwards.
+ * Refuses a write whose run is not an active run of this board, or has used its token budget
+ * (`boards.budget_run_tokens`): the committed `anson_runs` row of this run on this board. The run
+ * row is the source of truth for a run id (P3-20), so a write with no row on this board (an id made
+ * up by a caller, or another board's run), or with a row that is no longer `running` (cancelled,
+ * paused, finished), fails closed with `invalid_state` before anything is loaded. The agent loop
+ * stops before a model call that would cross the budget line (7.7); this is the backstop for a
+ * write that still arrives afterwards.
  */
 async function checkRunBudget(
   tx: Tx,
   ctx: AnsonRunContext,
   state: AutonomyState,
 ): Promise<Result<void>> {
-  const rows = await tx.query<{ used: string }>(
-    `SELECT (tokens_in + tokens_out)::text AS used FROM anson_runs WHERE board_id = $1 AND id = $2`,
+  const rows = await tx.query<{ used: string; status: string }>(
+    `SELECT (tokens_in + tokens_out)::text AS used, status FROM anson_runs
+      WHERE board_id = $1 AND id = $2`,
     [ctx.board.id, ctx.actor.runId],
   );
-  const used = Number(rows[0]?.used ?? 0);
-  if (used >= state.budget.runTokens) {
+  const row = rows[0];
+  if (row === undefined || row.status !== 'running') {
+    return err(commandError('invalid_state', 'This run is not active, so it cannot write.'));
+  }
+  if (Number(row.used) >= state.budget.runTokens) {
     return err(commandError('budget_exceeded', 'This run has used its token budget.'));
   }
   return ok(undefined);

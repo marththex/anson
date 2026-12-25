@@ -10,6 +10,7 @@ import { DEFAULT_BOARD_COLUMNS, DEFAULT_BOARD_SETTINGS } from '../../src/shared/
 import { itemSnap } from '../../src/server/commands/snap';
 import { ansonMayDoAnything } from '../support/anson-autonomy';
 import { createTestDb } from '../support/db';
+import { runIdOn, withRun } from '../support/runs';
 import type { TestDb } from '../support/db';
 
 const U = {
@@ -44,8 +45,14 @@ const anson: Actor = {
 };
 const system: Actor = { type: 'system', job: 'housekeeping' };
 
-function exec(name: string, input: unknown, actor: Actor, boardKey: string) {
-  const ctx: CommandContext = { actor, boardKey, clock, requestId: 'req-items', pool: db.app };
+async function exec(name: string, input: unknown, actor: Actor, boardKey: string) {
+  const ctx: CommandContext = {
+    actor: await withRun(db, actor, boardKey),
+    boardKey,
+    clock,
+    requestId: 'req-items',
+    pool: db.app,
+  };
   return executeCommand(name, input, ctx, commandRegistry);
 }
 
@@ -725,7 +732,7 @@ describe('item.create', () => {
       actor_type: 'anson',
       actor_id: ANSON_USER_ID,
       reason: 'Drafting for the team',
-      run_id: RUN_ID,
+      run_id: runIdOn(t.key, RUN_ID),
     });
     expect(row.last_anson_event_id).toBe(ev?.id);
     const noReason = await exec(
@@ -1315,7 +1322,7 @@ describe('item.toggleCriterion', () => {
     ).toBe('validation_failed');
     expect((await exec('item.toggleCriterion', input, anson, t.key)).ok).toBe(true);
     const [ev] = await eventsOf(item.itemId, 'item.criterionToggled');
-    expect(ev).toMatchObject({ actor_type: 'anson', run_id: RUN_ID });
+    expect(ev).toMatchObject({ actor_type: 'anson', run_id: runIdOn(t.key, RUN_ID) });
     expect((await itemRow(item.itemId)).last_anson_event_id).toBe(ev?.id);
     await db.owner.query('update items set archived_at = $2 where id = $1', [item.itemId, START]);
     expect(

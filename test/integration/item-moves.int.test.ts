@@ -10,6 +10,7 @@ import { httpStatusFor } from '../../src/shared/errors';
 import { compareRanked } from '../../src/shared/rank';
 import { ansonMayDoAnything } from '../support/anson-autonomy';
 import { createTestDb } from '../support/db';
+import { withRun } from '../support/runs';
 import type { TestDb } from '../support/db';
 
 const U = {
@@ -40,8 +41,14 @@ const anson: Actor = {
 };
 const system: Actor = { type: 'system', job: 'housekeeping' };
 
-function exec(name: string, input: unknown, actor: Actor, boardKey: string) {
-  const ctx: CommandContext = { actor, boardKey, clock, requestId: 'req-moves', pool: db.app };
+async function exec(name: string, input: unknown, actor: Actor, boardKey: string) {
+  const ctx: CommandContext = {
+    actor: await withRun(db, actor, boardKey),
+    boardKey,
+    clock,
+    requestId: 'req-moves',
+    pool: db.app,
+  };
   return executeCommand(name, input, ctx, commandRegistry);
 }
 

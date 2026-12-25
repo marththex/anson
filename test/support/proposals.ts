@@ -2,6 +2,9 @@
 // a test of the approved path does not depend on the autonomy matrix that would create it.
 import { randomUUID } from 'node:crypto';
 import type { TestDb } from './db';
+import { ensureRun } from './runs';
+
+export { ensureRun };
 
 export interface SeedProposal {
   boardId: string;
@@ -22,19 +25,6 @@ export interface SeedProposal {
   preview?: { field: string; from: unknown; to: unknown }[];
   createdAt?: Date;
   status?: 'pending' | 'accepted' | 'rejected' | 'superseded' | 'expired';
-}
-
-/** Makes sure the run exists (a proposal row references it). */
-export async function ensureRun(
-  db: Pick<TestDb, 'owner'>,
-  boardId: string,
-  runId: string,
-): Promise<void> {
-  await db.owner.query(
-    `insert into anson_runs (id, board_id, trigger_type, trigger_ref, task, tier)
-     values ($1, $2, 'request', 'msg-1', 'chat', 'planner') on conflict (id) do nothing`,
-    [runId, boardId],
-  );
 }
 
 /** Inserts a proposal and returns its id. Anson proposals default to a fresh run. */

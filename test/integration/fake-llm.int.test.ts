@@ -1515,3 +1515,85 @@ describe('server lifecycle', () => {
     }
   });
 });
+
+describe('reply options of P3-20', () => {
+  it('omitUsage leaves usage out of Chat bodies and streams and out of Responses bodies and streams', async () => {
+    await start([{ reply: { text: 'hi', omitUsage: true } }]);
+    const chat = (await (await post('/chat/completions', chatReq())).json()) as {
+      usage?: unknown;
+    };
+    expect('usage' in chat).toBe(false);
+    const chatStream = parseSse(
+      await (
+        await post(
+          '/chat/completions',
+          chatReq({ stream: true, stream_options: { include_usage: true } }),
+        )
+      ).text(),
+    );
+    expect(chatStream.some((e) => e.data.includes('"usage":{'))).toBe(false);
+    const resp = (await (await post('/responses', responsesReq())).json()) as { usage?: unknown };
+    expect('usage' in resp).toBe(false);
+    const respStream = parseSse(
+      await (await post('/responses', responsesReq({ stream: true }))).text(),
+    );
+    const last = JSON.parse(respStream[respStream.length - 1]?.data ?? '') as {
+      response: { usage?: unknown };
+    };
+    expect('usage' in last.response).toBe(false);
+  });
+
+  it('streamError in json mode is a whole reply that says it failed (HTTP 200)', async () => {
+    await start([{ reply: { text: 'x', mode: 'json', streamError: { code: 'rate_limit' } } }]);
+    const responses = await post('/responses', responsesReq());
+    expect(responses.status).toBe(200);
+    expect(await responses.json()).toMatchObject({
+      status: 'failed',
+      error: { code: 'rate_limit' },
+    });
+    const chat = await post('/chat/completions', chatReq());
+    expect(chat.status).toBe(200);
+    expect(await chat.json()).toMatchObject({ error: { code: 'rate_limit' } });
+  });
+
+  it('heartbeatMs sends only keep-alive comments until the client goes away', async () => {
+    await start([{ reply: { text: 'never', heartbeatMs: 10 } }]);
+    const ctl = new AbortController();
+    const res = await post('/chat/completions', chatReq({ stream: true }), ctl.signal);
+    expect(res.status).toBe(200);
+    const reader = res.body?.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    while (text.split(': keep-alive').length < 4) {
+      const { done, value } = (await reader?.read()) ?? { done: true, value: undefined };
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+    }
+    ctl.abort();
+    expect(text.startsWith(': keep-alive')).toBe(true);
+    expect(text).not.toContain('data:');
+  });
+
+  it('holdOpen keeps the connection open after the last frame', async () => {
+    await start([{ reply: { text: 'ok', holdOpen: true } }]);
+    const ctl = new AbortController();
+    const res = await post('/chat/completions', chatReq({ stream: true }), ctl.signal);
+    const reader = res.body?.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    while (!text.includes('[DONE]')) {
+      const { done, value } = (await reader?.read()) ?? { done: true, value: undefined };
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+    }
+    expect(text).toContain('[DONE]');
+    // The body has not ended: the next read stays pending.
+    const next = await Promise.race([
+      reader?.read().then(() => 'ended'),
+      new Promise<string>((resolve) => setTimeout(() => resolve('open'), 150)),
+    ]);
+    expect(next).toBe('open');
+    ctl.abort();
+    await reader?.read().catch(() => undefined);
+  });
+});

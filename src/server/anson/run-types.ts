@@ -1,0 +1,226 @@
+/**
+ * Types of the agent loop (design 7.1, 7.3): the task a run carries out, what the loop is given
+ * (`RunDeps`), the three seams the later tasks plug into (the context builder of P3-21, the read
+ * tools of P3-22 and the write tools of P3-23), and what it reports. No behaviour lives here.
+ */
+import type { z } from 'zod';
+import type { Clock } from '../../shared/clock.js';
+import type { CommandError } from '../../shared/errors.js';
+import type { Result } from '../../shared/result.js';
+import type { AnsonServices } from '../commands/anson-actor.js';
+import type { AnsonTrigger, CommandContext } from '../commands/types.js';
+import type { Pool } from '../db/pool.js';
+import type { Calibration } from '../providers/estimate.js';
+import type { ModelClient } from '../providers/model-client.js';
+import type { JsonSchema, ModelTier, ToolDefinition } from '../providers/types.js';
+import type { RunMessage } from './history.js';
+import type { RunErrorInfo } from './safe-error.js';
+import type { TierResolver, TierSetup } from './tiers.js';
+
+export type RunStatus = 'succeeded' | 'failed' | 'cancelled' | 'budget_exceeded' | 'paused';
+
+/** What a run is asked to do. The starting tier is the task template's (design 7.2). */
+export interface TaskSpec {
+  /** `anson_runs.task`, 1 to 64 characters: `chat`, `standup`, ... */
+  name: string;
+  boardKey: string;
+  /** The starting tier; a failed structured reply moves the task up from here. */
+  tier: ModelTier;
+  /**
+   * What set the run going. For a `request` the ref is the id of the stored user message
+   * (`anson_messages`, role `user`) that the run answers: the only text Anson's writes may be
+   * confirmed against (design 7.6). Scheduled and event runs carry their own ref (a job id, an
+   * event id).
+   */
+  trigger: AnsonTrigger;
+  /** The thread the run answers in; its messages are stored there. Null for a run with no thread. */
+  conversationId?: string | null;
+  /** The names of the registry's tools this task may call (design 7.4). None by default. */
+  tools?: readonly string[];
+  /**
+   * Structured output (writer and triage tasks, planner sub-tasks): the reply is validated with
+   * this Zod schema, retried once on the same tier and then on the next one (design 7.3). A
+   * structured run is not offered tools.
+   */
+  responseSchema?: { name: string; schema: z.ZodType };
+  /** Stream the reply to `deps.emit` as it arrives (chat runs). */
+  stream?: boolean;
+  /** The task's own text, the first user message of a run that has no thread (a scheduled run). */
+  input?: string;
+}
+
+/** Events a chat run sends to its client (design 7.1). `delta` text is provisional. */
+export type RunEvent =
+  | { type: 'run'; runId: string }
+  | { type: 'delta'; text: string }
+  | {
+      type: 'tool';
+      callId: string;
+      name: string;
+      status: 'started' | 'done' | 'error';
+      summary: string;
+    }
+  | { type: 'proposal'; id: string }
+  | { type: 'notice'; text: string }
+  | { type: 'message'; id: string }
+  | { type: 'done'; status: RunStatus };
+
+/** The part of a pino logger the loop uses. Prompts, model replies and a provider error's
+ * `bodyPrefix` are logged at `debug` only, never above. */
+export interface RunLogger {
+  debug(fields: Record<string, unknown>, message: string): void;
+  info(fields: Record<string, unknown>, message: string): void;
+  warn(fields: Record<string, unknown>, message: string): void;
+  error(fields: Record<string, unknown>, message: string): void;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Seam 1: the context builder (P3-21 replaces the default).
+// ---------------------------------------------------------------------------------------------
+
+export interface ContextRequest {
+  task: TaskSpec;
+  runId: string;
+  boardId: string;
+  tier: ModelTier;
+  setup: TierSetup;
+  /** The stored turns of the thread before this run, oldest first (the trigger message is last). */
+  history: readonly RunMessage[];
+  /** This run's own turns so far (assistant turns, tool results, feedback). */
+  transcript: readonly RunMessage[];
+  /** The tools this task may call, as the model sees them. Empty for a structured run. */
+  tools: readonly ToolDefinition[];
+  responseSchema?: { name: string; schema: JsonSchema };
+}
+
+export interface BuiltContext {
+  /** Never empty (the client refuses an empty system prompt). */
+  system: string;
+  messages: RunMessage[];
+  cacheKey?: string;
+}
+
+/** An expected failure of the builder (nothing fits): the run ends `failed` with this code and
+ * the message as its notice. */
+export interface ContextFailure {
+  code: string;
+  message: string;
+}
+
+export type ContextBuilder = (
+  input: ContextRequest,
+) => Result<BuiltContext, ContextFailure> | Promise<Result<BuiltContext, ContextFailure>>;
+
+// ---------------------------------------------------------------------------------------------
+// Seam 2: tools (P3-22 reads, P3-23 writes).
+// ---------------------------------------------------------------------------------------------
+
+/** What a tool handler returns. Everything but `content` is for the loop and the run's client. */
+export interface ToolOutcome {
+  /** The result sent back to the model: compact JSON text, already capped by the tool. */
+  content: string;
+  /** The model gets this as an error (the call did not do what was asked). */
+  isError?: boolean;
+  /** Board changes this call made (counted in `anson_runs.writes`). */
+  wrote?: number;
+  /** Set when the call became a proposal; the client is told with a `proposal` event. */
+  proposalId?: string;
+  /** A short line for the run's `tool` event. No free text from users. */
+  summary?: string;
+}
+
+/** What a handler is given: who runs it and how to write as this run. */
+export interface ToolContext {
+  runId: string;
+  boardId: string;
+  boardKey: string;
+  pool: Pool;
+  clock: Clock;
+  /** Aborted when the person cancels the run. */
+  signal: AbortSignal;
+  /**
+   * A command context for one write of this run, with Anson as the actor, this run's id and
+   * trigger, and the user's request message when the run answers one (never anything a tool or a
+   * comment said). `reason` is the model's own one-line reason; `confirmsUserRequest` its quote.
+   */
+  commandContext(call?: { reason?: string; confirmsUserRequest?: string }): CommandContext;
+}
+
+export interface ToolSpec {
+  /** snake_case, as the model sees it. */
+  name: string;
+  description: string;
+  /** The arguments, a strict Zod object. A failed parse is sent back to the model. */
+  schema: z.ZodType;
+  /** The JSON schema shown to the model; derived from `schema` when omitted. */
+  parameters?: JsonSchema;
+  handler(args: unknown, ctx: ToolContext): Promise<ToolOutcome>;
+}
+
+export interface ToolRegistry {
+  get(name: string): ToolSpec | undefined;
+  /** Definitions of the named tools that exist, in the given order. */
+  definitions(names: readonly string[]): ToolDefinition[];
+}
+
+// ---------------------------------------------------------------------------------------------
+// The loop's inputs and outputs.
+// ---------------------------------------------------------------------------------------------
+
+export interface RunDeps {
+  /** The runtime pool (`anson_app`). */
+  pool: Pool;
+  client: Pick<ModelClient, 'complete' | 'stream'>;
+  /** The only source of time: run times, call times and the day of the daily budget. */
+  clock: Clock;
+  /** Which provider and model a tier maps to, read at each call. */
+  tiers: TierResolver;
+  /** Default: no tools. */
+  tools?: ToolRegistry;
+  /** Default: `defaultContextBuilder`. */
+  context?: ContextBuilder;
+  /** Per-tier token ratios (design 7.5.1); default: one in-memory instance per process. */
+  calibration?: Calibration;
+  /** Aborted by the person's cancel (the HTTP layer). Checked before every step and every tool. */
+  signal?: AbortSignal;
+  /** Longest one model call may take in total, heartbeats or not. Default `CALL_WALL_CLOCK_MS`. */
+  callTimeoutMs?: number;
+  /** Receives the events of a chat run; it must not throw (a throw is ignored). */
+  emit?: (event: RunEvent) => void;
+  /** Replaces the write limiter, the proposal store or the approval check of the pipeline (tests). */
+  anson?: AnsonServices;
+  logger?: RunLogger;
+  /**
+   * Receives unexpected failures (a bug in the loop or in a tool handler, a run row that could not
+   * be closed) as a name, a short code, the run id and the tool, never the exception itself: its
+   * message can quote a prompt or a model reply (`safe-error.ts`).
+   */
+  logError?: (info: RunErrorInfo) => void;
+  requestId?: string;
+}
+
+export interface RunResult {
+  runId: string;
+  status: RunStatus;
+  /** Why a run did not succeed (`max_steps`, `schema_failed`, `provider_context_overflow`, ...). */
+  errorCode: string | null;
+  steps: number;
+  /** The tier the run ended on (higher than `anson_runs.tier` after a move up). */
+  tier: ModelTier;
+  tokensIn: number;
+  tokensOut: number;
+  tokensCached: number;
+  /** True when some call's numbers are our estimate because the provider sent no usage. */
+  usageEstimated: boolean;
+  writes: number;
+  /** The final reply text, or null when the run did not finish with one. */
+  text: string | null;
+  /** The validated value of a structured run. */
+  value?: unknown;
+  /** The stored final assistant message, when the run has a thread. */
+  messageId: string | null;
+  /** The notice posted for a run that ended short (`failed`, `budget_exceeded`, `paused`). */
+  notice: string | null;
+}
+
+export type RunOutcome = Result<RunResult, CommandError>;

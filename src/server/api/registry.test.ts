@@ -10,6 +10,14 @@ import { BOARD_WRITERS, ROUTE_REGISTRY, routeKey } from './registry';
 const ROOT = process.cwd();
 /** Where SQL that writes board data may live (REQ-CMD-01#3). */
 const WRITE_DIRS = ['src/server/commands/', 'src/server/db/'];
+/** The one file outside those directories that writes board-keyed tables: the run writer of the agent
+ * loop (P3-20) owns Anson's own run log. These rows say what a run did and spent; they are not board
+ * content, no command reads them to decide a board change, and the writer never touches another
+ * table. A new table here must be added on purpose. */
+const RUN_WRITER = {
+  file: 'src/server/anson/runs-repo.ts',
+  tables: ['anson_messages', 'anson_runs', 'model_calls'],
+} as const;
 /** Command-layer helpers that write board rows; outside the command layer only a named writer
  * may import them. */
 const WRITE_HELPERS = ['insertEvents', 'upsertMember'];
@@ -140,8 +148,20 @@ describe('who writes board data (REQ-CMD-01#3)', () => {
     expect(files.length).toBeGreaterThan(40);
     const offenders = files
       .filter((f) => !WRITE_DIRS.some((d) => f.startsWith(d)))
-      .flatMap((f) => findBoardDataWrites(read(f), tables).map((w) => `${f}: ${w}`));
+      .flatMap((f) =>
+        findBoardDataWrites(
+          read(f),
+          f === RUN_WRITER.file
+            ? tables.filter((t) => !(RUN_WRITER.tables as readonly string[]).includes(t))
+            : tables,
+        ).map((w) => `${f}: ${w}`),
+      );
     expect(offenders).toEqual([]);
+    // The run writer writes its three tables, and the scan sees it do so.
+    const runWrites = findBoardDataWrites(read(RUN_WRITER.file), tables).map((w) =>
+      w.replace(/^[A-Z ]+ /, ''),
+    );
+    expect([...new Set(runWrites)].sort()).toEqual([...RUN_WRITER.tables]);
     // The scan sees real writes where they are allowed (it is not blind).
     const inside = files
       .filter((f) => f.startsWith('src/server/commands/'))

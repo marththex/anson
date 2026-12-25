@@ -23,6 +23,7 @@ import {
 } from '../support/pipeline-commands';
 import type { FaultMode } from '../support/pipeline-commands';
 import { createTestDb } from '../support/db';
+import { withRun } from '../support/runs';
 import { seedProposal } from '../support/proposals';
 import type { TestDb } from '../support/db';
 
@@ -77,8 +78,13 @@ function ctxFor(
   };
 }
 
-function exec(name: string, input: unknown, actor: Actor, boardKey = 'PIPE') {
-  return executeCommand(name, input, ctxFor(actor, boardKey), registry);
+async function exec(name: string, input: unknown, actor: Actor, boardKey = 'PIPE') {
+  return executeCommand(
+    name,
+    input,
+    ctxFor(await withRun(db, actor, boardKey), boardKey),
+    registry,
+  );
 }
 
 interface EventRow {

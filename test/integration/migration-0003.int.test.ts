@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { runMigrations } from '../../src/server/db/migrate';
@@ -462,6 +462,8 @@ describe('schema of the new tables', () => {
     expect(fks.map((r) => r.def)).toEqual([
       'comments FOREIGN KEY (board_id, item_id) REFERENCES items(board_id, id)',
       'events FOREIGN KEY (board_id, item_id) REFERENCES items(board_id, id)',
+      // Added by 0007 (P3-20), when the run writer made anson_runs the owner of run ids.
+      'events FOREIGN KEY (board_id, run_id) REFERENCES anson_runs(board_id, id)',
       'events FOREIGN KEY (board_id, sprint_id) REFERENCES sprints(board_id, id)',
       'events FOREIGN KEY (board_id, undo_of) REFERENCES events(board_id, id)',
       'item_links FOREIGN KEY (board_id, from_item_id) REFERENCES items(board_id, id)',
@@ -502,7 +504,8 @@ describe('schema of the new tables', () => {
     has('comments_board_item_idx', '(board_id, item_id, created_at)');
     has('events_board_item_idx', '(board_id, item_id, id)');
     has('events_board_type_idx', '(board_id, type, id)');
-    has('events_run_idx', '(run_id) WHERE (run_id IS NOT NULL)');
+    // events_run_idx (run_id) was dropped by 0007 for events_board_run_idx (board_id, run_id, id).
+    expect(idx.find((i) => i.indexname === 'events_run_idx')).toBeUndefined();
     has('events_command_idx', '(command_id)');
     has('events_board_occurred_idx', '(board_id, occurred_at)');
     // (board, id) is served by the unique constraint events_board_id_id_key.
@@ -1131,6 +1134,13 @@ describe('events', () => {
     const s = await scope();
     const item = await insertItem(s);
     const sprint = await insertSprint(s.board);
+    // Since 0007 a run id names a run of the same board.
+    const run = randomUUID();
+    await db.owner.query(
+      `insert into anson_runs (id, board_id, trigger_type, trigger_ref, task, tier)
+       values ($1, $2, 'request', 'ref', 'chat', 'planner')`,
+      [run, s.board],
+    );
     const one = await insertEvent(s.board, {
       item_id: item,
       sprint_id: sprint,
@@ -1140,7 +1150,7 @@ describe('events', () => {
       trigger_ref: 'ref',
       reason: 'x'.repeat(200),
       approved_by: bobId,
-      run_id: GHOST,
+      run_id: run,
     });
     const two = await insertEvent(s.board, { actor_type: 'system', actor_id: null });
     expect(Number(two.id)).toBeGreaterThan(Number(one.id));

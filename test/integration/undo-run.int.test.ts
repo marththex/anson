@@ -589,16 +589,19 @@ describe('undo.run: a person is acting', () => {
       'insert into board_members (board_id, user_id, role, added_by) values ($1, $2, $3, $4)',
       [b.id, U.stranger, 'member', U.owner],
     );
+    // A run id belongs to one board (anson_runs owns it, P3-20), so B's run is a different id.
     const runOfA = randomUUID();
+    const runOfB = randomUUID();
     const idA = await ansonRun(a, runOfA);
-    const sameIdOnB = await ansonRun(b, runOfA, 'On B');
+    const idB = await ansonRun(b, runOfB, 'On B');
     const beforeA = await lastEventId(a);
-    // The stranger is a member of B only: A is a 404, B has no such run for them to undo of A's.
+    // The stranger is a member of B only: A is a 404, and A's run is "nothing to undo" on B.
     expect((await fails(a, 'undo.run', { runId: runOfA }, stranger)).code).toBe('not_found');
-    // Undoing the run on B touches B's events of that id only; A's stay as they were.
-    const out = await undoRun(b, runOfA, stranger);
+    expect((await fails(b, 'undo.run', { runId: runOfA }, stranger)).code).toBe('undo_conflict');
+    // Undoing the run on B touches B's events only; A's stay as they were.
+    const out = await undoRun(b, runOfB, stranger);
     expect(out.undoneEventIds).toHaveLength(3);
-    expect((await item(sameIdOnB)).archived_at).not.toBeNull();
+    expect((await item(idB)).archived_at).not.toBeNull();
     expect((await item(idA)).archived_at).toBeNull();
     expect(await lastEventId(a)).toBe(beforeA);
     // And a run that exists only on A is "nothing to undo" on B, saying nothing about A.
@@ -1079,6 +1082,7 @@ describe('undo.run: only the events Anson made', () => {
   it('ignores an event of a person even if it carries the run id', async () => {
     const t = await board();
     const runId = randomUUID();
+    await ensureRun(db, t.id, runId);
     const made = await must<{ itemId: string }>(
       t,
       'item.create',
@@ -1191,12 +1195,12 @@ describe('GET /api/boards/:key/activity', () => {
   it('groups Anson’s events by run, newest run first and newest event first, with the flags', async () => {
     const t = await board();
     const [r1, r2, r3] = [randomUUID(), randomUUID(), randomUUID()];
-    await ensureRun(db, t.id, r2);
+    await ansonRun(t, r1, 'First');
+    await ansonRun(t, r2, 'Second');
+    // The run ends after its writes (a run that is no longer running cannot write).
     await f.rows(`update anson_runs set status = 'succeeded', finished_at = now() where id = $1`, [
       r2,
     ]);
-    await ansonRun(t, r1, 'First');
-    await ansonRun(t, r2, 'Second');
     await must(t, 'item.create', { type: 'task', title: 'By a person' }, member);
     await ansonRun(t, r3, 'Third');
 
@@ -1217,8 +1221,13 @@ describe('GET /api/boards/:key/activity', () => {
       eventsTruncated: false,
     });
     expect(run.finishedAt).not.toBeNull();
-    // A run with no anson_runs row still lists, with the task and status unknown.
-    expect(body.items[0]).toMatchObject({ runId: r3, task: null, status: null, finishedAt: null });
+    // A run that is still running lists with its task and no finish time (the row exists since P3-20).
+    expect(body.items[0]).toMatchObject({
+      runId: r3,
+      task: 'chat',
+      status: 'running',
+      finishedAt: null,
+    });
     // Events: newest first, each with Anson's reason, the trigger, the item key and the flags.
     expect(run.events.map((e) => e.type)).toEqual(['item.moved', 'item.updated', 'item.created']);
     expect(run.events.map((e) => e.id)).toEqual(
@@ -1466,6 +1475,7 @@ describe('GET /api/boards/:key/activity', () => {
   it('caps the events of one run and says so', async () => {
     const t = await board();
     const runId = randomUUID();
+    await ensureRun(db, t.id, runId);
     await db.owner.query(
       `insert into events (board_id, entity_type, type, actor_type, actor_id, trigger_type,
          trigger_ref, reason, run_id, command_id, undoable, payload)

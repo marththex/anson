@@ -1,0 +1,911 @@
+/**
+ * The agent loop (design 7.3): a hand-written `runTask`, no framework. A run is one `anson_runs`
+ * row, written first. Each step asks the guard (cancel, pause, token budgets), builds the prompt
+ * through the injected context builder, makes one model call (outside any database transaction),
+ * records the call and its tokens, stores the assistant turn, and runs the tool calls it holds one
+ * after the other through the injected tool registry. Anson's writes go through the command pipeline
+ * with this run's id (tools call `ctx.commandContext()`), so everything it changes is in "What
+ * Anson did" and can be undone.
+ *
+ * Failures: a structured reply or tool arguments that do not validate are sent back and retried
+ * once on the same tier, then the task moves up one tier (triage to writer to planner); a planner
+ * that still fails ends the run `failed`. Provider failures end the run `failed` (a Responses
+ * `failed` reply with a transient code is tried once more), a context overflow ends it with
+ * guidance, a cancel ends it `cancelled` and is never counted as a provider failure. Whatever
+ * ends a run short leaves its committed changes in place and posts a notice saying what was left.
+ */
+import { commandError } from '../../shared/errors.js';
+import { err, ok } from '../../shared/result.js';
+import {
+  requestMessageFromStoredUserMessage,
+  type UserRequestMessage,
+} from '../commands/request-message.js';
+import { poolQueryable } from '../commands/context.js';
+import type { Queryable } from '../commands/context.js';
+import type { CommandContext } from '../commands/types.js';
+import {
+  createCalibration,
+  detectTruncation,
+  effectiveWindow,
+  shouldExclude,
+} from '../providers/estimate.js';
+import type { Calibration } from '../providers/estimate.js';
+import { failureKind } from '../providers/errors.js';
+import type { ModelError } from '../providers/errors.js';
+import { toStrictSchema } from '../providers/schema.js';
+import type {
+  ModelRequest,
+  ModelResponse,
+  ModelTier,
+  ModelUsage,
+  JsonSchema,
+} from '../providers/types.js';
+import {
+  budgetNotice,
+  callEstimate,
+  chargeUsage,
+  estimateOutputTokens,
+  estimateRequest,
+  sumUsage,
+  usageTotal,
+} from './budget.js';
+import type { ChargedUsage } from './budget.js';
+import { defaultContextBuilder } from './context-default.js';
+import { guard } from './guard.js';
+import type { GuardStop } from './guard.js';
+import { assistantParts, forTarget, messagesFromRow, repairToolPairs, textOf } from './history.js';
+import type { Origin, RunMessage } from './history.js';
+import { CALL_WALL_CLOCK_MS, callModel } from './model-call.js';
+import type { Reply } from './model-call.js';
+import {
+  addRunWrites,
+  appendMessage,
+  closeRun,
+  insertRun,
+  loadBoardChannelId,
+  loadBoardRunInfo,
+  loadConversation,
+  loadGuardInputs,
+  loadHistoryRows,
+  loadTriggerMessage,
+  recordModelCalls,
+} from './runs-repo.js';
+import type { CallRow, StoredConversation } from './runs-repo.js';
+import type {
+  RunDeps,
+  RunEvent,
+  RunLogger,
+  RunOutcome,
+  RunResult,
+  RunStatus,
+  TaskSpec,
+  ToolContext,
+} from './run-types.js';
+import { describeError } from './safe-error.js';
+import { execTool } from './tool-exec.js';
+import { emptyToolRegistry } from './tool-registry.js';
+import { calibrationKey, maxSteps, nextTier, poolTierResolver } from './tiers.js';
+import type { TierSetup } from './tiers.js';
+
+export { CALL_WALL_CLOCK_MS };
+
+/** The newest stored messages of a thread that a run replays. The context builder trims further. */
+export const MAX_HISTORY_ROWS = 200;
+
+/** The ratios of this process (design 7.5.1), shared by every run unless a caller passes its own. */
+export const sharedCalibration: Calibration = createCalibration();
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const noopLogger: RunLogger = {
+  debug: () => undefined,
+  info: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+};
+
+/** Fixed texts of the notices a run posts. Counts only; never model, user or provider text. */
+const NOTICE = {
+  overflow:
+    "The conversation no longer fits the model's context window, so Anson stopped. Start a new conversation, or raise the context window of this model in Settings if it supports more.",
+  provider_auth:
+    "The model provider did not accept Anson's credentials, so Anson stopped. An Admin can check the provider in Settings.",
+  provider_timeout:
+    'The model took too long to answer, so Anson stopped. Try again; an Admin can check the provider in Settings.',
+  provider_error:
+    'The model provider returned an error, so Anson stopped. Try again in a moment; an Admin can check the provider in Settings.',
+  schema_failed:
+    'The model kept answering in a format Anson could not use, even on the most capable model, so Anson stopped.',
+  internal: 'Anson hit an unexpected error and stopped.',
+  tier_unavailable:
+    'Anson needed a more capable model, but none is connected for it. An Admin can connect one in Settings.',
+} as const;
+
+const changes = (writes: number): string =>
+  writes === 0
+    ? 'Nothing was changed on the board.'
+    : `${writes} change${writes === 1 ? '' : 's'} already made stay${writes === 1 ? 's' : ''}.`;
+
+interface Counters {
+  steps: number;
+  usage: ChargedUsage;
+  writes: number;
+}
+
+export async function runTask(task: TaskSpec, deps: RunDeps): Promise<RunOutcome> {
+  const db = poolQueryable(deps.pool);
+  const board = await loadBoardRunInfo(db, task.boardKey);
+  if (board === undefined) return err(commandError('not_found', 'Board not found.'));
+  if (board.archived) return err(commandError('invalid_state', 'This board is archived.'));
+  const setup = await deps.tiers(task.tier);
+  if (setup === undefined) {
+    return err(commandError('provider_error', `No model is connected for the ${task.tier} tier.`));
+  }
+  let conversation: StoredConversation | undefined;
+  if (task.conversationId !== undefined && task.conversationId !== null) {
+    conversation = await loadConversation(db, board.id, task.conversationId);
+    if (conversation === undefined)
+      return err(commandError('not_found', 'Conversation not found.'));
+    if (conversation.archived) {
+      return err(commandError('invalid_state', 'This conversation is archived.'));
+    }
+    // A request answers one person in their own thread. The board channel is read by every member:
+    // a run must not store its tool results and replies there, and it has no request message.
+    if (
+      task.trigger.type === 'request' &&
+      (conversation.kind === 'board' || conversation.userId === null)
+    ) {
+      return err(
+        commandError(
+          'invalid_state',
+          'A request run needs a personal conversation, not the board channel.',
+        ),
+      );
+    }
+  }
+  // A response schema that cannot be written in strict mode is a bug of the task template. It is
+  // found before the run row exists, so a bad template never leaves a run `running`.
+  let strictSchema: { name: string; schema: JsonSchema } | undefined;
+  if (task.responseSchema !== undefined) {
+    try {
+      strictSchema = {
+        name: task.responseSchema.name,
+        schema: toStrictSchema(task.responseSchema.schema),
+      };
+    } catch (e) {
+      deps.logger?.error({ name: describeError(e, '').name }, 'a task response schema is unusable');
+      return err(commandError('internal', 'The response schema of this task cannot be used.'));
+    }
+  }
+  // The run row first: from here on the run id is real (events, proposals and messages point at it),
+  // and an Anson write whose run has no row on this board fails closed.
+  const started = await insertRun(deps.pool, {
+    boardId: board.id,
+    conversationId: conversation?.id ?? null,
+    triggerType: task.trigger.type,
+    triggerRef: task.trigger.ref,
+    task: task.name,
+    tier: task.tier,
+    startedAt: deps.clock.now(),
+  });
+  if (!started.ok) return started;
+  const runId = started.value;
+  const driver = new RunDriver(task, deps, board.id, runId, conversation, setup, strictSchema);
+  return ok(await driver.drive());
+}
+
+/** The state of one run, and the loop that spends it. */
+class RunDriver {
+  private readonly log: RunLogger;
+  private readonly db: Queryable;
+  private readonly counters: Counters = {
+    steps: 0,
+    usage: { input: 0, output: 0, cached: 0, estimated: false },
+    writes: 0,
+  };
+  private tier: ModelTier;
+  private tierSetup: TierSetup;
+  private stepsOnTier = 0;
+  private formatFailures = 0;
+  private transientRetried = false;
+  private history: RunMessage[] = [];
+  private readonly transcript: RunMessage[] = [];
+  private requestMessage: UserRequestMessage | undefined;
+  private lastMessageId: string | null = null;
+  private finished: RunResult | undefined;
+  private readonly strictSchema: { name: string; schema: JsonSchema } | undefined;
+
+  constructor(
+    private readonly task: TaskSpec,
+    private readonly deps: RunDeps,
+    private readonly boardId: string,
+    private readonly runId: string,
+    private readonly conversation: StoredConversation | undefined,
+    setup: TierSetup,
+    strictSchema: { name: string; schema: JsonSchema } | undefined,
+  ) {
+    this.db = poolQueryable(deps.pool);
+    this.log = safeLogger(deps.logger ?? noopLogger);
+    this.tier = task.tier;
+    this.tierSetup = setup;
+    this.strictSchema = strictSchema;
+  }
+
+  /** Runs to the end and closes the run row, whatever happens. */
+  async drive(): Promise<RunResult> {
+    this.emit({ type: 'run', runId: this.runId });
+    try {
+      return await this.loop();
+    } catch (e) {
+      // A bug or an unrecoverable state (the database is gone): close the run so it does not stay
+      // `running` for ever, and tell the caller's logger. The model is told nothing.
+      this.reportError(e);
+      this.log.error({ runId: this.runId }, 'run failed with an unexpected error');
+      if (this.finished !== undefined) return this.finished;
+      try {
+        return await this.end('failed', 'internal', this.internalNotice());
+      } catch {
+        return this.result('failed', 'internal', null);
+      }
+    }
+  }
+
+  /** Tells the caller's `logError` what failed, as a name and ids only (never the exception). */
+  private reportError(e: unknown, tool?: string): void {
+    try {
+      this.deps.logError?.(describeError(e, this.runId, tool));
+    } catch {
+      // A failing logger must not hide the failure.
+    }
+  }
+
+  /** Read each time: the person can cancel at any moment (a property read once would be narrowed). */
+  private isCancelled(): boolean {
+    return this.deps.signal?.aborted === true;
+  }
+
+  private async isPaused(): Promise<boolean> {
+    const inputs = await loadGuardInputs(this.db, this.boardId, this.runId, this.deps.clock.now());
+    return inputs?.paused === true;
+  }
+
+  private internalNotice(): string {
+    return `${NOTICE.internal} ${changes(this.counters.writes)}`;
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // The loop.
+  // -------------------------------------------------------------------------------------------
+
+  private async loop(): Promise<RunResult> {
+    const { task, deps } = this;
+    this.requestMessage = await this.loadRequestMessage();
+    if (this.conversation !== undefined) {
+      const rows = await loadHistoryRows(
+        this.db,
+        this.boardId,
+        this.conversation.id,
+        MAX_HISTORY_ROWS,
+      );
+      this.history = rows.flatMap(messagesFromRow);
+    }
+    const registry = deps.tools ?? emptyToolRegistry;
+    const allowed = new Set(task.responseSchema === undefined ? (task.tools ?? []) : []);
+    const build = deps.context ?? defaultContextBuilder;
+    const calibration = deps.calibration ?? sharedCalibration;
+
+    for (;;) {
+      // A cancel or a pause that came in while the last step's tools ran ends the run as that, not
+      // as max_steps or a missing tier (a cancel is never counted as a failure).
+      if (this.isCancelled()) return this.stopped({ kind: 'cancelled' });
+      if (await this.isPaused()) return this.stopped({ kind: 'paused' });
+      if (this.stepsOnTier >= maxSteps(this.tier)) {
+        return this.end(
+          'failed',
+          'max_steps',
+          `Anson stopped after ${this.counters.steps} steps without finishing. ${changes(this.counters.writes)} Try asking for something smaller.`,
+        );
+      }
+      // The tier is read again at every step: an Admin can map it to another provider or model
+      // between two steps, and the calls, the stored reasoning and the replay follow the mapping.
+      const current = await deps.tiers(this.tier);
+      if (current === undefined) {
+        return this.end('failed', 'tier_unavailable', NOTICE.tier_unavailable);
+      }
+      this.tierSetup = current;
+      const setup = current;
+      const origin: Origin = { providerId: setup.providerId, model: setup.model };
+      const inputs = await loadGuardInputs(this.db, this.boardId, this.runId, deps.clock.now());
+      if (inputs === undefined) return this.end('failed', 'internal', this.internalNotice());
+      const tools = registry.definitions([...allowed]);
+      const built = await build({
+        task,
+        runId: this.runId,
+        boardId: this.boardId,
+        tier: this.tier,
+        setup,
+        history: this.history,
+        transcript: this.transcript,
+        tools,
+        ...(this.strictSchema === undefined ? {} : { responseSchema: this.strictSchema }),
+      });
+      if (!built.ok) return this.end('failed', built.error.code, built.error.message);
+      const request: Omit<ModelRequest, 'signal' | 'responseSchema'> = {
+        system: built.value.system,
+        messages: repairToolPairs(forTarget(built.value.messages, origin)),
+        reasoningEffort: setup.reasoningEffort,
+        maxOutputTokens: setup.maxOutputTokens,
+        ...(built.value.cacheKey === undefined ? {} : { cacheKey: built.value.cacheKey }),
+      };
+      if (tools.length > 0) request.tools = [...tools];
+      // The estimate counts the schema the structured call will carry, and the calibrated ratio.
+      const raw = estimateRequest(
+        this.strictSchema === undefined
+          ? request
+          : { ...request, responseSchema: this.strictSchema },
+      );
+      const key = calibrationKey(setup);
+      const calibrated = calibration.calibrate(key, raw);
+      const stop = guard({
+        cancelled: this.isCancelled(),
+        paused: inputs.paused,
+        used: { run: inputs.runUsed, day: inputs.dayUsed },
+        limits: inputs.limits,
+        estimate: callEstimate(calibrated, setup.maxOutputTokens),
+      });
+      if (stop !== null) return this.stopped(stop);
+
+      const outcome = await callModel({
+        client: deps.client,
+        config: setup.config,
+        request,
+        ...(task.responseSchema === undefined ? {} : { structured: task.responseSchema }),
+        ...(task.stream === true && task.responseSchema === undefined
+          ? { onText: (delta: string) => this.emit({ type: 'delta', text: delta }) }
+          : {}),
+        ...(deps.signal === undefined ? {} : { signal: deps.signal }),
+        timeoutMs: deps.callTimeoutMs ?? CALL_WALL_CLOCK_MS,
+      });
+
+      if (!outcome.result.ok) {
+        const next = await this.onCallError(outcome.result.error, outcome.latencyMs, {
+          calibrated,
+          maxOutputTokens: setup.maxOutputTokens,
+        });
+        if (next !== 'again') return next;
+        continue;
+      }
+      const reply = outcome.result.value;
+      const response = reply.response;
+      // Silent truncation (design 9.5): a provider that cut the prompt without saying so answered a
+      // different question. The reply is not used; the call is paid for and kept out of calibration.
+      const truncated = detectTruncation({
+        usageInput: response.usage.input,
+        calibratedEstimate: calibrated,
+        effectiveWindow: effectiveWindow(setup.contextWindow, setup.detectedContext),
+        cachedTokens: response.usage.cached,
+      });
+      const overflow = !response.usage.estimated && truncated !== null;
+      await this.recordReply(response, outcome.latencyMs, {
+        calibrated,
+        maxOutputTokens: setup.maxOutputTokens,
+        errorCode: overflow ? 'provider_context_overflow' : null,
+      });
+      if (!response.usage.estimated) {
+        calibration.observe(key, {
+          rawEstimate: raw,
+          usageInput: response.usage.input,
+          excluded: shouldExclude(truncated),
+        });
+      }
+      if (overflow) {
+        this.log.warn(
+          { runId: this.runId, tier: this.tier, rule: truncated },
+          'the provider cut the prompt silently',
+        );
+        return this.end('failed', 'provider_context_overflow', NOTICE.overflow);
+      }
+      this.transientRetried = false;
+      const verdict = await this.onReply(reply, origin, registry, allowed);
+      if (verdict !== 'again') return verdict;
+    }
+  }
+
+  /** What to do after a reply: finish, run its tools and go on, or retry/move up for a bad one. */
+  private async onReply(
+    reply: Reply,
+    origin: Origin,
+    registry: NonNullable<RunDeps['tools']>,
+    allowed: ReadonlySet<string>,
+  ): Promise<RunResult | 'again'> {
+    const { response } = reply;
+    const structured = this.task.responseSchema !== undefined;
+    if (!structured && response.text.trim() === '' && response.toolCalls.length === 0) {
+      return this.onFormatFailure('The reply was empty.');
+    }
+    const assistant: RunMessage = {
+      role: 'assistant',
+      text: response.text,
+      origin,
+      ...(response.toolCalls.length > 0 ? { toolCalls: response.toolCalls } : {}),
+      ...(response.reasoning.length > 0 ? { reasoning: response.reasoning } : {}),
+    };
+    this.transcript.push(assistant);
+    const stored = await this.store('assistant', assistantParts(assistant, origin));
+    if (response.toolCalls.length === 0) {
+      this.lastMessageId = stored;
+      this.formatFailures = 0;
+      return this.end('succeeded', null, undefined, response, reply.value);
+    }
+    let invalid = false;
+    let cancelled = false;
+    for (const call of response.toolCalls) {
+      if (cancelled || this.isCancelled()) {
+        // The turn above names this call, so it still gets a result; the run ends at once after.
+        cancelled = true;
+        await this.pushToolResult(call.id, call.name, {
+          content: JSON.stringify({ error: 'cancelled', message: 'The run was cancelled.' }),
+          status: 'error',
+        });
+        continue;
+      }
+      this.emit({
+        type: 'tool',
+        callId: call.id,
+        name: call.name,
+        status: 'started',
+        summary: '',
+      });
+      const run = await execTool({
+        call,
+        registry,
+        allowed,
+        ctx: this.toolContext(),
+        logError: (e) => this.reportError(e, call.name),
+      });
+      invalid ||= run.invalidArguments;
+      await this.pushToolResult(call.id, call.name, run);
+      if (run.wrote > 0) {
+        this.counters.writes += run.wrote;
+        await addRunWrites(this.deps.pool, this.boardId, this.runId, run.wrote);
+      }
+      if (run.proposalId !== undefined) this.emit({ type: 'proposal', id: run.proposalId });
+      this.emit({
+        type: 'tool',
+        callId: call.id,
+        name: call.name,
+        status: run.status,
+        summary: run.summary,
+      });
+    }
+    if (cancelled) return this.end('cancelled', null);
+    if (invalid) return this.onFormatFailure('The tool arguments were not valid.', true);
+    this.formatFailures = 0;
+    return 'again';
+  }
+
+  private async pushToolResult(
+    callId: string,
+    name: string,
+    run: { content: string; status: 'done' | 'error' },
+  ): Promise<void> {
+    this.transcript.push({ role: 'tool', callId, content: run.content });
+    await this.store('tool', [
+      { type: 'tool_result', callId, name, content: run.content, status: run.status },
+    ]);
+  }
+
+  /**
+   * A reply that could not be used (a structured reply that does not validate, an empty one, tool
+   * arguments that do not validate). The first time the model is told and tries again on the same
+   * tier; the second time in a row the task moves up one tier and is tried there; the planner has
+   * nowhere to go and the run fails. `toolsAnswered`: the tool results already carry the message.
+   */
+  private async onFormatFailure(
+    reason: string,
+    toolsAnswered = false,
+  ): Promise<RunResult | 'again'> {
+    this.formatFailures += 1;
+    if (this.formatFailures === 1) {
+      if (!toolsAnswered) {
+        this.transcript.push({
+          role: 'user',
+          content: `Your last reply could not be used: ${reason} Reply again and follow the required format exactly.`,
+        });
+      }
+      return 'again';
+    }
+    const up = nextTier(this.tier);
+    if (up === null) {
+      this.log.warn({ runId: this.runId, tier: this.tier }, 'the planner kept failing validation');
+      return this.end('failed', 'schema_failed', NOTICE.schema_failed);
+    }
+    const setup = await this.deps.tiers(up);
+    if (setup === undefined) return this.end('failed', 'tier_unavailable', NOTICE.tier_unavailable);
+    this.log.info({ runId: this.runId, from: this.tier, to: up }, 'moving the task up a tier');
+    this.tier = up;
+    this.tierSetup = setup;
+    this.stepsOnTier = 0;
+    this.formatFailures = 0;
+    return 'again';
+  }
+
+  /** A provider failure, a bad structured reply, a timeout or a cancel. */
+  private async onCallError(
+    error: ModelError,
+    latencyMs: number,
+    est: { calibrated: number; maxOutputTokens: number },
+  ): Promise<RunResult | 'again'> {
+    const kind = failureKind(error);
+    const consumed = kind === 'provider_bad_output' && error.discardedUsage !== undefined;
+    await this.recordFailure(error, kind, latencyMs, consumed, est);
+    // A cancel is checked before the code (design 9.2): never a provider failure, never logged as one.
+    if (kind === 'cancelled') {
+      return this.end('cancelled', this.isCancelled() ? null : 'shutdown');
+    }
+    // Message and code are redacted and safe; the body prefix can echo the prompt, so it stays at debug.
+    this.log.warn(
+      {
+        runId: this.runId,
+        tier: this.tier,
+        code: kind,
+        status: error.status,
+        attempts: error.attempts,
+      },
+      'model call failed',
+    );
+    this.log.debug(
+      { runId: this.runId, message: error.message, bodyPrefix: error.bodyPrefix },
+      'model call failure detail',
+    );
+    if (error.transient === true && !this.transientRetried) {
+      this.transientRetried = true;
+      return 'again';
+    }
+    if (kind === 'provider_context_overflow') {
+      return this.end('failed', 'provider_context_overflow', NOTICE.overflow);
+    }
+    if (kind === 'provider_bad_output') {
+      if (consumed) {
+        this.stepsOnTier += 1;
+        this.counters.steps += 1;
+      }
+      return this.onFormatFailure(
+        this.task.responseSchema === undefined ? 'The reply was not usable.' : `${error.message}`,
+      );
+    }
+    return this.end('failed', kind, providerNotice(kind));
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Recording: model_calls rows and the run's token totals, after every call.
+  // -------------------------------------------------------------------------------------------
+
+  /** The usage of replies thrown away (length retries, failed parses) is charged and has its own row. */
+  private discardedRows(
+    discarded: readonly ModelUsage[] | undefined,
+    code: string,
+    est: { calibrated: number; maxOutputTokens: number },
+    status: 'error' | 'cancelled' = 'error',
+  ): CallRow[] {
+    return (discarded ?? []).map((usage) =>
+      this.row(
+        chargeUsage(usage, { input: est.calibrated, output: est.maxOutputTokens }),
+        0,
+        status,
+        status === 'error' ? code : null,
+      ),
+    );
+  }
+
+  private row(
+    usage: ChargedUsage,
+    latencyMs: number,
+    status: 'ok' | 'error' | 'cancelled',
+    errorCode: string | null,
+  ): CallRow {
+    return {
+      tier: this.tier,
+      providerId: this.tierSetup.providerId,
+      model: this.tierSetup.model,
+      usage,
+      latencyMs,
+      status,
+      errorCode,
+    };
+  }
+
+  private async recordReply(
+    response: ModelResponse,
+    latencyMs: number,
+    est: { calibrated: number; maxOutputTokens: number; errorCode: string | null },
+  ): Promise<void> {
+    const usage = chargeUsage(response.usage, {
+      input: est.calibrated,
+      output: estimateOutputTokens(response.text, response.toolCalls),
+    });
+    const rows = [
+      ...this.discardedRows(response.discardedUsage, 'discarded', est),
+      this.row(usage, latencyMs, est.errorCode === null ? 'ok' : 'error', est.errorCode),
+    ];
+    this.stepsOnTier += 1;
+    this.counters.steps += 1;
+    await this.persistRows(rows);
+  }
+
+  private async recordFailure(
+    error: ModelError,
+    kind: string,
+    latencyMs: number,
+    consumed: boolean,
+    est: { calibrated: number; maxOutputTokens: number },
+  ): Promise<void> {
+    // A cancel by the person is not a failure: its rows say `cancelled`, with no error code, so
+    // nothing that counts failed calls can count it (design 7.3).
+    const cancelled = kind === 'cancelled';
+    const status = cancelled ? 'cancelled' : 'error';
+    const discarded = this.discardedRows(error.discardedUsage, kind, est, status);
+    const rows =
+      discarded.length > 0
+        ? discarded
+        : [this.row(zeroUsage(), latencyMs, status, cancelled ? null : kind)];
+    await this.persistRows(rows, consumed ? this.counters.steps + 1 : this.counters.steps);
+  }
+
+  private async persistRows(rows: CallRow[], step = this.counters.steps): Promise<void> {
+    const saved = await recordModelCalls(this.deps.pool, {
+      boardId: this.boardId,
+      runId: this.runId,
+      rows,
+      step,
+      now: this.deps.clock.now(),
+    });
+    if (!saved.ok) throw new Error(`The model calls were not recorded (${saved.error.code}).`);
+    const total = sumUsage([this.counters.usage, ...rows.map((r) => r.usage)]);
+    this.counters.usage = total;
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Ending.
+  // -------------------------------------------------------------------------------------------
+
+  private stopped(stop: GuardStop): Promise<RunResult> {
+    if (stop.kind === 'cancelled') return this.end('cancelled', null);
+    if (stop.kind === 'paused') {
+      return this.end(
+        'paused',
+        null,
+        `Anson is paused on this board, so the run stopped before its next step. ${changes(this.counters.writes)}`,
+      );
+    }
+    return this.end(
+      'budget_exceeded',
+      null,
+      budgetNotice(stop.stop, { steps: this.counters.steps, writes: this.counters.writes }),
+    );
+  }
+
+  private result(
+    status: RunStatus,
+    errorCode: string | null,
+    notice: string | null,
+    response?: ModelResponse,
+    value?: unknown,
+  ): RunResult {
+    const result: RunResult = {
+      runId: this.runId,
+      status,
+      errorCode,
+      steps: this.counters.steps,
+      tier: this.tier,
+      tokensIn: this.counters.usage.input,
+      tokensOut: this.counters.usage.output,
+      tokensCached: this.counters.usage.cached,
+      usageEstimated: this.counters.usage.estimated,
+      writes: this.counters.writes,
+      text: response === undefined ? null : response.text,
+      messageId: status === 'succeeded' ? this.lastMessageId : null,
+      notice,
+    };
+    if (value !== undefined) result.value = value;
+    return result;
+  }
+
+  /** Posts the notice, closes the run row, tells the client, and returns what the run came to. */
+  private async end(
+    status: RunStatus,
+    errorCode: string | null,
+    notice?: string,
+    response?: ModelResponse,
+    value?: unknown,
+  ): Promise<RunResult> {
+    if (notice !== undefined) {
+      await this.postNotice(notice);
+      this.emit({ type: 'notice', text: notice });
+    }
+    await this.close(
+      status,
+      errorCode === null || ERROR_CODE.test(errorCode) ? errorCode : 'internal',
+    );
+    if (this.lastMessageId !== null && status === 'succeeded') {
+      this.emit({ type: 'message', id: this.lastMessageId });
+    }
+    this.finished = this.result(status, errorCode, notice ?? null, response, value);
+    this.emit({ type: 'done', status });
+    this.log.info(
+      {
+        runId: this.runId,
+        status,
+        errorCode,
+        steps: this.counters.steps,
+        tokens: usageTotal(this.counters.usage),
+      },
+      'run ended',
+    );
+    return this.finished;
+  }
+
+  /**
+   * Closes the run row. A failed transaction leaves the row `running` (its id would keep passing the
+   * pipeline's run check), so it is tried once more and, if that fails too, reported to `logError`.
+   */
+  private async close(status: RunStatus, errorCode: string | null): Promise<void> {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const closed = await closeRun(this.deps.pool, {
+        boardId: this.boardId,
+        runId: this.runId,
+        status,
+        errorCode,
+        now: this.deps.clock.now(),
+      });
+      if (closed !== 'error') return;
+    }
+    this.reportError(new Error('The run row was not closed.'));
+    this.log.error({ runId: this.runId, status }, 'the run row could not be closed');
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Storage and events.
+  // -------------------------------------------------------------------------------------------
+
+  /** Stores a turn of this run in its thread; a run with no thread keeps its turns in memory only. */
+  private async store(
+    role: 'assistant' | 'tool',
+    content: Parameters<typeof appendMessage>[1]['content'],
+  ): Promise<string | null> {
+    if (this.conversation === undefined) return null;
+    const saved = await appendMessage(this.deps.pool, {
+      boardId: this.boardId,
+      conversationId: this.conversation.id,
+      role,
+      source: role === 'assistant' ? 'text' : 'system',
+      content,
+      runId: this.runId,
+      now: this.deps.clock.now(),
+    });
+    if (!saved.ok) throw new Error(`A message was not stored (${saved.error.code}).`);
+    return saved.value.id;
+  }
+
+  /** The notice goes to the run's thread, or to the board channel for a run with none. */
+  private async postNotice(text: string): Promise<void> {
+    const own = this.conversation?.id;
+    let saved: Awaited<ReturnType<typeof appendMessage>>;
+    try {
+      const target = own ?? (await loadBoardChannelId(this.db, this.boardId));
+      if (target === null) return;
+      saved = await appendMessage(this.deps.pool, {
+        boardId: this.boardId,
+        conversationId: target,
+        role: 'notice',
+        source: 'system',
+        content: [{ type: 'text', text }],
+        runId: own === undefined ? null : this.runId,
+        now: this.deps.clock.now(),
+      });
+    } catch (e) {
+      // The notice is a courtesy: a failure to store it must not stop the run from closing.
+      this.reportError(e);
+      return;
+    }
+    if (!saved.ok) {
+      this.log.warn({ runId: this.runId, code: saved.error.code }, 'the notice was not stored');
+    }
+  }
+
+  private emit(event: RunEvent): void {
+    try {
+      this.deps.emit?.(event);
+    } catch {
+      // A client that cannot take an event does not stop the run.
+    }
+  }
+
+  /**
+   * The message this run answers, as the approval rule may quote it (design 7.6): only the stored
+   * user message whose id is the trigger's ref, in this run's own thread, through
+   * `requestMessageFromStoredUserMessage`. Never a tool result, a comment or model text.
+   */
+  private async loadRequestMessage(): Promise<UserRequestMessage | undefined> {
+    const { trigger } = this.task;
+    if (trigger.type !== 'request' || this.conversation === undefined) return undefined;
+    if (!UUID.test(trigger.ref)) return undefined;
+    const row = await loadTriggerMessage(this.db, this.boardId, this.conversation.id, trigger.ref);
+    if (row === undefined) return undefined;
+    return (
+      requestMessageFromStoredUserMessage({
+        id: row.id,
+        role: row.role,
+        userId: row.userId,
+        text: textOf(row.content),
+      }) ?? undefined
+    );
+  }
+
+  private toolContext(): ToolContext {
+    const { deps, task } = this;
+    const runId = this.runId;
+    const requestMessage = this.requestMessage;
+    return {
+      runId,
+      boardId: this.boardId,
+      boardKey: task.boardKey,
+      pool: deps.pool,
+      clock: deps.clock,
+      signal: deps.signal ?? new AbortController().signal,
+      commandContext: (call): CommandContext => ({
+        actor: {
+          type: 'anson',
+          runId,
+          trigger: { ...task.trigger },
+          ...(call?.reason === undefined ? {} : { reason: call.reason }),
+          ...(requestMessage === undefined ? {} : { requestMessage }),
+          ...(call?.confirmsUserRequest === undefined
+            ? {}
+            : { confirmsUserRequest: call.confirmsUserRequest }),
+        },
+        boardKey: task.boardKey,
+        clock: deps.clock,
+        requestId: deps.requestId ?? runId,
+        pool: deps.pool,
+        logError: (e) => this.reportError(e),
+        ...(deps.anson === undefined ? {} : { anson: deps.anson }),
+      }),
+    };
+  }
+}
+
+/** The notice of a provider failure that is none of the cases handled before it. */
+function providerNotice(kind: string): string {
+  if (kind === 'provider_auth') return NOTICE.provider_auth;
+  if (kind === 'provider_timeout') return NOTICE.provider_timeout;
+  return NOTICE.provider_error;
+}
+
+/** A logger that never throws: nothing a logger does can change what a run came to. */
+function safeLogger(logger: RunLogger): RunLogger {
+  const guarded =
+    (level: keyof RunLogger) =>
+    (fields: Record<string, unknown>, message: string): void => {
+      try {
+        logger[level](fields, message);
+      } catch {
+        // A failing logger must not change the outcome of the run.
+      }
+    };
+  return {
+    debug: guarded('debug'),
+    info: guarded('info'),
+    warn: guarded('warn'),
+    error: guarded('error'),
+  };
+}
+
+const ERROR_CODE = /^[a-z][a-z0-9_]{0,63}$/;
+
+function zeroUsage(): ChargedUsage {
+  return { input: 0, output: 0, cached: 0, estimated: false };
+}
+
+/** Builds `RunDeps.tiers` from the database: the tier tables are read through the pool at every call. */
+export { poolTierResolver };

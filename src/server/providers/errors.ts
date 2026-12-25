@@ -46,6 +46,13 @@ export interface ModelError {
   discardedUsage?: ModelUsage[];
   /** `length` when the error comes from a reply cut at the output limit. */
   finish?: FinishReason;
+  /**
+   * True when a 200 reply (or a stream event) said the call failed with a code that clears with
+   * time (`server_error`, `rate_limit_exceeded`, `overloaded`, `service_unavailable`): the HTTP layer
+   * never saw a retryable status, so the agent loop retries such a call once (P3-20, REQ-PROV-11).
+   * Absent for every other error, and never set for a cancel.
+   */
+  transient?: true;
 }
 
 export interface ModelErrorExtra {
@@ -56,6 +63,7 @@ export interface ModelErrorExtra {
   mentions?: string[];
   discardedUsage?: ModelUsage[];
   finish?: FinishReason;
+  transient?: true;
 }
 
 /** Builds an error whose message and prefix are redacted and bounded. */
@@ -74,6 +82,7 @@ export function modelError(
     error.discardedUsage = extra.discardedUsage;
   }
   if (extra.finish !== undefined) error.finish = extra.finish;
+  if (extra.transient === true) error.transient = true;
   return error;
 }
 
@@ -457,5 +466,42 @@ export function errorInSuccessfulReply(body: string): ModelError {
   const classified = classifyHttpError(AUTH_WORDING.test(text) ? 401 : 400, text);
   const error = modelError(classified.code, 'The provider reported an error in a successful reply');
   if (classified.bodyPrefix !== undefined) error.bodyPrefix = classified.bodyPrefix;
+  if (classified.code === 'provider_error' && hasTransientCode(body)) error.transient = true;
   return error;
+}
+
+/** Codes of a failed reply that clear with time (the Responses API's `server_error` and
+ * `rate_limit_exceeded`, and the same ideas under other names). Whole-token match, lower case. */
+const TRANSIENT_CODES: ReadonlySet<string> = new Set([
+  'server_error',
+  'internal_server_error',
+  'rate_limit',
+  'rate_limit_exceeded',
+  'rate_limit_error',
+  'overloaded',
+  'overloaded_error',
+  'service_unavailable',
+]);
+
+/**
+ * Does the error object of a reply body carry a transient `code` or `type`? Only those two fields
+ * of the error object (or of the body itself) are read, as whole tokens, so wording in a message
+ * that happens to contain "server_error" does not count.
+ */
+export function hasTransientCode(body: string): boolean {
+  let json: unknown;
+  try {
+    json = JSON.parse(body);
+  } catch {
+    return false;
+  }
+  const holders: unknown[] = [json];
+  if (typeof json === 'object' && json !== null && 'error' in json) holders.push(json.error);
+  return holders.some((holder) => {
+    if (typeof holder !== 'object' || holder === null) return false;
+    const record = holder as Record<string, unknown>;
+    return [record.code, record.type].some(
+      (v) => typeof v === 'string' && TRANSIENT_CODES.has(v.toLowerCase()),
+    );
+  });
 }
