@@ -1352,6 +1352,7 @@ Commands, in order (all must pass):
   - A `wizard` conversation asks at most 8 questions about product, users and goals, then drafts epics, stories and working agreements, all as proposals regardless of mode (tools: `create_item`, `remember`); the step only becomes available when a planner model is connected.
   - Accepted working agreements are saved as board memory entries through `memory.remember` approval; the question count limit is enforced in code, not only in the prompt.
   - Integration test with the fake LLM: 8-question cap, all outputs are proposals even in Autopilot.
+  - Carry-over from P3-23 review A (L4): design 7.4 says the interview task only proposes, but the tool layer cannot force a proposal; add a forced-proposal path in the pipeline (a run or trigger flag set only by the loop for the interview task, never by model input or a caller-supplied field) so create_item and remember from an interview are always proposals even on Autopilot, with a test on an Autopilot board.
 - Verify: `npx jest test/integration/interview`.
 
 ### P3-30 · Security tests: outbound allow-list, log privacy across a chat run, secrets grep

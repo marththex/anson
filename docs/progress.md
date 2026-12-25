@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-23 — Write tools wrapping commands (items, sprints, memory) with reasons and approval quotes
-- Last updated: 2026-12-25 (tasks done: 77/162)
+- Current task: P3-24 — Read tools
+- Last updated: 2026-12-25 (tasks done: 78/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

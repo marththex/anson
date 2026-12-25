@@ -35,9 +35,11 @@ const Uuid = z
   .max(40)
   .refine((v) => z.uuid().safeParse(v).success, { message: 'must be an id' });
 const Version = z.int().min(1);
-const Name = z.string().trim().min(1).max(100);
+/** A name the tool looks up on the board: no control character (NUL would reach PostgreSQL as a parameter and answer `internal`), no lone surrogate, not blank. */
+const Name = trimmedText(100);
 const Limit = (max: number) => z.int().min(1).max(max).optional();
-const Reason = trimmedText(300);
+/** The pipeline takes a reason of 1 to 200 characters (`ansonActorSchema`), so the schema says so. */
+const Reason = trimmedText(200);
 /** The model's quote for the approval check of design 7.6; the command layer checks it. */
 const Quote = z.string().max(300).optional();
 

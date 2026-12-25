@@ -34,7 +34,14 @@ const GENERIC_WRITE_HELPERS: Record<string, readonly string[]> = {
   applyParsed: [],
   applyCommand: [],
   // The demo seed runs every board write as a command with a fake clock (P2-16, decisions.md).
-  executeCommand: ['src/server/api/commands.ts', 'src/server/seed/demo.ts'],
+  // The write tools of Anson (P3-23) make every write through `write()` of `write-common.ts`, the
+  // one call site: the handlers of write-items.ts, write-sprints.ts and write-memory.ts reach it
+  // and never the pipeline itself (write.test.ts checks that each mutating tool does).
+  executeCommand: [
+    'src/server/anson/tools/write-common.ts',
+    'src/server/api/commands.ts',
+    'src/server/seed/demo.ts',
+  ],
 };
 
 /** Source without comments, so prose such as "UPDATE items" in a doc comment is not a write. */

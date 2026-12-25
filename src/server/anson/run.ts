@@ -127,10 +127,15 @@ const NOTICE = {
     'The model provider returned an error, so Anson stopped. Try again in a moment; an Admin can check the provider in Settings.',
   schema_failed:
     'The model kept answering in a format Anson could not use, even on the most capable model, so Anson stopped.',
+  rate_limited:
+    'Anson reached the limit on how many changes it may make and kept trying, so it stopped.',
   internal: 'Anson hit an unexpected error and stopped.',
   tier_unavailable:
     'Anson needed a more capable model, but none is connected for it. An Admin can connect one in Settings.',
 } as const;
+
+/** A run whose writes are refused by the limits this many times stops (design 7.6). */
+const MAX_RATE_LIMITED = 3;
 
 const changes = (writes: number): string =>
   writes === 0
@@ -218,6 +223,8 @@ class RunDriver {
   private tierSetup: TierSetup;
   private stepsOnTier = 0;
   private formatFailures = 0;
+  /** Calls the write limits refused in this run (design 7.6: the run stops at the third). */
+  private rateLimited = 0;
   private transientRetried = false;
   private history: RunMessage[] = [];
   private readonly transcript: RunMessage[] = [];
@@ -518,6 +525,7 @@ class RunDriver {
         : this.refused(call, gate);
       results.spend(run.content);
       invalid ||= run.invalidArguments;
+      if (run.rateLimited === true) this.rateLimited += 1;
       await this.pushToolResult(call.id, call.name, run);
       if (run.wrote > 0) {
         this.counters.writes += run.wrote;
@@ -533,6 +541,13 @@ class RunDriver {
       });
     }
     if (cancelled) return this.end('cancelled', null);
+    if (this.rateLimited >= MAX_RATE_LIMITED) {
+      return this.end(
+        'failed',
+        'rate_limited',
+        `${NOTICE.rate_limited} ${changes(this.counters.writes)}`,
+      );
+    }
     if (invalid) return this.onFormatFailure('The tool arguments were not valid.', true);
     this.formatFailures = 0;
     return 'again';
@@ -971,6 +986,7 @@ class RunDriver {
       runId,
       boardId: this.boardId,
       boardKey: task.boardKey,
+      taskName: task.name,
       pool: deps.pool,
       clock: deps.clock,
       signal: deps.signal ?? new AbortController().signal,

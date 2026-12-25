@@ -1829,14 +1829,14 @@ describe('execTool with the Anson registry', () => {
     const access = createChatToolAccess();
     access.fit(roomy);
     const outcome = await execTool({
-      call: { id: 'g', name: 'create_item', arguments: { type: 'story', title: 'T', reason: 'r' } },
+      call: { id: 'g', name: 'open_retro', arguments: { reason: 'r' } },
       registry,
       access,
       ctx: ctxWith(access),
     });
-    // No handler is plugged in for create_item yet (P3-23): it ran, and said so.
+    // No handler is plugged in for open_retro yet (the retro tools come later): it ran, and said so.
     expect(JSON.parse(outcome.content)).toMatchObject({ error: 'not_available' });
-    expect(access.names()).toContain('create_item');
+    expect(access.names()).toContain('open_retro');
   });
 
   it('refuses a tool of an ungranted group once the size rule says no', async () => {

@@ -33,6 +33,8 @@ export interface ToolRun {
   invalidArguments: boolean;
   wrote: number;
   proposalId?: string;
+  /** The write limits refused the call (see `ToolOutcomeBase.rateLimited`). */
+  rateLimited?: true;
   /** The result was cut (rows or tokens) before it was returned. */
   truncated: boolean;
 }
@@ -143,5 +145,6 @@ async function runCall(input: ToolExecInput): Promise<ToolRun> {
     truncated: shaped.truncated,
   };
   if (outcome.proposalId !== undefined) run.proposalId = outcome.proposalId;
+  if (outcome.rateLimited === true) run.rateLimited = true;
   return run;
 }

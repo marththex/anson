@@ -1,7 +1,8 @@
 /**
  * The tool registry of Anson (design 7.4, REQ-TOOL-01): the fixed list of `catalog.ts`, each tool
- * with its strict Zod arguments converted to JSON Schema, plus the handlers plugged in by the tasks
- * that own them (the read tools of P3-24, the write tools of P3-23). A tool with no handler yet
+ * with its strict Zod arguments converted to JSON Schema, plus its handler: the 17 write tools of
+ * P3-23 (items, sprints, memory) are built in as `WRITE_HANDLERS`, the read tools of P3-24 are
+ * plugged in by the caller. A tool with no handler yet
  * answers `not_available`; `request_tools` is built in here because it only talks to the run's
  * tool access. `groups.ts` holds the groups, the per-task table and the chat access; `exec.ts` what
  * happens to a result; `pregrant.ts` the keyword rules.
@@ -11,6 +12,9 @@ import type { ToolContext, ToolOutcome, ToolRegistry, ToolSpec } from '../run-ty
 import { TOOL_CATALOG, TOOL_NAMES, toolDefinition } from './catalog.js';
 import type { ToolArgs, ToolName } from './catalog.js';
 import { systemText } from './exec.js';
+import { ITEM_WRITE_HANDLERS } from './write-items.js';
+import { MEMORY_WRITE_HANDLERS } from './write-memory.js';
+import { SPRINT_WRITE_HANDLERS } from './write-sprints.js';
 
 export {
   isToolName,
@@ -37,6 +41,14 @@ export {
 } from './groups.js';
 export type { ChatGroup, TaskName, ToolGroup } from './groups.js';
 export { userText, UserText, systemText, SystemText, wrapText } from './exec.js';
+export {
+  isWriteToolName,
+  limitOf,
+  refusalOf,
+  taskMayCall,
+  WRITE_TOOL_NAMES,
+} from './task-limits.js';
+export type { ToolLimit, WriteToolName } from './task-limits.js';
 
 /** A tool's handler: the arguments are already validated and typed. */
 export type ToolHandler<N extends ToolName> = (
@@ -46,6 +58,16 @@ export type ToolHandler<N extends ToolName> = (
 
 /** The handlers plugged into the registry; a tool without one answers `not_available`. */
 export type ToolHandlers = { [N in ToolName]?: ToolHandler<N> };
+
+/**
+ * The handlers of the 17 write tools: each resolves names on the run's board and calls its command
+ * through `executeCommand` as Anson (write-items.ts, write-sprints.ts, write-memory.ts).
+ */
+export const WRITE_HANDLERS: ToolHandlers = {
+  ...ITEM_WRITE_HANDLERS,
+  ...SPRINT_WRITE_HANDLERS,
+  ...MEMORY_WRITE_HANDLERS,
+};
 
 const NOT_AVAILABLE: ToolOutcome = {
   value: {
@@ -91,10 +113,12 @@ const requestTools: ToolHandler<'request_tools'> = (args, ctx) => {
 };
 
 /**
- * The registry of every tool. `handlers` are the real implementations (P3-23, P3-24); the loop sees
- * only `get` and `definitions`. Which tools a run may call is the task's access, not the registry.
+ * The registry of every tool. `handlers` are added to the built-in write handlers and replace them
+ * for the same name (the read tools of P3-24, or a test double); the loop sees only `get` and
+ * `definitions`. Which tools a run may call is the task's access, not the registry.
  */
-export function createAnsonToolRegistry(handlers: ToolHandlers = {}): ToolRegistry {
+export function createAnsonToolRegistry(extra: ToolHandlers = {}): ToolRegistry {
+  const handlers: ToolHandlers = { ...WRITE_HANDLERS, ...extra };
   const specs: ToolSpec[] = TOOL_NAMES.map((name) => {
     const entry = TOOL_CATALOG[name];
     const given =

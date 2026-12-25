@@ -145,6 +145,9 @@ export interface ToolOutcomeBase {
   wrote?: number;
   /** Set when the call became a proposal; the client is told with a `proposal` event. */
   proposalId?: string;
+  /** The write limits refused the call (`rate_limited`). The loop ends a run that is refused 3
+   * times with a notice (design 7.6, REQ-TOOL-04#2). */
+  rateLimited?: true;
   /** A short line for the run's `tool` event. No free text from users. */
   summary?: string;
 }
@@ -154,6 +157,9 @@ export interface ToolContext {
   runId: string;
   boardId: string;
   boardKey: string;
+  /** The task this run carries out (`TaskSpec.name`): the write tools hold each task to its own
+   * limits (design 7.4). Set by the loop, never by a tool argument. */
+  taskName: string;
   pool: Pool;
   clock: Clock;
   /** Aborted when the person cancels the run. */
