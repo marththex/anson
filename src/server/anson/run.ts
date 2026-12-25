@@ -28,6 +28,7 @@ import {
   detectTruncation,
   effectiveWindow,
   shouldExclude,
+  usable,
 } from '../providers/estimate.js';
 import type { Calibration } from '../providers/estimate.js';
 import { failureKind } from '../providers/errors.js';
@@ -39,6 +40,7 @@ import type {
   ModelTier,
   ModelUsage,
   JsonSchema,
+  ToolDefinition,
 } from '../providers/types.js';
 import {
   budgetNotice,
@@ -72,6 +74,8 @@ import {
 } from './runs-repo.js';
 import type { CallRow, StoredConversation } from './runs-repo.js';
 import type {
+  BuiltContext,
+  ContextBuilder,
   RunDeps,
   RunEvent,
   RunLogger,
@@ -79,11 +83,18 @@ import type {
   RunResult,
   RunStatus,
   TaskSpec,
+  ToolAccess,
   ToolContext,
+  ToolFit,
 } from './run-types.js';
 import { describeError } from './safe-error.js';
 import { execTool } from './tool-exec.js';
-import { emptyToolRegistry } from './tool-registry.js';
+import type { ToolRun } from './tool-exec.js';
+import { emptyToolRegistry, fixedToolAccess } from './tool-registry.js';
+import { ToolResultLog } from './tool-result-log.js';
+import { resultLimits, StepResults } from './tools/exec.js';
+import { isTaskName, TASK_TOOLS } from './tools/groups.js';
+import type { StepGate } from './tools/exec.js';
 import { calibrationKey, maxSteps, nextTier, poolTierResolver } from './tiers.js';
 import type { TierSetup } from './tiers.js';
 
@@ -214,6 +225,9 @@ class RunDriver {
   private lastMessageId: string | null = null;
   private finished: RunResult | undefined;
   private readonly strictSchema: { name: string; schema: JsonSchema } | undefined;
+  /** Which tools the run may call; set when the loop starts (a chat's grows by group). */
+  private access: ToolAccess = fixedToolAccess([]);
+  private readonly resultLog: ToolResultLog;
 
   constructor(
     private readonly task: TaskSpec,
@@ -229,6 +243,7 @@ class RunDriver {
     this.tier = task.tier;
     this.tierSetup = setup;
     this.strictSchema = strictSchema;
+    this.resultLog = deps.resultLog ?? new ToolResultLog();
   }
 
   /** Runs to the end and closes the run row, whatever happens. */
@@ -290,7 +305,8 @@ class RunDriver {
       this.history = rows.flatMap(messagesFromRow);
     }
     const registry = deps.tools ?? emptyToolRegistry;
-    const allowed = new Set(task.responseSchema === undefined ? (task.tools ?? []) : []);
+    const access = this.makeAccess();
+    this.access = access;
     const build = deps.context ?? defaultContextBuilder;
     const calibration = deps.calibration ?? sharedCalibration;
 
@@ -317,20 +333,47 @@ class RunDriver {
       const origin: Origin = { providerId: setup.providerId, model: setup.model };
       const inputs = await loadGuardInputs(this.db, this.boardId, this.runId, deps.clock.now());
       if (inputs === undefined) return this.end('failed', 'internal', this.internalNotice());
-      const offered = registry.definitions([...allowed]);
-      const built = await build({
-        task,
-        runId: this.runId,
-        boardId: this.boardId,
-        tier: this.tier,
-        setup,
-        history: this.history,
-        transcript: this.transcript,
-        tools: offered,
-        calibration,
-        ...(this.strictSchema === undefined ? {} : { responseSchema: this.strictSchema }),
-      });
-      if (!built.ok) return this.end('failed', built.error.code, built.error.message);
+      const key = calibrationKey(setup);
+      const room = usable(
+        effectiveWindow(setup.contextWindow, setup.detectedContext),
+        setup.maxOutputTokens,
+      );
+      const buildNow = async (): Promise<{
+        built: Awaited<ReturnType<ContextBuilder>>;
+        offered: ToolDefinition[];
+      }> => {
+        // The access is read at every build, so a group granted in the last step is offered now.
+        const names = [...access.names()];
+        const offered = registry.definitions(names);
+        const built = await build({
+          task,
+          runId: this.runId,
+          boardId: this.boardId,
+          tier: this.tier,
+          setup,
+          history: this.history,
+          transcript: this.transcript,
+          tools: offered,
+          calibration,
+          ...(this.strictSchema === undefined ? {} : { responseSchema: this.strictSchema }),
+        });
+        return { built, offered };
+      };
+      let step = await buildNow();
+      if (!step.built.ok)
+        return this.end('failed', step.built.error.code, step.built.error.message);
+      // The pre-grants of a chat (keywords in the user message) are decided once the size of the
+      // first prompt is known; when they add tools the prompt is built again with them.
+      if (access.fit(this.toolFit(step.built.value, step.offered, setup, calibration, room))) {
+        step = await buildNow();
+        if (!step.built.ok) {
+          return this.end('failed', step.built.error.code, step.built.error.message);
+        }
+        access.fit(this.toolFit(step.built.value, step.offered, setup, calibration, room));
+      }
+      const built = step.built;
+      const offered = step.offered;
+      const results = new StepResults(resultLimits(room));
       // The builder may send the definitions in the canonical order of design 7.5 (P3-21).
       const tools = built.value.tools ?? offered;
       const request: Omit<ModelRequest, 'signal' | 'responseSchema'> = {
@@ -347,7 +390,6 @@ class RunDriver {
           ? request
           : { ...request, responseSchema: this.strictSchema },
       );
-      const key = calibrationKey(setup);
       const calibrated = calibration.calibrate(key, raw);
       const stop = guard({
         cancelled: this.isCancelled(),
@@ -409,7 +451,7 @@ class RunDriver {
         return this.end('failed', 'provider_context_overflow', NOTICE.overflow);
       }
       this.transientRetried = false;
-      const verdict = await this.onReply(reply, origin, registry, allowed);
+      const verdict = await this.onReply(reply, origin, registry, access, results);
       if (verdict !== 'again') return verdict;
     }
   }
@@ -419,7 +461,8 @@ class RunDriver {
     reply: Reply,
     origin: Origin,
     registry: NonNullable<RunDeps['tools']>,
-    allowed: ReadonlySet<string>,
+    access: ToolAccess,
+    results: StepResults,
   ): Promise<RunResult | 'again'> {
     const { response } = reply;
     const structured = this.task.responseSchema !== undefined;
@@ -446,10 +489,11 @@ class RunDriver {
       if (cancelled || this.isCancelled()) {
         // The turn above names this call, so it still gets a result; the run ends at once after.
         cancelled = true;
-        await this.pushToolResult(call.id, call.name, {
-          content: JSON.stringify({ error: 'cancelled', message: 'The run was cancelled.' }),
-          status: 'error',
-        });
+        await this.pushToolResult(
+          call.id,
+          call.name,
+          this.refused(call, { error: 'cancelled', message: 'The run was cancelled.' }),
+        );
         continue;
       }
       this.emit({
@@ -459,13 +503,20 @@ class RunDriver {
         status: 'started',
         summary: '',
       });
-      const run = await execTool({
-        call,
-        registry,
-        allowed,
-        ctx: this.toolContext(),
-        logError: (e) => this.reportError(e, call.name),
-      });
+      // The parallel calls of one step share a budget (REQ-TOOL-02): a call it refuses is not run.
+      const gate: StepGate = results.next();
+      const run = gate.ok
+        ? await execTool({
+            call,
+            registry,
+            access,
+            ctx: this.toolContext(),
+            capTokens: gate.capTokens,
+            log: this.resultLog,
+            logError: (e) => this.reportError(e, call.name),
+          })
+        : this.refused(call, gate);
+      results.spend(run.content);
       invalid ||= run.invalidArguments;
       await this.pushToolResult(call.id, call.name, run);
       if (run.wrote > 0) {
@@ -485,6 +536,73 @@ class RunDriver {
     if (invalid) return this.onFormatFailure('The tool arguments were not valid.', true);
     this.formatFailures = 0;
     return 'again';
+  }
+
+  /** A result the loop makes itself (a cancel, a call over the step's budget), recorded like any other. */
+  private refused(
+    call: { id: string; name: string },
+    why: { error: string; message: string },
+  ): ToolRun {
+    const content = JSON.stringify({ error: why.error, message: why.message });
+    this.resultLog.record({
+      callId: call.id,
+      name: call.name,
+      status: 'error',
+      content,
+      truncated: false,
+    });
+    return {
+      content,
+      status: 'error',
+      summary: why.error,
+      invalidArguments: false,
+      wrote: 0,
+      truncated: false,
+    };
+  }
+
+  /** The tool access of this run: the caller's (a chat grows by group) or the task's fixed list. */
+  private makeAccess(): ToolAccess {
+    const { task, deps } = this;
+    // A structured run is never offered tools (design 7.3).
+    if (task.responseSchema !== undefined) return fixedToolAccess([]);
+    if (deps.toolAccess === undefined) {
+      // No access was passed: the task's own list, but never beyond its row of the table (design
+      // 7.4). A caller cannot give a task more tools than `TASK_TOOLS` has, and a task the table
+      // does not know gets none.
+      const row: readonly string[] = isTaskName(task.name) ? TASK_TOOLS[task.name] : [];
+      return fixedToolAccess((task.tools ?? []).filter((name) => row.includes(name)));
+    }
+    return deps.toolAccess({
+      task,
+      runId: this.runId,
+      ...(this.requestMessage === undefined ? {} : { requestText: this.requestMessage.text }),
+    });
+  }
+
+  /** The sizes of the prompt just built, for `request_tools` and the pre-grants (design 7.4). */
+  private toolFit(
+    built: BuiltContext,
+    offered: readonly ToolDefinition[],
+    setup: TierSetup,
+    calibration: Calibration,
+    room: number,
+  ): ToolFit {
+    const key = calibrationKey(setup);
+    const tools = built.tools ?? offered;
+    const fixedTokens =
+      built.fixedTokens ??
+      calibration.calibrate(
+        key,
+        estimateRequest({
+          system: built.system,
+          messages: [],
+          reasoningEffort: setup.reasoningEffort,
+          maxOutputTokens: setup.maxOutputTokens,
+          ...(tools.length > 0 ? { tools: [...tools] } : {}),
+        }),
+      );
+    return { usable: room, fixedTokens, calibrate: (raw) => calibration.calibrate(key, raw) };
   }
 
   private async pushToolResult(
@@ -856,6 +974,7 @@ class RunDriver {
       pool: deps.pool,
       clock: deps.clock,
       signal: deps.signal ?? new AbortController().signal,
+      access: this.access,
       commandContext: (call): CommandContext => ({
         actor: {
           type: 'anson',

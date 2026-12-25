@@ -39,7 +39,7 @@ import {
   canonicalTools,
   capToolResults,
   elide,
-  FIXED_PART_SHARE,
+  fixedPartFits,
   inTruncationBand,
   oldToolResultIndexes,
   toolResultCapTokens,
@@ -206,10 +206,9 @@ export function assembleContext(
   const styleLimit = hasStyle ? STYLE_SECTION_SHRUNK_CHARS : undefined;
   if (allNotes > 10) states.push({ styleLimit, notesCap: 10 });
   if (allNotes > 0) states.push({ styleLimit, notesCap: 0 });
-  const fixedMax = Math.floor(FIXED_PART_SHARE * room);
   const state = states.find((s) => {
     const b = blocks(s);
-    return calibrated(b.system, b.lead) <= fixedMax;
+    return fixedPartFits(calibrated(b.system, b.lead), room);
   });
   if (state === undefined) return tooSmallFixed(input, effective);
 
@@ -225,6 +224,7 @@ export function assembleContext(
   const held: { fallback?: BuiltContext } = {};
   for (const notesCap of caps) {
     const b = blocks({ ...state, notesCap });
+    const fixedTokens = calibrated(b.system, b.lead);
     const attempt = (history: RunMessage[]): BuiltContext | 'in_band' | undefined => {
       const joined = [...b.lead, ...history];
       const messages = responses ? joined : mergeUserTurns(joined);
@@ -233,6 +233,7 @@ export function assembleContext(
       const built: BuiltContext = {
         system: b.system,
         messages,
+        fixedTokens,
         cacheKey: `anson:${input.boardId}:${input.tier}`,
         ...(tools.length > 0 ? { tools } : {}),
       };

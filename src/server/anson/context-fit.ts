@@ -3,13 +3,32 @@
  * size caps of tool results, the elision of old ones, and the token counts at which the
  * silent-truncation rules of the provider layer (`providers/estimate.ts`) could fire by chance.
  */
-import { NEAR_TOLERANCE, OVERSHOOT, WINDOW_SHARE_FOR_POWER_RULE } from '../providers/estimate.js';
+import {
+  estimateTokens,
+  NEAR_TOLERANCE,
+  OVERSHOOT,
+  WINDOW_SHARE_FOR_POWER_RULE,
+} from '../providers/estimate.js';
 import type { JsonSchema, ToolDefinition } from '../providers/types.js';
 import type { RunMessage } from './history.js';
 import { cutUnits } from './text-cut.js';
 
 /** The fixed part (blocks 1 to 5 and the tool definitions) may take at most this share of `usable`. */
 export const FIXED_PART_SHARE = 0.5;
+
+/** The most calibrated tokens the fixed part may take of a prompt whose usable size is `usable`. */
+export function fixedPartMax(usable: number): number {
+  return Math.floor(FIXED_PART_SHARE * usable);
+}
+
+/**
+ * The 50% rule of design 7.5: does a fixed part of this calibrated size fit? The context builder
+ * asks it for every shrink step of the prompt, and `request_tools` asks it before it grants a group
+ * (design 7.4), so a chat cannot grow into `context_too_small`. There is no other formula.
+ */
+export function fixedPartFits(calibratedFixed: number, usable: number): boolean {
+  return calibratedFixed <= fixedPartMax(usable);
+}
 
 /** A tool result is capped at `min(4,000, 10% of usable)` tokens (design 7.5). */
 export const TOOL_RESULT_MAX_TOKENS = 4_000;
@@ -48,6 +67,16 @@ export function canonicalTools(tools: readonly ToolDefinition[]): ToolDefinition
     }));
 }
 
+/**
+ * The raw (uncalibrated) estimate of tool definitions as the loop counts them: one `tool_schema`
+ * segment of the JSON the request carries (`requestSegments`, design 7.5.1). The size budget of a
+ * task (4,000 tokens, 6,000 for a chat with every group) is asserted on this number.
+ */
+export function toolsTokens(tools: readonly ToolDefinition[]): number {
+  if (tools.length === 0) return 0;
+  return estimateTokens([{ kind: 'tool_schema', text: JSON.stringify(canonicalTools(tools)) }]);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Tool results.
 // ---------------------------------------------------------------------------------------------
@@ -60,20 +89,62 @@ export function toolResultCapTokens(usable: number): number {
 /** JSON counts as three characters per token (design 7.5.1). */
 const CHARS_PER_JSON_TOKEN = 3;
 
+/** What a cut result tells the model (REQ-TOOL-02#2); a shorter line when the cap is tiny. */
+export const NARROW_HINT = 'Narrow the query: add filters or ask for fewer rows.';
+const NARROW_HINT_SHORT = 'Narrow the query.';
+
+/** The hint that fits a cap: the long one needs about 120 characters of room. */
+export function narrowHint(capTokens: number): string {
+  return capTokens * CHARS_PER_JSON_TOKEN >= 150 ? NARROW_HINT : NARROW_HINT_SHORT;
+}
+
 /**
- * A result longer than the cap becomes valid JSON that says so and keeps its start:
- * `{"truncated":true,"head":"..."}`. Other results are returned as they are.
+ * A result longer than the cap becomes valid JSON that says so, tells the model to narrow the
+ * query, and keeps its start: `{"truncated":true,"hint":"...","head":"..."}`. The head never ends
+ * inside a wrapper: its open `<untrusted>` tags are closed (`closeWrappers`). Other results are
+ * returned as they are.
  */
+const OPEN_TAG = '<untrusted';
+const CLOSE_TAG = '</untrusted>';
+
+/**
+ * A head cut out of a result must not end inside a wrapper: a partial tag at its end is dropped
+ * (`<untrus`, `<untrusted source=...`, `</untr`), a lone backslash (half an escape) too, and every
+ * `<untrusted` still open gets its `</untrusted>`. Text inside a wrapper has its own tags escaped
+ * (`<\untrusted`), so only real tags are counted.
+ */
+function closeWrappers(head: string): string {
+  let text = head;
+  const lt = text.lastIndexOf('<');
+  if (lt >= 0 && !text.includes('>', lt)) {
+    const tail = text.slice(lt);
+    if (tail.startsWith(OPEN_TAG) || OPEN_TAG.startsWith(tail) || CLOSE_TAG.startsWith(tail)) {
+      text = text.slice(0, lt);
+    }
+  }
+  const slashes = /\\*$/.exec(text)?.[0].length ?? 0;
+  if (slashes % 2 === 1) text = text.slice(0, -1);
+  const opened = text.split(OPEN_TAG).length - 1;
+  const closed = text.split(CLOSE_TAG).length - 1;
+  return opened > closed ? text + CLOSE_TAG.repeat(opened - closed) : text;
+}
+
 export function capToolResult(content: string, capTokens: number): string {
   const capChars = capTokens * CHARS_PER_JSON_TOKEN;
   if (content.length <= capChars) return content;
-  const room = Math.max(0, capChars - 40);
+  const hint = narrowHint(capTokens);
+  const shell = (head: string): string => JSON.stringify({ truncated: true, hint, head });
+  const room = Math.max(0, capChars - shell('').length);
   // `head` is a JSON string: escaping can make it longer than its source, so shrink until it fits.
   let head = cutUnits(content, room);
-  let out = JSON.stringify({ truncated: true, head });
+  let out = shell(closeWrappers(head));
   while (out.length > capChars && head.length > 0) {
-    head = cutUnits(head, Math.floor(head.length * 0.8));
-    out = JSON.stringify({ truncated: true, head });
+    // Shrink in proportion to how far escaping made the head grow (it stays exact for uniform
+    // text), and by at least one unit so the loop ends.
+    const fixed = shell('').length;
+    const next = Math.floor((head.length * (capChars - fixed)) / (out.length - fixed));
+    head = cutUnits(head, Math.min(next, head.length - 1));
+    out = shell(closeWrappers(head));
   }
   return out;
 }

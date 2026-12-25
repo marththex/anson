@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import type { CanonicalToolCall } from '../providers/types.js';
-import { MAX_TOOL_RESULT_CHARS, execTool } from './tool-exec.js';
+import { execTool } from './tool-exec.js';
 import type { ToolContext, ToolOutcome, ToolSpec } from './run-types.js';
-import { createToolRegistry } from './tool-registry.js';
+import { createToolRegistry, fixedToolAccess } from './tool-registry.js';
 
 const ctx = {} as ToolContext;
 const schema = z.object({ topic: z.string() }).strict();
@@ -16,7 +16,7 @@ function run(
   return execTool({
     call: { id: 'c1', name: 'read_note', ...call },
     registry: createToolRegistry([spec]),
-    allowed: new Set(['read_note']),
+    access: fixedToolAccess(['read_note']),
     ctx,
     ...(logError === undefined ? {} : { logError }),
   });
@@ -43,6 +43,7 @@ describe('execTool', () => {
       invalidArguments: false,
       wrote: 2,
       proposalId: 'prop-1',
+      truncated: false,
     });
   });
 
@@ -93,13 +94,13 @@ describe('execTool', () => {
     };
     const registry = createToolRegistry([spec]);
     const call = { id: 'c', name: 'read_note', arguments: { topic: 'x' } };
-    const notAllowed = await execTool({ call, registry, allowed: new Set(), ctx });
+    const notAllowed = await execTool({ call, registry, access: fixedToolAccess([]), ctx });
     expect(JSON.parse(notAllowed.content)).toMatchObject({ error: 'unknown_tool' });
     expect(notAllowed.invalidArguments).toBe(false);
     const unknown = await execTool({
       call: { ...call, name: 'other' },
       registry,
-      allowed: new Set(['other']),
+      access: fixedToolAccess(['other']),
       ctx,
     });
     expect(JSON.parse(unknown.content)).toMatchObject({ error: 'unknown_tool' });
@@ -128,11 +129,15 @@ describe('execTool', () => {
     expect(out.status).toBe('error');
   });
 
-  it('replaces a result that is too large by an error', async () => {
+  it('cuts a result that is too large to a stub with a hint instead of failing', async () => {
     const out = await run({ arguments: { topic: 'x' } }, () =>
-      Promise.resolve({ content: 'x'.repeat(MAX_TOOL_RESULT_CHARS + 1) }),
+      Promise.resolve({ content: 'x'.repeat(70_000) }),
     );
-    expect(JSON.parse(out.content)).toMatchObject({ error: 'result_too_large' });
-    expect(out.status).toBe('error');
+    expect(JSON.parse(out.content)).toMatchObject({
+      truncated: true,
+      hint: expect.any(String) as string,
+    });
+    expect(out.status).toBe('done');
+    expect(out.truncated).toBe(true);
   });
 });

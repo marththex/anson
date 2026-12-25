@@ -1264,6 +1264,8 @@ Commands, in order (all must pass):
   - Integration tests with the fake LLM: Autopilot auto action applies with reason and trigger recorded; ask-first without a quote proposes; with a valid quote applies; Supervised proposes; budget and rate-limit errors reach the model.
   - Carry-over from P3-14 reviews: write tools fix the board key from the run context (never from model input) and expose no outbound or delete capability; extend the P3-14 hard-limit tests for "send data elsewhere" and "other board" to the tool layer.
   - Carry-over from P3-15 review: confirmsUserRequest lives on the call's actor (set by the loop), never in model-supplied tool arguments; the model supplies only the quote; tests cover a forged confirmation in tool args being ignored.
+  - Carry-over from P3-22 review A (L3): tool schemas take item keys and UUIDs without a board, so every write-tool handler resolves keys and ids only on the run board (a key or id from another board is not_found, never a cross-board write), with a test per tool family.
+  - Carry-over from P3-22 review B (L6): enforce the per-task command limits inside a tool subset as design 7.4 says (for example a writer task may only create the item it drafts), in the write-tool handlers, with a test.
 - Verify: `npx jest test/integration/write-tools`.
 
 ### P3-24 · Read tools
@@ -1276,6 +1278,9 @@ Commands, in order (all must pass):
   - `board_overview`, `search_items`, `get_item`, `get_item_history`, `list_sprints`, `get_sprint`, `list_members`, `list_proposals`, `get_style_guide` (returns "none" until Phase 6) with compact precomputed JSON (rows `{key,title,type,group,points,assignee,sprint,version}`), at most 25 rows, truncation hints, and every user-authored string wrapped in `<untrusted>` with its source.
   - Tools read through the same query layer as the REST reads (membership checked in one place); a tool call for an id on another board returns not found.
   - Tests with the `DEMO` seed: result sizes under the token cap, wrapped strings, injection text never appears unwrapped.
+  - Carry-over from P3-22 review A (L1, L3): every read-tool handler returns person-written text only through the wrapped path (a per-tool test that titles, descriptions, comments and names arrive wrapped with untrusted()), resolves keys and ids only on the run board (another board is not_found), and cuts long text itself so result_too_large is rare.
+  - Carry-over from P3-22 review B (L6): get_retro results are redacted in the stored tool message (pushToolResult and anson_messages), not only in the ToolResultLog, so retro text is never persisted outside the retro tables; test it.
+  - Carry-over from P3-22 review B2: the shapeResult value path has no input-size bound (only JSON content is bounded at 256,000 characters), so read-tool handlers bound their own rows and text before returning (query LIMIT and per-field cuts), with a test on a board with very long descriptions.
 - Verify: `npx jest test/integration/read-tools`.
 
 ### P3-25 · Sub-task tools: draft_story_text, extract_tasks, check_story_style, write_summary
@@ -1321,6 +1326,7 @@ Commands, in order (all must pass):
   - Carry-over from P3-15 reviews: the chat service stores the user message verbatim and pasted content counts as the user's own text (design 7.6 note); requestMessage is built only from that stored row, with a test that tool results, comments and item text never reach it.
   - Carry-over from P3-21 review B: every request-triggered run is started with its conversation id (the context builder treats a run with no conversation like the board channel, which includes team notes); the chat service never starts a request run without a conversation, with a test.
   - Carry-over from P3-21 review B2: add an agent-loop test that the context builder receives the loop own calibration instance through ContextRequest.calibration (run.ts), and a capToolResult shrink-loop test with an astral character at the cut so no lone surrogate is sent.
+  - Carry-over from P3-22 review B (L6): the chat service builds tool access with createAnsonToolAccess (src/server/anson/tools) so request_tools, auto-grant and pregrant work; never pass a hand-made tool list for chat.
 - Verify: `npx jest test/integration/chat`.
 
 ### P3-28 · Drafting tasks: clarifying questions, draft fallback, epic breakdown, text extraction

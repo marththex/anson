@@ -11,7 +11,7 @@ import { forTarget, messagesFromRow, repairToolPairs } from '../../src/server/an
 import type { RunMessage } from '../../src/server/anson/history';
 import { poolTierResolver, runTask, MAX_HISTORY_ROWS } from '../../src/server/anson/run';
 import { loadHistoryRows } from '../../src/server/anson/runs-repo';
-import { createToolRegistry } from '../../src/server/anson/tool-registry';
+import { createToolRegistry, fixedToolAccess } from '../../src/server/anson/tool-registry';
 import type { TaskSpec } from '../../src/server/anson/run-types';
 import { calibrationKey, loadTierSetup } from '../../src/server/anson/tiers';
 import type { TierSetup } from '../../src/server/anson/tiers';
@@ -603,7 +603,7 @@ describe('the rows the blocks are built from', () => {
   it('counts with the calibration the loop passes in its request, not only the one it was built with', async () => {
     const t = await f.teamBoard('autopilot');
     const c = await conversation(t.id, U.member);
-    const setup = await tierSetup({ contextWindow: 8192, maxOutputTokens: 512 });
+    const setup = await tierSetup({ contextWindow: 16_384, maxOutputTokens: 512 });
     const history: RunMessage[] = [];
     for (let i = 1; i <= 40; i++) {
       history.push(
@@ -771,6 +771,7 @@ describe('what the provider receives from a run', () => {
       tiers: poolTierResolver(db.app),
       calibration,
       tools: registry,
+      toolAccess: ({ task: spec }) => fixedToolAccess(spec.tools ?? []),
       context: createContextBuilder({ pool: db.app, clock: f.clock, calibration }),
       anson: { writeLimiter: new WriteLimiter() },
     });

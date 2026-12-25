@@ -14,6 +14,7 @@ import type { Calibration } from '../providers/estimate.js';
 import type { ModelClient } from '../providers/model-client.js';
 import type { JsonSchema, ModelTier, ToolDefinition } from '../providers/types.js';
 import type { RunMessage } from './history.js';
+import type { ToolResultLog } from './tool-result-log.js';
 import type { RunErrorInfo } from './safe-error.js';
 import type { TierResolver, TierSetup } from './tiers.js';
 
@@ -104,6 +105,12 @@ export interface BuiltContext {
    * fixed order). When absent the loop sends `ContextRequest.tools` as it got them.
    */
   tools?: ToolDefinition[];
+  /**
+   * The calibrated estimate of the fixed part of this prompt (blocks 1 to 5 and the tools), which
+   * must stay within half of `usable` (`fixedPartFits`). The loop gives it to the tool access
+   * (`ToolFit`) so that `request_tools` refuses a group by the same rule (design 7.5).
+   */
+  fixedTokens?: number;
   cacheKey?: string;
 }
 
@@ -122,10 +129,16 @@ export type ContextBuilder = (
 // Seam 2: tools (P3-22 reads, P3-23 writes).
 // ---------------------------------------------------------------------------------------------
 
-/** What a tool handler returns. Everything but `content` is for the loop and the run's client. */
-export interface ToolOutcome {
-  /** The result sent back to the model: compact JSON text, already capped by the tool. */
-  content: string;
+/**
+ * What a tool handler returns: either `content` (compact JSON text) or `value` (a JSON-able value,
+ * in which text written by people is a `UserText` that `execTool` wraps in `<untrusted>`). Either
+ * way `execTool` caps it at 25 rows and 4,000 estimated tokens (design 7.4). Everything but the
+ * result is for the loop and the run's client.
+ */
+export type ToolOutcome = ToolOutcomeBase &
+  ({ content: string; value?: never } | { value: unknown; content?: never });
+
+export interface ToolOutcomeBase {
   /** The model gets this as an error (the call did not do what was asked). */
   isError?: boolean;
   /** Board changes this call made (counted in `anson_runs.writes`). */
@@ -145,6 +158,8 @@ export interface ToolContext {
   clock: Clock;
   /** Aborted when the person cancels the run. */
   signal: AbortSignal;
+  /** Which tools this run may call now; `request_tools` asks it for more groups. */
+  access: ToolAccess;
   /**
    * A command context for one write of this run, with Anson as the actor, this run's id and
    * trigger, and the user's request message when the run answers one (never anything a tool or a
@@ -162,6 +177,50 @@ export interface ToolSpec {
   /** The JSON schema shown to the model; derived from `schema` when omitted. */
   parameters?: JsonSchema;
   handler(args: unknown, ctx: ToolContext): Promise<ToolOutcome>;
+}
+
+/** The numbers of the prompt just built that a group request is checked against (design 7.4, 7.5). */
+export interface ToolFit {
+  /** `usable(effective, maxOutputTokens)` of the tier's window. */
+  usable: number;
+  /** The calibrated estimate of the fixed part of the prompt just built. */
+  fixedTokens: number;
+  /** The loop's calibration of this tier: `ceil(raw × ratio)`. */
+  calibrate(raw: number): number;
+}
+
+export type ToolAdmission =
+  { ok: true } | { ok: false; error: 'unknown_tool' | 'tools_unavailable'; message: string };
+
+export interface GroupRequest {
+  /** Groups loaded by this request. */
+  granted: string[];
+  /** Groups refused, each with a plain reason for the model. */
+  refused: { group: string; reason: string }[];
+  /** Every tool name the run may call now. */
+  tools: string[];
+  /** The request was refused whole (the cap of 3 requests); `refused` then holds every group. */
+  capped: boolean;
+}
+
+/**
+ * Which tools one run may call (design 7.4). The loop reads `names()` at the start of every step and
+ * `admit` for every call to a tool that is not in it, so a group granted in the middle of a run is
+ * callable at once and offered from the next step on. A fixed task has a fixed set (`fixedToolAccess`);
+ * a chat run grows its set (`createChatToolAccess`).
+ */
+export interface ToolAccess {
+  /** The names the model is offered now. */
+  names(): readonly string[];
+  /**
+   * Called after each build with the sizes of the prompt just built. Applies the pre-grants that
+   * fit (once) and returns true when the set changed, so the loop builds the prompt again.
+   */
+  fit(fit: ToolFit): boolean;
+  /** A call to a tool that is not offered: grants its group (auto-grant) or says why not. */
+  admit(name: string): ToolAdmission;
+  /** The `request_tools` tool: loads groups for the rest of the run. */
+  requestGroups(groups: readonly string[]): GroupRequest;
 }
 
 export interface ToolRegistry {
@@ -184,6 +243,14 @@ export interface RunDeps {
   tiers: TierResolver;
   /** Default: no tools. */
   tools?: ToolRegistry;
+  /**
+   * Makes the tool access of one run (default: the fixed set `task.tools`). `requestText` is the
+   * user message the run answers, for the keyword pre-grants of a chat run (design 7.4). A structured
+   * run is never offered tools.
+   */
+  toolAccess?: (input: { task: TaskSpec; runId: string; requestText?: string }) => ToolAccess;
+  /** Every tool result of the run is recorded here (design 7.8); default: a log of the run's own. */
+  resultLog?: ToolResultLog;
   /** Default: `defaultContextBuilder`. */
   context?: ContextBuilder;
   /** Per-tier token ratios (design 7.5.1); default: one in-memory instance per process. */

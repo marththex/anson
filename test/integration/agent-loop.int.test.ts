@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { appendMessage } from '../../src/server/anson/runs-repo';
 import { poolTierResolver, runTask } from '../../src/server/anson/run';
 import { calibrationKey } from '../../src/server/anson/tiers';
-import { createToolRegistry } from '../../src/server/anson/tool-registry';
+import { createToolRegistry, fixedToolAccess } from '../../src/server/anson/tool-registry';
 import type {
   RunDeps,
   RunEvent,
@@ -264,6 +264,9 @@ function depsFor(w: World, registry: ToolRegistry, over: Partial<RunDeps> = {}):
     tiers: poolTierResolver(db.app),
     calibration: createCalibration(),
     tools: registry,
+    // These tests use made-up tools and task names: the caller gives the access (the default one
+    // is limited to the table of design 7.4, see tools.int.test.ts).
+    toolAccess: ({ task }) => fixedToolAccess(task.tools ?? []),
     anson: { writeLimiter: new WriteLimiter() },
     ...over,
   };

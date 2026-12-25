@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 import type { JsonSchema, ToolDefinition } from '../providers/types.js';
-import type { ToolRegistry, ToolSpec } from './run-types.js';
+import type { ToolAccess, ToolRegistry, ToolSpec } from './run-types.js';
 
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 
@@ -89,4 +89,29 @@ export function sanitizeArguments(value: unknown, depth = 0): unknown {
     copy[key] = clean;
   }
   return copy;
+}
+
+const NO_SUCH_TOOL = 'No tool with that name is available. Use one of the tools listed.';
+
+/**
+ * The access of a task with a fixed tool set: the names it was given, never more. A call to any
+ * other name is `unknown_tool`, and `request_tools` loads nothing. The loop's default, and what
+ * every task but `chat` uses (design 7.4).
+ */
+export function fixedToolAccess(names: readonly string[]): ToolAccess {
+  const list = [...new Set(names)];
+  return {
+    names: () => list,
+    fit: () => false,
+    admit: () => ({ ok: false, error: 'unknown_tool', message: NO_SUCH_TOOL }),
+    requestGroups: (groups) => ({
+      granted: [],
+      refused: groups.map((group) => ({
+        group,
+        reason: 'This task cannot load more tools.',
+      })),
+      tools: list,
+      capped: false,
+    }),
+  };
 }
