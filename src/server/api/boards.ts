@@ -4,10 +4,11 @@ import { ANSON_USER_ID } from '../../shared/anson.js';
 import { commandError } from '../../shared/errors.js';
 import type { AuthService } from '../auth/hook.js';
 import { listBoards, poolQueryable } from '../commands/context.js';
-import type { Queryable } from '../commands/context.js';
 import { respondToCommand } from './commands.js';
 import { fieldProblems, noStore } from './auth.js';
 import { sendCommandError } from './errors.js';
+import { currentSprint, listBoardMembers } from '../domain/queries.js';
+import type { CurrentSprint } from '../domain/queries.js';
 import { boardFor } from './read-support.js';
 
 const listQuery = z.object({ all: z.enum(['0', '1']).optional() });
@@ -35,53 +36,7 @@ interface ColumnRow {
   version: number;
 }
 
-interface SprintRow {
-  id: string;
-  number: number;
-  name: string;
-  goal: string;
-  state: string;
-  start_date: string;
-  end_date: string;
-  started_at: Date | null;
-  committed_points: number | null;
-  committed_item_count: number | null;
-  version: number;
-}
-
-interface MemberRow {
-  user_id: string;
-  username: string;
-  display_name: string;
-  kind: 'human' | 'anson';
-  is_active: boolean;
-  role: string;
-  joined_at: Date;
-}
-
-interface CapacityRow {
-  user_id: string;
-  days_off: number;
-  focus_factor: number;
-}
-
-/** The sprint a board is working on: the active one, else the next planned one. */
-async function currentSprint(db: Queryable, boardId: string): Promise<SprintRow | undefined> {
-  const rows = await db.query<SprintRow>(
-    `SELECT id::text AS id, number, name, goal, state,
-            to_char(start_date, 'YYYY-MM-DD') AS start_date,
-            to_char(end_date, 'YYYY-MM-DD') AS end_date,
-            started_at, committed_points::float8 AS committed_points, committed_item_count, version
-       FROM sprints
-      WHERE board_id = $1 AND archived_at IS NULL AND state IN ('active', 'planned')
-      ORDER BY (state = 'active') DESC, start_date, number
-      LIMIT 1`,
-    [boardId],
-  );
-  return rows[0];
-}
-
-const sprintBody = (s: SprintRow) => ({
+const sprintBody = (s: CurrentSprint) => ({
   id: s.id,
   number: s.number,
   name: s.name,
@@ -211,46 +166,6 @@ export function registerBoardRoutes(app: FastifyInstance, auth: AuthService): vo
   app.get('/api/boards/:key/members', async (request, reply) => {
     const board = await boardFor(request, reply, db);
     if (board === undefined) return reply;
-    const sprint = await currentSprint(db, board.id);
-    const [members, capacity] = await Promise.all([
-      db.query<MemberRow>(
-        `SELECT u.id::text AS user_id, u.username, u.display_name, u.kind, u.is_active, m.role,
-                m.created_at AS joined_at
-           FROM board_members m JOIN users u ON u.id = m.user_id
-          WHERE m.board_id = $1 AND m.removed_at IS NULL
-          ORDER BY (u.kind = 'anson'), lower(u.display_name), u.id`,
-        [board.id],
-      ),
-      sprint === undefined
-        ? Promise.resolve<CapacityRow[]>([])
-        : db.query<CapacityRow>(
-            `SELECT user_id::text AS user_id, days_off::float8 AS days_off,
-                    focus_factor::float8 AS focus_factor
-               FROM sprint_capacity WHERE board_id = $1 AND sprint_id = $2`,
-            [board.id, sprint.id],
-          ),
-    ]);
-    const byUser = new Map(capacity.map((c) => [c.user_id, c]));
-    return {
-      items: members.map((m) => {
-        const cap = byUser.get(m.user_id);
-        return {
-          userId: m.user_id,
-          username: m.username,
-          displayName: m.display_name,
-          kind: m.kind,
-          isActive: m.is_active,
-          role: m.role,
-          joinedAt: m.joined_at.toISOString(),
-          capacity:
-            cap === undefined ? null : { daysOff: cap.days_off, focusFactor: cap.focus_factor },
-        };
-      }),
-      sprint:
-        sprint === undefined
-          ? null
-          : { id: sprint.id, number: sprint.number, name: sprint.name, state: sprint.state },
-      nextCursor: null,
-    };
+    return { ...(await listBoardMembers(db, board.id)), nextCursor: null };
   });
 }

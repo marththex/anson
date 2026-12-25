@@ -1761,6 +1761,7 @@ Commands, in order (all must pass):
   - `daily_summary` (18:00 working days) is built by code from the day's events (counts per action type and a list of item keys with reasons) with no model call, posts under the `system` actor only when Anson changed something that day; budget exhaustion skips jobs until the day rolls over; paused boards skip.
   - Integration tests with the fake LLM and fake clock for each handler including the skip conditions.
   - Carry-over from P3-21 review A (L1): board-channel runs (standup, daily summary, scheduled posts) get the team-notes block and every board member including Viewers reads the channel; the system prompt says notes are internal and never quoted there; add a fake-LLM test that a board-channel post containing a team-note canary is not shown to Viewers verbatim (strip or block it before posting) or document why it cannot happen.
+  - Carry-over from P3-24 review A (L3): board-channel and job runs read as the system (readerId null), so the P3-24 read tools (list_proposals memory reason/preview, get_item_history event reasons) can expose memory text that a board-channel post then shows to Viewers; include the read tools in the Viewer-leak fix (read as a Viewer for any output a Viewer can see, or filter memory text from such posts), with a test.
 - Verify: `npx jest test/integration/job-handlers`.
 
 ### P4-16 · Job handlers: end-of-sprint routine and weekly grooming

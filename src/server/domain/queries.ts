@@ -17,6 +17,7 @@ import {
   countsAsCompleted,
   isBlocked,
   isCommitted,
+  isOverWipLimit,
   memberCapacity,
   teamCapacityTotal,
 } from './rules.js';
@@ -1019,5 +1020,271 @@ export async function getSprintDetail(
         people.map((p) => ({ daysOff: p.days_off, focusFactor: p.focus_factor })),
       ),
     },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The current sprint and the members
+// ---------------------------------------------------------------------------------------------
+
+export interface CurrentSprint {
+  id: string;
+  number: number;
+  name: string;
+  goal: string;
+  state: string;
+  start_date: string;
+  end_date: string;
+  started_at: Date | null;
+  committed_points: number | null;
+  committed_item_count: number | null;
+  version: number;
+}
+
+/** The sprint a board is working on: the active one, else the next planned one. */
+export async function currentSprint(
+  db: Queryable,
+  boardId: string,
+): Promise<CurrentSprint | undefined> {
+  const rows = await db.query<CurrentSprint>(
+    `SELECT id::text AS id, number, name, goal, state,
+            to_char(start_date, 'YYYY-MM-DD') AS start_date,
+            to_char(end_date, 'YYYY-MM-DD') AS end_date,
+            started_at, committed_points::float8 AS committed_points, committed_item_count, version
+       FROM sprints
+      WHERE board_id = $1 AND archived_at IS NULL AND state IN ('active', 'planned')
+      ORDER BY (state = 'active') DESC, start_date, number
+      LIMIT 1`,
+    [boardId],
+  );
+  return rows[0];
+}
+
+export interface MemberEntry {
+  userId: string;
+  username: string;
+  displayName: string;
+  kind: 'human' | 'anson';
+  isActive: boolean;
+  role: string;
+  joinedAt: string;
+  /** Days off and focus factor for the current sprint, when one was set. */
+  capacity: { daysOff: number; focusFactor: number } | null;
+}
+
+/** The live members of a board with their capacity for the current sprint (`GET .../members`); `limit` caps the rows. */
+export async function listBoardMembers(
+  db: Queryable,
+  boardId: string,
+  limit: number | null = null,
+): Promise<{
+  items: MemberEntry[];
+  sprint: { id: string; number: number; name: string; state: string } | null;
+}> {
+  const sprint = await currentSprint(db, boardId);
+  const [members, capacity] = await Promise.all([
+    db.query<{
+      user_id: string;
+      username: string;
+      display_name: string;
+      kind: 'human' | 'anson';
+      is_active: boolean;
+      role: string;
+      joined_at: Date;
+    }>(
+      `SELECT u.id::text AS user_id, u.username, u.display_name, u.kind, u.is_active, m.role,
+              m.created_at AS joined_at
+         FROM board_members m JOIN users u ON u.id = m.user_id
+        WHERE m.board_id = $1 AND m.removed_at IS NULL
+        ORDER BY (u.kind = 'anson'), lower(u.display_name), u.id
+        LIMIT $2::int`,
+      [boardId, limit],
+    ),
+    sprint === undefined
+      ? Promise.resolve<{ user_id: string; days_off: number; focus_factor: number }[]>([])
+      : db.query<{ user_id: string; days_off: number; focus_factor: number }>(
+          `SELECT user_id::text AS user_id, days_off::float8 AS days_off,
+                  focus_factor::float8 AS focus_factor
+             FROM sprint_capacity WHERE board_id = $1 AND sprint_id = $2`,
+          [boardId, sprint.id],
+        ),
+  ]);
+  const byUser = new Map(capacity.map((c) => [c.user_id, c]));
+  return {
+    items: members.map((m) => {
+      const cap = byUser.get(m.user_id);
+      return {
+        userId: m.user_id,
+        username: m.username,
+        displayName: m.display_name,
+        kind: m.kind,
+        isActive: m.is_active,
+        role: m.role,
+        joinedAt: m.joined_at.toISOString(),
+        capacity:
+          cap === undefined ? null : { daysOff: cap.days_off, focusFactor: cap.focus_factor },
+      };
+    }),
+    sprint:
+      sprint === undefined
+        ? null
+        : { id: sprint.id, number: sprint.number, name: sprint.name, state: sprint.state },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The board overview (the `board_overview` tool of Anson)
+// ---------------------------------------------------------------------------------------------
+
+/** The most item keys the overview lists in one group. */
+export const OVERVIEW_KEYS = 25;
+
+export interface BoardOverview {
+  sprint: {
+    id: string;
+    number: number;
+    name: string;
+    goal: string;
+    startDate: string;
+    endDate: string;
+    itemCount: number;
+    points: number;
+  } | null;
+  /** Live items by status group (not archived). */
+  counts: Record<StatusGroup, number>;
+  blocked: { count: number; keys: string[] };
+  wipBreaches: {
+    columnId: string;
+    name: string;
+    statusGroup: StatusGroup;
+    limit: number;
+    count: number;
+  }[];
+  /** Stories still to do with no points. */
+  unestimated: { count: number; keys: string[] };
+  /** Work in progress or in review whose last event is older than the cutoff. */
+  stale: { count: number; keys: string[] };
+  pendingProposals: number;
+}
+
+/**
+ * The working-day cutoff of the stale rule: `staleDays` working days before `now` (UTC), so an item
+ * with no event since then is stale. A board with no working day falls back to calendar days.
+ */
+export function staleCutoff(now: Date, staleDays: number, workingDays: readonly number[]): Date {
+  const days = new Set(workingDays);
+  const cutoff = new Date(now);
+  let left = Math.max(0, staleDays);
+  for (let guard = 0; left > 0 && guard < 400; guard++) {
+    cutoff.setUTCDate(cutoff.getUTCDate() - 1);
+    const weekday = cutoff.getUTCDay() === 0 ? 7 : cutoff.getUTCDay();
+    if (days.size === 0 || days.has(weekday)) left--;
+  }
+  return cutoff;
+}
+
+/** Counts and key lists of one board for a first look; every list is cut by SQL to `OVERVIEW_KEYS`. */
+export async function boardOverview(
+  db: Queryable,
+  boardId: string,
+  now: Date,
+): Promise<BoardOverview> {
+  const board = await db.query<{ stale_days: number; working_days: number[] }>(
+    'SELECT stale_days, working_days::int[] AS working_days FROM boards WHERE id = $1',
+    [boardId],
+  );
+  const cutoff = staleCutoff(now, board[0]?.stale_days ?? 3, board[0]?.working_days ?? []);
+  const [sprint, counts, blocked, wip, unestimated, stale, pending] = await Promise.all([
+    listSprints(
+      { query: (t, v) => db.query(t, v) },
+      { id: boardId },
+      { states: ['active'] },
+      { limit: 1 },
+    ),
+    db.query<{ status_group: StatusGroup; n: number }>(
+      `SELECT c.status_group, count(*)::int AS n
+         FROM items i JOIN columns c ON c.board_id = i.board_id AND c.id = i.column_id
+        WHERE i.board_id = $1 AND i.archived_at IS NULL GROUP BY c.status_group`,
+      [boardId],
+    ),
+    db.query<{ key: string; n: number }>(
+      `SELECT i.key, count(*) OVER ()::int AS n
+         FROM items i JOIN columns c ON c.board_id = i.board_id AND c.id = i.column_id
+        WHERE i.board_id = $1 AND i.archived_at IS NULL AND c.status_group <> 'done' AND ${BLOCKED_SQL}
+        ORDER BY i.number LIMIT ${OVERVIEW_KEYS}`,
+      [boardId],
+    ),
+    db.query<{ id: string; name: string; status_group: StatusGroup; wip_limit: number; n: number }>(
+      `SELECT c.id::text AS id, c.name, c.status_group, c.wip_limit,
+              (SELECT count(*)::int FROM items i
+                WHERE i.board_id = c.board_id AND i.column_id = c.id AND i.archived_at IS NULL) AS n
+         FROM columns c
+        WHERE c.board_id = $1 AND c.archived_at IS NULL AND c.wip_limit IS NOT NULL
+        ORDER BY c.rank, c.id`,
+      [boardId],
+    ),
+    db.query<{ key: string; n: number }>(
+      `SELECT i.key, count(*) OVER ()::int AS n
+         FROM items i JOIN columns c ON c.board_id = i.board_id AND c.id = i.column_id
+        WHERE i.board_id = $1 AND i.archived_at IS NULL AND i.type = 'story' AND i.points IS NULL
+          AND c.status_group IN ('todo', 'in_progress', 'review')
+        ORDER BY i.number LIMIT ${OVERVIEW_KEYS}`,
+      [boardId],
+    ),
+    db.query<{ key: string; n: number }>(
+      `SELECT i.key, count(*) OVER ()::int AS n
+         FROM items i JOIN columns c ON c.board_id = i.board_id AND c.id = i.column_id
+        WHERE i.board_id = $1 AND i.archived_at IS NULL AND c.status_group IN ('in_progress', 'review')
+          AND COALESCE((SELECT max(e.occurred_at) FROM events e
+                         WHERE e.board_id = i.board_id AND e.item_id = i.id), i.created_at) < $2
+        ORDER BY i.number LIMIT ${OVERVIEW_KEYS}`,
+      [boardId, cutoff],
+    ),
+    db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM proposals WHERE board_id = $1 AND status = 'pending'`,
+      [boardId],
+    ),
+  ]);
+  const byGroup: Record<StatusGroup, number> = {
+    todo: 0,
+    in_progress: 0,
+    review: 0,
+    done: 0,
+    parking_lot: 0,
+  };
+  for (const row of counts) byGroup[row.status_group] = row.n;
+  const active = sprint.items[0];
+  const listed = (rows: { key: string; n: number }[]) => ({
+    count: rows[0]?.n ?? 0,
+    keys: rows.map((r) => r.key),
+  });
+  return {
+    sprint:
+      active === undefined
+        ? null
+        : {
+            id: active.id,
+            number: active.number,
+            name: active.name,
+            goal: active.goal,
+            startDate: active.startDate,
+            endDate: active.endDate,
+            itemCount: active.itemCount,
+            points: active.points,
+          },
+    counts: byGroup,
+    blocked: listed(blocked),
+    wipBreaches: wip
+      .filter((c) => isOverWipLimit(c.n, c.wip_limit, 0))
+      .map((c) => ({
+        columnId: c.id,
+        name: c.name,
+        statusGroup: c.status_group,
+        limit: c.wip_limit,
+        count: c.n,
+      })),
+    unestimated: listed(unestimated),
+    stale: listed(stale),
+    pendingProposals: pending[0]?.n ?? 0,
   };
 }

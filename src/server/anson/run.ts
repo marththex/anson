@@ -91,7 +91,7 @@ import { describeError } from './safe-error.js';
 import { execTool } from './tool-exec.js';
 import type { ToolRun } from './tool-exec.js';
 import { emptyToolRegistry, fixedToolAccess } from './tool-registry.js';
-import { ToolResultLog } from './tool-result-log.js';
+import { REDACTED_TOOLS, ToolResultLog } from './tool-result-log.js';
 import { resultLimits, StepResults } from './tools/exec.js';
 import { isTaskName, TASK_TOOLS } from './tools/groups.js';
 import type { StepGate } from './tools/exec.js';
@@ -625,9 +625,17 @@ class RunDriver {
     name: string,
     run: { content: string; status: 'done' | 'error' },
   ): Promise<void> {
+    // The model reads the real result in this run; what is stored (and so rebuilt into later
+    // prompts) is the placeholder of a tool whose text must not outlive its own tables (`get_retro`).
     this.transcript.push({ role: 'tool', callId, content: run.content });
     await this.store('tool', [
-      { type: 'tool_result', callId, name, content: run.content, status: run.status },
+      {
+        type: 'tool_result',
+        callId,
+        name,
+        content: storedToolContent(name, run.content),
+        status: run.status,
+      },
     ]);
   }
 
@@ -987,6 +995,8 @@ class RunDriver {
       boardId: this.boardId,
       boardKey: task.boardKey,
       taskName: task.name,
+      triggerType: task.trigger.type,
+      readerId: this.conversation?.kind === 'board' ? null : (this.conversation?.userId ?? null),
       pool: deps.pool,
       clock: deps.clock,
       signal: deps.signal ?? new AbortController().signal,
@@ -1011,6 +1021,12 @@ class RunDriver {
       }),
     };
   }
+}
+
+/** What is stored of a tool result: the text, or the placeholder of a redacted tool (`get_retro`). */
+function storedToolContent(name: string, content: string): string {
+  const placeholder = Object.hasOwn(REDACTED_TOOLS, name) ? REDACTED_TOOLS[name] : undefined;
+  return placeholder ?? content;
 }
 
 /** The notice of a provider failure that is none of the cases handled before it. */

@@ -80,7 +80,7 @@ const MAX_DEPTH = 32;
  * `userText`: wrapping is the default and the allow-list is what is safe.
  */
 const SAFE_KEY =
-  /^(?:id|key|status|type|kind|state|error|code|unit|metric|group|tier|task|priority|direction|outcome|severity|format|date|day|at|loaded|refused|tools)$|(?:Id|Ids|Key|Keys|At|Date|Status|Type|Kind|Count)$/;
+  /^(?:id|key|status|type|kind|state|role|error|code|unit|metric|group|tier|task|priority|direction|outcome|severity|format|date|day|at|loaded|refused|tools)$|(?:Id|Ids|Key|Keys|At|Date|Status|Type|Kind|Count)$/;
 
 /** The longest string of a safe field: a uuid is 36, an item key at most 40, a date 35. */
 const MAX_SAFE_LENGTH = 64;

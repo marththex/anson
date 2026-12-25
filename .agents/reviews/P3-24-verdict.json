@@ -1,0 +1,1 @@
+{"task":"P3-24","approved":true,"reviewers":{"a":{"round":1,"high":0,"medium":0,"low":7}},"lowFixed":["L1","L2","L4"],"carried":{"L3":"P4-15"},"accepted":["L5","L6","L7"],"verify":{"suites":181,"passed":6430,"skipped":2,"lines":96.34},"leftovers":"none"}

@@ -118,6 +118,8 @@ function makeCtx(task = 'chat'): Made {
     boardId: BOARD_ID,
     boardKey: 'DEMO',
     taskName: task,
+    readerId: null,
+    triggerType: 'request',
     pool: pool as unknown as ToolContext['pool'],
     clock: { now: () => new Date('2026-12-25T10:00:00Z') },
     signal: controller.signal,

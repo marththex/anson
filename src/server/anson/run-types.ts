@@ -160,6 +160,15 @@ export interface ToolContext {
   /** The task this run carries out (`TaskSpec.name`): the write tools hold each task to its own
    * limits (design 7.4). Set by the loop, never by a tool argument. */
   taskName: string;
+  /**
+   * The person whose thread this run answers, or null for a run of the board itself (the board
+   * channel, a job). The read tools show what this person may read (REQ-TOOL-09#4: a Viewer sees no
+   * memory text); null reads as the system does, as `loadThread` does for the prompt. Set by the
+   * loop from the stored conversation, never by a tool argument.
+   */
+  readerId: string | null;
+  /** The task's trigger type (`request`, `schedule`, ...): a `request` run must have a reader. */
+  triggerType: string;
   pool: Pool;
   clock: Clock;
   /** Aborted when the person cancels the run. */
