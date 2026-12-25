@@ -868,7 +868,9 @@ describe('limits inside a task’s tool subset (design 7.4)', () => {
   });
 
   it('an interview creates backlog items and notes: no sprint, no assignee, and nothing else', async () => {
-    expect(limitOf('interview', 'create_item')).toEqual({ forbid: ['sprint', 'assignee'] });
+    expect(limitOf('interview', 'create_item')).toEqual({
+      forbid: ['sprint', 'assignee', 'parentKey'],
+    });
     const made = makeCtx('interview');
     const planned = await call(
       'create_item',
@@ -882,6 +884,12 @@ describe('limits inside a task’s tool subset (design 7.4)', () => {
       made,
     );
     expect(assigned.result).toMatchObject({ error: 'not_allowed' });
+    const parented = await call(
+      'create_item',
+      { type: 'story', title: 'S', parentKey: 'DEMO-1', reason: WHY },
+      made,
+    );
+    expect(parented.result).toMatchObject({ error: 'not_allowed' });
     expect(execute).not.toHaveBeenCalled();
     // Several items may be created (no maxCreates): the count is not asked for.
     made.pool.created = 5;

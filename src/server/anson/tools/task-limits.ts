@@ -80,8 +80,9 @@ const LIMITS = {
   },
   // A draft run creates the one item it drafts, in the backlog and unassigned.
   draft: { create_item: { maxCreates: 1, forbid: ['sprint', 'assignee'] } },
-  // The interview proposes backlog items and notes; people plan the sprint and assign.
-  interview: { create_item: { forbid: ['sprint', 'assignee'] }, remember: {} },
+  // The interview proposes backlog items and notes; people plan the sprint, assign and parent (an epic
+  // it proposes has no key yet).
+  interview: { create_item: { forbid: ['sprint', 'assignee', 'parentKey'] }, remember: {} },
 } as const satisfies Partial<Record<TaskName, TaskLimits>>;
 
 const TASK_LIMITS: Readonly<Partial<Record<TaskName, TaskLimits>>> = deepFreeze(LIMITS);

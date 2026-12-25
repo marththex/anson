@@ -3,6 +3,8 @@ import path from 'node:path';
 import type { FastifyBaseLogger } from 'fastify';
 import { systemClock } from '../shared/index.js';
 import { createChatService } from './anson/chat.js';
+import type { ChatDeps } from './anson/chat.js';
+import { createWizardService } from './anson/wizard.js';
 import { buildApp } from './app.js';
 import { createAuth } from './auth/hook.js';
 import { createSetupCode, generateSetupCode } from './auth/setup-code.js';
@@ -102,6 +104,19 @@ async function serve(): Promise<void> {
   });
 
   const logs: { app?: FastifyBaseLogger } = {};
+  const runDeps: ChatDeps = {
+    pool,
+    clock: systemClock,
+    client: models.value.client,
+    // The app's logger exists only after buildApp: ids, codes and names only reach it (run.ts).
+    logger: {
+      debug: (fields, message) => logs.app?.debug(fields, message),
+      info: (fields, message) => logs.app?.info(fields, message),
+      warn: (fields, message) => logs.app?.warn(fields, message),
+      error: (fields, message) => logs.app?.error(fields, message),
+    },
+    logError: (info) => logs.app?.error(info, 'chat run failed unexpectedly'),
+  };
   const app = buildApp({
     version: packageVersion(),
     health: createHealthProbe(pool, migrationsDir),
@@ -113,19 +128,8 @@ async function serve(): Promise<void> {
     auth: createAuth({ pool, clock: systemClock, cookieSecure: config.cookieSecure }),
     setupCode,
     sse: hub,
-    chat: createChatService({
-      pool,
-      clock: systemClock,
-      client: models.value.client,
-      // The app's logger exists only after buildApp: ids, codes and names only reach it (run.ts).
-      logger: {
-        debug: (fields, message) => logs.app?.debug(fields, message),
-        info: (fields, message) => logs.app?.info(fields, message),
-        warn: (fields, message) => logs.app?.warn(fields, message),
-        error: (fields, message) => logs.app?.error(fields, message),
-      },
-      logError: (info) => logs.app?.error(info, 'chat run failed unexpectedly'),
-    }),
+    chat: createChatService(runDeps),
+    wizard: createWizardService(runDeps),
     providers: createProviderService({
       pool,
       clock: systemClock,

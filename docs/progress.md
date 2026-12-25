@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-29 — Interview task for wizard step 5 (project interview, proposals only)
-- Last updated: 2026-12-25 (tasks done: 83/162)
+- Current task: P3-30 — Security tests: outbound allow-list, log privacy across a chat run, secrets grep
+- Last updated: 2026-12-25 (tasks done: 84/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

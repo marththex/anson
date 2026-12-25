@@ -81,6 +81,8 @@ const byCanonicalOrder = (a: Effective, b: Effective): number =>
  * 6. `ask`: `apply` only in Autopilot, when the request is Anson's answer to a user's message
  *    (trigger `request`) and the approval check confirmed every asking type; otherwise
  *    `propose`. Supervised always proposes, and so does `remember`, which no quote can approve.
+ *    An actor with `forceProposal` (the interview task) proposes whatever the matrix says, unless the
+ *    board is paused or a type is `never`.
  *    The deciding type is a warm-up ask (`draft_story`) if there is one, else the first asking
  *    type in the canonical list.
  */
@@ -96,6 +98,14 @@ export function resolveAutonomy(input: ResolveAutonomyInput): AutonomyDecision {
   const never = all.filter((e) => e.level === 'never').sort(byCanonicalOrder)[0];
   if (never !== undefined) {
     return { outcome: 'block', code: 'autonomy_blocked', actionType: never.actionType };
+  }
+  // The wizard interview (design 8.2) only proposes: after the pause and `never` checks, the matrix
+  // and the request approval are not consulted (the flag is set by the loop alone).
+  if (actor.forceProposal === true) {
+    const first = [...all].sort(byCanonicalOrder)[0];
+    if (first !== undefined) {
+      return { outcome: 'propose', decidingActionType: first.actionType, cause: 'level' };
+    }
   }
   const asks = all.filter((e) => e.level === 'ask').sort(byCanonicalOrder);
   const deciding = asks.find((e) => e.cause === 'warmup') ?? asks[0];

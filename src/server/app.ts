@@ -15,6 +15,7 @@ import { registerBoardInviteRoutes } from './api/board-invites.js';
 import { registerBoardRoutes } from './api/boards.js';
 import { registerCommandRoute } from './api/commands.js';
 import { registerAnsonChatRoutes } from './api/anson-chat.js';
+import { registerAnsonWizardRoutes } from './api/anson-wizard.js';
 import { registerActivityRoutes } from './api/activity.js';
 import { registerEventRoutes } from './api/events.js';
 import { registerItemRoutes } from './api/items.js';
@@ -28,6 +29,7 @@ import { registerSetupRoutes } from './api/setup.js';
 import { registerStreamRoute } from './api/stream.js';
 import type { HealthProbe } from './api/health.js';
 import type { ChatService } from './anson/chat.js';
+import type { WizardService } from './anson/wizard.js';
 import { registerSessionHook } from './auth/hook.js';
 import type { AuthService } from './auth/hook.js';
 import { LINK_GONE_MESSAGE } from './auth/link-token.js';
@@ -79,6 +81,8 @@ export interface AppDeps {
   /** The Anson chat service (needs `auth`): serves `/api/boards/:key/anson/...` and stops its runs
    * when the app closes. main.ts builds it from the model runtime. Default: no chat routes. */
   chat?: ChatService;
+  /** The wizard's project interview (needs `auth`; owners only): `/api/boards/:key/anson/wizard/...`. */
+  wizard?: WizardService;
 }
 
 const DEFAULT_PUBLIC_URL = 'http://localhost:3000';
@@ -152,6 +156,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     throw new Error('buildApp: `providers` needs `auth` (the routes are admin only)');
   }
   if (deps.chat && !deps.auth) throw new Error('buildApp: `chat` needs `auth` (members only)');
+  if (deps.wizard && !deps.auth) throw new Error('buildApp: `wizard` needs `auth` (owners only)');
   const onRoute = deps.onRoute;
   if (onRoute) app.addHook('onRoute', onRoute);
   app.addHook('onRequest', (request, reply, done) => {
@@ -208,6 +213,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     registerAdminUserRoutes(app, deps.auth);
     if (deps.providers) registerAdminProviderRoutes(app, deps.providers);
     if (deps.chat) registerAnsonChatRoutes(app, deps.auth, deps.chat);
+    if (deps.wizard) registerAnsonWizardRoutes(app, deps.auth, deps.wizard);
     registerAccountRoutes(app, deps.auth);
     if (deps.sse) registerStreamRoute(app, deps.auth, deps.sse);
   }

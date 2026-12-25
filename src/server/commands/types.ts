@@ -41,6 +41,10 @@ export type Actor =
        * `requestMessage.text`. The tool layer moves it out of the tool arguments into the actor of
        * the call; `approval.ts` checks it (design 7.6) and a failure only means a proposal. */
       confirmsUserRequest?: string;
+      /** Every change of this run is a proposal, whatever the board's mode and matrix say (design 8.2:
+       * the wizard interview). Set only by the agent loop, from the task it runs (`run.ts`), never from
+       * a model argument or a request field; a command from a person ignores it. */
+      forceProposal?: true;
     };
 
 /** Where a call puts the items, for the approval quote (design 7.6): the quote must name it, and

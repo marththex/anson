@@ -45,6 +45,11 @@ export interface TaskSpec {
    * structured run is not offered tools.
    */
   responseSchema?: { name: string; schema: z.ZodType };
+  /**
+   * The interview's question cap (design 7.4; `tasks/interview.ts`): `asked` questions were asked in
+   * earlier replies of the thread, and the loop holds every reply of this run to `max` in total.
+   */
+  questionCap?: { max: number; asked: number };
   /** Stream the reply to `deps.emit` as it arrives (chat runs). */
   stream?: boolean;
   /** The task's own text, the first user message of a run that has no thread (a scheduled run). */

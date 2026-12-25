@@ -2,36 +2,17 @@ import { PassThrough } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { commandError } from '../../shared/errors.js';
-import { MAX_MESSAGE_LENGTH } from '../anson/chat.js';
-import type { ChatBoard, ChatService, ChatStreamEvent, ChatUser } from '../anson/chat.js';
+import type { ChatService } from '../anson/chat.js';
 import type { AuthService } from '../auth/hook.js';
 import { poolQueryable } from '../commands/context.js';
 import { routeLimit } from '../security/rate-limit.js';
+import { ansonContext, messageBody, sendStream, UUID } from './anson-stream.js';
 import { fieldProblems } from './auth.js';
 import { sendCommandError } from './errors.js';
 import { paramOf } from './links.js';
 import { boardFor, parseQuery } from './read-support.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** A lone surrogate (not half of a pair): PostgreSQL's `jsonb` refuses it. */
-const LONE_SURROGATE = /\p{Cs}/u;
-
 const listQuery = z.strictObject({ kind: z.enum(['board']).optional() });
-
-const messageBody = z.strictObject({
-  text: z
-    .string()
-    .max(MAX_MESSAGE_LENGTH)
-    .refine((v) => v.trim() !== '', 'must not be empty')
-    .refine((v) => !v.includes('\u0000') && !LONE_SURROGATE.test(v), 'has unusable characters'),
-  source: z.enum(['text', 'voice', 'cmdk']).default('text'),
-});
-
-/** Keep-alive comment interval of the message stream. */
-const PING_MS = 15_000;
-
-const frame = (event: ChatStreamEvent): string =>
-  `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
 
 /**
  * The Anson chat routes (design 5.2, 7.1, 7.9; `anson/chat.ts` holds the rules):
@@ -67,23 +48,10 @@ export function registerAnsonChatRoutes(
     for (const out of open) out.end();
   });
 
-  const context = async (
+  const context = (
     request: Parameters<typeof boardFor>[0],
     reply: Parameters<typeof boardFor>[1],
-  ): Promise<{ board: ChatBoard; user: ChatUser } | undefined> => {
-    const found = await boardFor(request, reply, db);
-    const session = request.session;
-    if (found === undefined || session === null) return undefined;
-    return {
-      board: {
-        id: found.id,
-        key: found.key,
-        archived: found.archived,
-        ansonPaused: found.ansonPaused,
-      },
-      user: { userId: session.user.id, isAdmin: session.user.role === 'admin' },
-    };
-  };
+  ) => ansonContext(request, reply, db);
 
   const notFound = (
     request: Parameters<typeof boardFor>[0],
@@ -139,37 +107,7 @@ export function registerAnsonChatRoutes(
       const started = await chat.sendMessage(ctx.board, ctx.user, id, body.data);
       if (!started.ok) return sendCommandError(request, reply, started.error);
 
-      // The client may have left while the message was stored: the run goes on, nobody listens.
-      if (reply.raw.destroyed) return reply.status(204).send();
-      const out = new PassThrough();
-      open.add(out);
-      const detach = started.value.attach((event) => {
-        if (!out.destroyed && !out.writableEnded) out.write(frame(event));
-      });
-      const ping = setInterval(() => {
-        // A stalled client gets no more pings; events are always written (the answer is bounded
-        // by the message limit), so only the keep-alives are dropped while the buffer is full.
-        if (!out.destroyed && !out.writableEnded && !out.writableNeedDrain) out.write(': ping\n\n');
-      }, PING_MS);
-      const release = (): void => {
-        clearInterval(ping);
-        detach();
-        open.delete(out);
-      };
-      // The client leaving ends only its stream; the run goes on and stores its answer.
-      reply.raw.once('close', () => {
-        release();
-        out.destroy();
-      });
-      void started.value.finished.then(() => {
-        release();
-        out.end();
-      });
-      void reply
-        .header('content-type', 'text/event-stream; charset=utf-8')
-        .header('cache-control', 'no-cache, no-transform')
-        .header('x-accel-buffering', 'no');
-      return reply.send(out);
+      return sendStream(reply, started.value, open);
     },
   );
 

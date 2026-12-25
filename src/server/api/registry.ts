@@ -121,6 +121,11 @@ export const ROUTE_REGISTRY: Readonly<Record<string, RouteEntry>> = {
   'POST /api/boards/:key/anson/conversations/:id/messages': ANSON_LOG,
   'POST /api/boards/:key/anson/runs/:id/cancel': ANSON_LOG,
   'GET /api/boards/:key/anson/prompts': READ,
+  'GET /api/boards/:key/anson/wizard': READ,
+  'POST /api/boards/:key/anson/wizard/conversation': ANSON_LOG,
+  'GET /api/boards/:key/anson/wizard/conversations/:id': READ,
+  'POST /api/boards/:key/anson/wizard/conversations/:id/messages': ANSON_LOG,
+  'POST /api/boards/:key/anson/wizard/runs/:id/cancel': ANSON_LOG,
   'POST /api/boards/:key/commands/:name': COMMAND,
 };
 

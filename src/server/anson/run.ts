@@ -101,6 +101,14 @@ import { emptyToolRegistry, fixedToolAccess } from './tool-registry.js';
 import { REDACTED_TOOLS, ToolResultLog } from './tool-result-log.js';
 import { resultLimits, StepResults } from './tools/exec.js';
 import { isTaskName, TASK_TOOLS } from './tools/groups.js';
+import {
+  countQuestions,
+  cutQuestions,
+  INTERVIEW_ENOUGH_TEXT,
+  INTERVIEW_TASK_NAME,
+  overCapInstruction,
+  questionNote,
+} from './tasks/interview.js';
 import type { StepGate } from './tools/exec.js';
 import { calibrationKey, maxSteps, nextTier, poolTierResolver } from './tiers.js';
 import type { TierSetup } from './tiers.js';
@@ -240,6 +248,10 @@ class RunDriver {
   private readonly calledTools = new Set<string>();
   /** The draft fallback has decided to act once (re-prompt, or notice when `create_item` is not offered): it never acts twice (design 7.4 rule 3). */
   private draftFallbackFired = false;
+  /** The interview's questions so far (`TaskSpec.questionCap`): those of the thread and this run's. */
+  private questionsAsked = 0;
+  /** A reply over the question cap was sent back once; the second one is cut. */
+  private questionReprompted = false;
   private history: RunMessage[] = [];
   private readonly transcript: RunMessage[] = [];
   private requestMessage: UserRequestMessage | undefined;
@@ -326,6 +338,14 @@ class RunDriver {
         MAX_HISTORY_ROWS,
       );
       this.history = rows.flatMap(messagesFromRow);
+    }
+    const cap = task.questionCap;
+    if (cap !== undefined) {
+      this.questionsAsked = cap.asked;
+      this.transcript.push({
+        role: 'user',
+        content: questionNote(Math.max(0, cap.max - cap.asked), cap.max),
+      });
     }
     const registry = deps.tools ?? emptyToolRegistry;
     const access = this.makeAccess();
@@ -495,6 +515,33 @@ class RunDriver {
     }
   }
 
+  /**
+   * The interview's question cap (`TaskSpec.questionCap`, design 7.4): a reply holds at most the
+   * questions that are left. A final reply over it is sent back once (`reprompt`); any other one
+   * over it is cut after the last question that fits. Other tasks pass through.
+   */
+  private gateQuestions(
+    text: string,
+    final: boolean,
+  ): { kind: 'ok'; text: string } | { kind: 'reprompt'; left: number } {
+    const cap = this.task.questionCap;
+    if (cap === undefined) return { kind: 'ok', text };
+    const left = Math.max(0, cap.max - this.questionsAsked);
+    const count = countQuestions(text);
+    if (count <= left) {
+      this.questionsAsked += count;
+      return { kind: 'ok', text };
+    }
+    if (final && !this.questionReprompted) {
+      this.questionReprompted = true;
+      return { kind: 'reprompt', left };
+    }
+    let cut = cutQuestions(text, left);
+    this.questionsAsked += countQuestions(cut);
+    if (final && cut.trim() === '') cut = INTERVIEW_ENOUGH_TEXT;
+    return { kind: 'ok', text: cut };
+  }
+
   /** What to do after a reply: finish, run its tools and go on, or retry/move up for a bad one. */
   private async onReply(
     reply: Reply,
@@ -508,9 +555,16 @@ class RunDriver {
     if (!structured && response.text.trim() === '' && response.toolCalls.length === 0) {
       return this.onFormatFailure('The reply was empty.');
     }
+    const gated = this.gateQuestions(response.text, response.toolCalls.length === 0);
+    if (gated.kind === 'reprompt') {
+      // Not stored: the person never sees a reply that broke the cap. The model sees it and the rule.
+      this.transcript.push({ role: 'assistant', text: response.text, origin });
+      this.transcript.push({ role: 'user', content: overCapInstruction(gated.left) });
+      return 'again';
+    }
     const assistant: RunMessage = {
       role: 'assistant',
-      text: response.text,
+      text: gated.text,
       origin,
       ...(response.toolCalls.length > 0 ? { toolCalls: response.toolCalls } : {}),
       ...(response.reasoning.length > 0 ? { reasoning: response.reasoning } : {}),
@@ -526,7 +580,7 @@ class RunDriver {
         'succeeded',
         null,
         fallback?.kind === 'notice' ? fallback.notice : undefined,
-        response,
+        gated.text === response.text ? response : { ...response, text: gated.text },
         reply.value,
       );
     }
@@ -1115,6 +1169,8 @@ class RunDriver {
           trigger: { ...task.trigger },
           ...(call?.reason === undefined ? {} : { reason: call.reason }),
           ...(requestMessage === undefined ? {} : { requestMessage }),
+          // Set from the task alone (never from a call): the interview only proposes (design 8.2).
+          ...(task.name === INTERVIEW_TASK_NAME ? { forceProposal: true as const } : {}),
           ...(call?.confirmsUserRequest === undefined
             ? {}
             : { confirmsUserRequest: call.confirmsUserRequest }),

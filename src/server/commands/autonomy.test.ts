@@ -751,3 +751,75 @@ describe('command input schemas', () => {
     expect(ansonPauseInput.safeParse({ x: 1 }).success).toBe(false);
   });
 });
+
+describe('resolveAutonomy for a forced proposal (the wizard interview, design 8.2)', () => {
+  const forced = (type: 'request' | 'schedule' | 'event' = 'request'): Actor => ({
+    ...(anson(type) as Extract<Actor, { type: 'anson' }>),
+    forceProposal: true,
+  });
+  const input = {
+    board: board(),
+    settings: matrix({}),
+    approvedTypes: new Set<AutonomyActionType>(['draft_story', 'remember']),
+  };
+
+  it('proposes on Autopilot, with every type auto and the quote approved', () => {
+    expect(resolveAutonomy({ ...input, actor: forced(), actionTypes: ['draft_story'] })).toEqual(
+      propose('draft_story'),
+    );
+    expect(resolveAutonomy({ ...input, actor: anson(), actionTypes: ['draft_story'] })).toEqual(
+      apply,
+    );
+  });
+
+  it('proposes after warm-up, for memory and for every trigger', () => {
+    for (const trigger of ['request', 'schedule', 'event'] as const) {
+      expect(
+        resolveAutonomy({ ...input, actor: forced(trigger), actionTypes: ['remember'] }),
+      ).toEqual(propose('remember'));
+    }
+  });
+
+  it('names the first type in the canonical order, whatever the order given', () => {
+    const types = ['remember', 'draft_story'] as const;
+    const a = resolveAutonomy({ ...input, actor: forced(), actionTypes: types });
+    const b = resolveAutonomy({ ...input, actor: forced(), actionTypes: [...types].reverse() });
+    expect(a).toEqual(b);
+    expect(a).toMatchObject({ outcome: 'propose', cause: 'level' });
+  });
+
+  it('still blocks a paused board, a never type and a command with no action type', () => {
+    expect(
+      resolveAutonomy({
+        ...input,
+        board: board({ ansonPaused: true }),
+        actor: forced(),
+        actionTypes: ['draft_story'],
+      }),
+    ).toEqual(paused);
+    expect(
+      resolveAutonomy({
+        ...input,
+        settings: matrix({ draft_story: 'never' }),
+        actor: forced(),
+        actionTypes: ['draft_story'],
+      }),
+    ).toEqual(blocked('draft_story'));
+    expect(resolveAutonomy({ ...input, actor: forced(), actionTypes: [] })).toEqual(blocked(null));
+  });
+
+  it('is ignored for a person and for an approved call', () => {
+    const person = { ...user, forceProposal: true } as unknown as Actor;
+    expect(resolveAutonomy({ ...input, actor: person, actionTypes: ['draft_story'] })).toEqual(
+      apply,
+    );
+    expect(
+      resolveAutonomy({
+        ...input,
+        actor: forced(),
+        onBehalfOf: approvedBy,
+        actionTypes: ['draft_story'],
+      }),
+    ).toEqual(apply);
+  });
+});

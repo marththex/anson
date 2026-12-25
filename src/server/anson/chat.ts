@@ -34,7 +34,11 @@ import { poolQueryable } from '../commands/context.js';
 import type { Queryable } from '../commands/context.js';
 import type { AnsonServices } from '../commands/anson-actor.js';
 import type { Pool } from '../db/pool.js';
-import { insertConversation, setTitleIfEmpty } from '../db/conversations.js';
+import {
+  insertConversation,
+  insertWizardConversation,
+  setTitleIfEmpty,
+} from '../db/conversations.js';
 import type { Calibration } from '../providers/estimate.js';
 import { formatDuration } from '../providers/errors.js';
 import type { ModelError } from '../providers/errors.js';
@@ -51,6 +55,7 @@ import { loadRuleState } from './rules/load.js';
 import { suggestedPrompts } from './suggested-prompts.js';
 import type { SuggestedPrompt } from './suggested-prompts.js';
 import { chatTask } from './tasks/chat.js';
+import { countQuestions, interviewTask } from './tasks/interview.js';
 import { poolTierResolver } from './tiers.js';
 import type { TierResolver } from './tiers.js';
 import {
@@ -113,6 +118,11 @@ export interface ChatDeps {
   tiers?: TierResolver;
   /** Default: the process-wide instance (`sharedCalibration`). */
   calibration?: Calibration;
+  /**
+   * Which threads this service answers: personal `chat` threads (the default) or the `wizard`
+   * conversation of the project interview (`wizard.ts`). A service never answers the other kind.
+   */
+  thread?: 'chat' | 'wizard';
   /** Overall limit of one message; default `MESSAGE_TIMEOUT_MS`. */
   messageTimeoutMs?: number;
   /** Limit of one model call; default the loop's own. */
@@ -364,6 +374,15 @@ export function threadMessageOf(row: MessageRow): ThreadMessage {
   return message;
 }
 
+const EMPTY_ROW = {
+  id: '',
+  seq: 0,
+  role: 'assistant' as const,
+  source: 'text',
+  run_id: null,
+  created_at: new Date(0),
+};
+
 /** A person's thread, or the board channel, as the person may see it; undefined otherwise. */
 async function visibleConversation(
   db: Queryable,
@@ -384,6 +403,28 @@ async function visibleConversation(
 
 const notFound = (what: string): CommandError => commandError('not_found', `${what} not found.`);
 
+/**
+ * The questions Anson asked in a thread so far: those of its stored replies (`countQuestions`). The
+ * count comes from the stored text, so a client can neither lower it nor raise it.
+ */
+export async function questionsAsked(
+  db: Queryable,
+  boardId: string,
+  userId: string,
+): Promise<number> {
+  // Every interview of the person on this board, archived ones too: a new thread gets no new cap.
+  const rows = await db.query<{ content: unknown }>(
+    `SELECT m.content FROM anson_messages m
+       JOIN anson_conversations c ON c.board_id = m.board_id AND c.id = m.conversation_id
+      WHERE m.board_id = $1 AND c.user_id = $2 AND c.kind = 'wizard' AND m.role = 'assistant'`,
+    [boardId, userId],
+  );
+  let total = 0;
+  for (const row of rows)
+    total += countQuestions(threadMessageOf({ ...EMPTY_ROW, content: row.content }).text ?? '');
+  return total;
+}
+
 function raceTimeout(promise: Promise<unknown>, ms: number): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<void>((resolve) => {
@@ -400,6 +441,7 @@ function raceTimeout(promise: Promise<unknown>, ms: number): Promise<void> {
 
 export function createChatService(deps: ChatDeps): ChatService {
   const { pool, clock } = deps;
+  const threadKind = deps.thread ?? 'chat';
   const db = poolQueryable(pool);
   const tiers = deps.tiers ?? poolTierResolver(pool);
   const calibration = deps.calibration ?? sharedCalibration;
@@ -519,10 +561,16 @@ export function createChatService(deps: ChatDeps): ChatService {
           }
         : {}),
     };
-    const outcome = await runTask(
-      chatTask({ boardKey: board.key, conversationId, messageId }),
-      runDeps,
-    );
+    const task =
+      threadKind === 'wizard'
+        ? interviewTask({
+            boardKey: board.key,
+            conversationId,
+            messageId,
+            asked: await questionsAsked(db, board.id, user.userId),
+          })
+        : chatTask({ boardKey: board.key, conversationId, messageId });
+    const outcome = await runTask(task, runDeps);
     if (!outcome.ok) {
       // The run did not start (the board or thread changed, or the planner tier vanished).
       const text = outcome.error.code === 'provider_error' ? START_FAILED_TEXT : INTERNAL_TEXT;
@@ -551,7 +599,7 @@ export function createChatService(deps: ChatDeps): ChatService {
       }
       const rows = await db.query<ConversationRow>(
         `SELECT ${CONVERSATION_COLUMNS} FROM anson_conversations c
-          WHERE c.board_id = $1 AND c.user_id = $2 AND c.kind <> 'board' AND c.archived_at IS NULL
+          WHERE c.board_id = $1 AND c.user_id = $2 AND c.kind = 'chat' AND c.archived_at IS NULL
           ORDER BY c.created_at DESC, c.id DESC LIMIT 100`,
         [board.id, user.userId],
       );
@@ -560,10 +608,32 @@ export function createChatService(deps: ChatDeps): ChatService {
 
     async createConversation(board, user) {
       if (board.archived) return err(commandError('invalid_state', 'This board is archived.'));
-      const made = await insertConversation(pool, { boardId: board.id, userId: user.userId });
+      if (threadKind === 'wizard') {
+        // One live interview per person and board (a unique index): asking again, even at the
+        // same moment, returns the one that is there.
+        const live = await insertWizardConversation(pool, {
+          boardId: board.id,
+          userId: user.userId,
+        });
+        if (!live.ok) return live;
+        const rows = await db.query<ConversationRow>(
+          `SELECT ${CONVERSATION_COLUMNS} FROM anson_conversations c
+            WHERE c.board_id = $1 AND c.id = $2`,
+          [board.id, live.value.id],
+        );
+        const row = rows[0];
+        return row === undefined
+          ? err(commandError('internal', 'The conversation was not stored.'))
+          : ok(summaryOf(row));
+      }
+      const made = await insertConversation(pool, {
+        boardId: board.id,
+        userId: user.userId,
+        kind: threadKind,
+      });
       if (!made.ok) return made;
       const now = made.value.createdAt.toISOString();
-      return ok({ id: made.value.id, kind: 'chat', title: '', createdAt: now, updatedAt: now });
+      return ok({ id: made.value.id, kind: threadKind, title: '', createdAt: now, updatedAt: now });
     },
 
     async getConversation(board, user, conversationId) {
@@ -590,6 +660,9 @@ export function createChatService(deps: ChatDeps): ChatService {
       if (conversation.kind === 'board') {
         return err(commandError('forbidden', 'The board channel is read-only.'));
       }
+      // The two kinds never share a service: a chat message cannot start the interview's run (which
+      // only proposes) and an interview message cannot start a chat run.
+      if (conversation.kind !== threadKind) return err(notFound('Conversation'));
       // No await between this check and the add: two sends to one thread cannot both pass.
       const busyKey = `${board.id}:${conversationId}`;
       if (busy.has(busyKey)) {
@@ -655,8 +728,8 @@ export function createChatService(deps: ChatDeps): ChatService {
     },
 
     async cancelRun(board, user, runId) {
-      const rows = await db.query<{ status: string; user_id: string | null }>(
-        `SELECT r.status, c.user_id
+      const rows = await db.query<{ status: string; user_id: string | null; kind: string }>(
+        `SELECT r.status, c.user_id, c.kind
            FROM anson_runs r
            LEFT JOIN anson_conversations c ON c.board_id = r.board_id AND c.id = r.conversation_id
           WHERE r.board_id = $1 AND r.id = $2`,
@@ -664,7 +737,10 @@ export function createChatService(deps: ChatDeps): ChatService {
       );
       const row = rows[0];
       // Only the owner of the thread may stop its run; anyone else learns nothing about it.
-      if (row === undefined || row.user_id !== user.userId) return err(notFound('Run'));
+      // A run of the other kind (a chat run on the wizard route, or the reverse) is nobody's here.
+      if (row === undefined || row.user_id !== user.userId || row.kind !== threadKind) {
+        return err(notFound('Run'));
+      }
       if (row.status !== 'running') return ok({ runId, status: row.status });
       const entry = live.get(runId);
       if (entry === undefined) {

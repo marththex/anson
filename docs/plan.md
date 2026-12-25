@@ -1674,6 +1674,7 @@ Commands, in order (all must pass):
 - Acceptance:
   - Creates `notices` (partial unique `(board_id, fingerprint)` where open), `pinned_charts`, `reports`, `report_files` (append-only, `ON CONFLICT DO NOTHING` friendly), `jobs` (bigint identity, status enumeration, `dedupe_key` partial unique, index (status, run_at)), `job_schedules` (partial unique `(board_id, kind)` where kind <> report); `housekeeping` jobs have a null board id by design.
   - Grants and triggers follow design 3.5; the grants, append-only and board-scoped tests pass (the jobs table is on the nullable-board list).
+  - Numbering note (orchestrator, after P3-29): migrations 0007_run_writer.sql (P3-20) and 0008_wizard_interview.sql (P3-29) already exist, so this migration takes the next free number (0009 or later) and its test file is named to match; the title and files list keep the old 0007 name only for history.
 - Verify: `npx jest test/integration/migration-0007 test/integration/grants`.
 
 ### P4-09 · Commands: pins, reports, notices, schedules, default schedules on board create

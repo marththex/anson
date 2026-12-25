@@ -4,6 +4,8 @@ import path from 'node:path';
 import type { FastifyInstance, InjectOptions, RouteOptions } from 'fastify';
 import { createChatService } from '../../src/server/anson/chat';
 import type { ChatService } from '../../src/server/anson/chat';
+import { createWizardService } from '../../src/server/anson/wizard';
+import type { WizardService } from '../../src/server/anson/wizard';
 import { createHealthProbe } from '../../src/server/api/health';
 import { buildApp } from '../../src/server/app';
 import { createAuth } from '../../src/server/auth/hook';
@@ -43,6 +45,8 @@ const offlineClient: ModelClient = {
 export interface ApiOptions {
   /** The chat service of the app (default: one on a client that never reaches a provider). */
   chat?: ChatService;
+  /** The wizard's project interview (default: one on a client that never reaches a provider). */
+  wizard?: WizardService;
 }
 
 export function makeApi(db: TestDb, options: ApiOptions = {}): ApiHarness {
@@ -54,6 +58,9 @@ export function makeApi(db: TestDb, options: ApiOptions = {}): ApiHarness {
     logLevel: 'silent',
     auth: createAuth({ pool: db.app, clock: systemClock }),
     sse: hub,
+    wizard:
+      options.wizard ??
+      createWizardService({ pool: db.app, clock: systemClock, client: offlineClient }),
     chat:
       options.chat ??
       createChatService({ pool: db.app, clock: systemClock, client: offlineClient }),
