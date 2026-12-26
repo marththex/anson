@@ -1,3 +1,4 @@
+import { OPEN_INVITE_LIMIT } from '../../src/server/auth/invites';
 import { listOpenBoardInvites } from '../../src/server/auth/board-invites';
 import { poolQueryable } from '../../src/server/commands/context';
 import { createTestDb } from '../support/db';
@@ -311,5 +312,59 @@ describe('GET /api/admin/invites', () => {
     expect(ids(await get(S.admin, '/api/admin/invites'))).toContain(one.id);
     await post(S.admin, `/api/admin/invites/${one.id}/revoke`);
     expect(ids(await get(S.admin, '/api/admin/invites'))).not.toContain(one.id);
+  });
+});
+
+describe('the open-invite list limit (P3-31, carry-over from P2-28)', () => {
+  /** Seeds `count` open invites, the n-th created n seconds from now, so the newest is known. */
+  async function seed(boardId: string | null, count: number): Promise<string[]> {
+    const { rows } = await db.owner.query<{ id: string }>(
+      `insert into invites (token_hash, created_by, instance_role, board_id, board_role, created_at,
+                            expires_at)
+       select decode(md5(random()::text || g::text) || md5(g::text || clock_timestamp()::text), 'hex'),
+              $1, 'user', $2::uuid, case when $2::uuid is null then null else 'member' end,
+              now() + g * interval '1 second', now() + interval '2 days'
+         from generate_series(1, $3::int) g
+       returning id`,
+      [U.owner, boardId, count],
+    );
+    return rows.map((r) => r.id);
+  }
+
+  it('returns exactly OPEN_INVITE_LIMIT (200) board invites out of 201, newest first', async () => {
+    const board = await db.owner.query<{ id: string }>('select id from boards where key = $1', [
+      'INV28',
+    ]);
+    const boardId = board.rows[0]?.id ?? '';
+    const seeded = await db.owner.query<{ id: string; created_at: Date }>(
+      `select id, created_at from invites where board_id = $1 and used_at is null
+         and revoked_at is null and expires_at > now()`,
+      [boardId],
+    );
+    expect(seeded.rows.length).toBeLessThan(OPEN_INVITE_LIMIT);
+    const added = await seed(boardId, OPEN_INVITE_LIMIT + 1);
+    const res = await get(S.owner, '/api/boards/INV28/invites');
+    expect(res.statusCode).toBe(200);
+    const items = res.json<ListBody>().items;
+    expect(OPEN_INVITE_LIMIT).toBe(200);
+    expect(items).toHaveLength(OPEN_INVITE_LIMIT);
+    const times = items.map((i) => Date.parse(i.createdAt));
+    expect([...times].sort((a, b) => b - a)).toEqual(times);
+    // The 200 newest are all from the seeded batch (it is newer than every earlier invite).
+    expect(new Set(ids(res)).size).toBe(OPEN_INVITE_LIMIT);
+    for (const id of ids(res)) expect(added).toContain(id);
+    const direct = await listOpenBoardInvites(poolQueryable(db.app), boardId, new Date());
+    expect(direct).toHaveLength(OPEN_INVITE_LIMIT);
+  });
+
+  it('returns exactly OPEN_INVITE_LIMIT (200) instance invites out of 201, newest first', async () => {
+    const added = await seed(null, OPEN_INVITE_LIMIT + 1);
+    const res = await get(S.admin, '/api/admin/invites');
+    expect(res.statusCode).toBe(200);
+    const items = res.json<ListBody>().items;
+    expect(items).toHaveLength(OPEN_INVITE_LIMIT);
+    const times = items.map((i) => Date.parse(i.createdAt));
+    expect([...times].sort((a, b) => b - a)).toEqual(times);
+    for (const id of ids(res)) expect(added).toContain(id);
   });
 });

@@ -39,6 +39,14 @@ export const VENDOR_ALLOW_LIST: Readonly<
     names: ['ollama'],
     why: 'the Ollama preset: data that fills the form, never applied silently (REQ-PROV-01#2)',
   },
+  'src/web/features/settings/ProviderForm.tsx': {
+    names: ['ollama'],
+    why: 'the "Ollama" preset button of the provider form (REQ-PROV-01#2): it fills fields and saves nothing',
+  },
+  'src/web/features/settings/TierMapping.tsx': {
+    names: ['ollama'],
+    why: 'the Ollama tier values button and the preset it reads (REQ-PROV-01#2): fills fields only',
+  },
   'src/server/providers/probe.ts': {
     names: ['ollama'],
     why: 'the context-probe warning of design 9.7 names the setting to raise (OLLAMA_CONTEXT_LENGTH)',

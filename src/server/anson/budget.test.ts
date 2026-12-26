@@ -1,3 +1,8 @@
+import {
+  BUDGET_DAY_TOKENS,
+  BUDGET_RUN_TOKENS,
+  budgetSetInput,
+} from '../../shared/commands/autonomy.js';
 import type { ModelRequest, ModelUsage } from '../providers/types.js';
 import {
   MAX_CHARGED_TOKENS,
@@ -178,5 +183,40 @@ describe('tokenCount and bounded charges (review B L1)', () => {
         { input: 7.2, output: 1e12 },
       ),
     ).toEqual({ input: 7, output: MAX_CHARGED_TOKENS, cached: 0, estimated: true });
+  });
+});
+
+describe('budget settings keep the run token sums inside a Postgres integer (P3-31, P3-20 B2)', () => {
+  const INT_MAX = 2_147_483_647;
+
+  it('accepts the bounds and refuses a value above them', () => {
+    const ok = {
+      runTokens: BUDGET_RUN_TOKENS.max,
+      dayTokens: BUDGET_DAY_TOKENS.max,
+    };
+    expect(budgetSetInput.safeParse(ok).success).toBe(true);
+    expect(budgetSetInput.safeParse({ ...ok, runTokens: BUDGET_RUN_TOKENS.max + 1 }).success).toBe(
+      false,
+    );
+    expect(budgetSetInput.safeParse({ ...ok, dayTokens: BUDGET_DAY_TOKENS.max + 1 }).success).toBe(
+      false,
+    );
+    expect(BUDGET_RUN_TOKENS.max).toBe(2_000_000);
+    expect(BUDGET_DAY_TOKENS.max).toBe(200_000_000);
+  });
+
+  it('keeps tokens_in, tokens_out and their sum below the integer limit at the bounds', () => {
+    // A run stops once its total passes the budget, so only calls that were already in flight add
+    // to it: at most one crossing call, and a sub-task child charged to its caller adds another.
+    // Each call is clamped per field (`MAX_CHARGED_TOKENS`). Eight clamped calls of in and out are
+    // a safe over-count of that.
+    const worstRunTotal = BUDGET_RUN_TOKENS.max + 8 * 2 * MAX_CHARGED_TOKENS;
+    expect(worstRunTotal).toBeLessThan(INT_MAX);
+    // `tokens_in + tokens_out` of one run and the largest day sum (a bigint in SQL, but also cast
+    // from int addition) stay inside an integer too.
+    expect(BUDGET_DAY_TOKENS.max + 2 * MAX_CHARGED_TOKENS).toBeLessThan(INT_MAX);
+    // The per-call clamp is what makes the arithmetic above hold.
+    expect(tokenCount(3e9)).toBe(MAX_CHARGED_TOKENS);
+    expect(tokenCount(Infinity)).toBe(MAX_CHARGED_TOKENS);
   });
 });

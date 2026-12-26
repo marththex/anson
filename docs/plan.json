@@ -3381,7 +3381,7 @@
       "verify": [
         "npm test -- src/web/features/settings/ModelsTab"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P3-32",

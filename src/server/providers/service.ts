@@ -853,14 +853,16 @@ export function createProviderService(deps: ProviderServiceDeps): ProviderServic
         if (row === undefined || group === undefined) continue;
         if (row.updated_at.getTime() !== group.testedAt.getTime()) continue;
         const merged = mergeCapabilities(group.reports);
-        const applied = applyCapabilities(row.capabilities, merged);
+        const applied = applyCapabilities(row.capabilities, merged, clock.now());
         storedProviders.add(id);
-        if (applied.changed === 0) continue;
+        if (applied.changed === 0 && !applied.stamped) continue;
         // `updated_at` marks a change of settings; a test result does not move it.
         await tx.query('UPDATE model_providers SET capabilities = $2::jsonb WHERE id = $1', [
           id,
           JSON.stringify(applied.value),
         ]);
+        // A test that only moved the time is not a settings change: no audit row for it.
+        if (applied.changed === 0) continue;
         await writeAudit(
           tx,
           'provider.updated',

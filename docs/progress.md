@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-31 — Settings: Models tab (providers, tiers, presets, Test connection)
-- Last updated: 2026-12-26 (tasks done: 85/162)
+- Current task: P3-32 — Wizard steps 2 (connect a model, skippable) and 5 (Tell Anson about the project)
+- Last updated: 2026-12-26 (tasks done: 86/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

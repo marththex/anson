@@ -13,6 +13,8 @@ import { execTool } from '../../src/server/anson/tool-exec';
 import { createAnsonToolRegistry, createSubtaskHandlers } from '../../src/server/anson/tools';
 import { createAnsonToolAccess } from '../../src/server/anson/tools/groups';
 import { poolTierResolver } from '../../src/server/anson/tiers';
+import { loadGuardInputs } from '../../src/server/anson/runs-repo';
+import { poolQueryable } from '../../src/server/commands/context';
 import { createCalibration } from '../../src/server/providers/estimate';
 import { createTestDb } from '../support/db';
 import type { TestDb } from '../support/db';
@@ -351,6 +353,35 @@ describe('draft_story_text', () => {
     const [parent, child] = rows.rows;
     expect(child?.tokens_in).toBeGreaterThan(0);
     expect(parent).toEqual({ tokens_in: child?.tokens_in, tokens_out: child?.tokens_out });
+  });
+
+  it('usage figures count a sub-task once: loadGuardInputs day spend sums model_calls (the anson_runs sums below are SQL of this test and only show the rule) (P3-31)', async () => {
+    const now = (): Date => f.clock.now();
+    const before = await loadGuardInputs(poolQueryable(db.app), board.id, randomUUID(), now());
+    const call = await callTool('draft_story_text', { brief: 'a' }, [
+      writer(jsonReply(GOOD_DRAFT)),
+    ]);
+    const after = await loadGuardInputs(poolQueryable(db.app), board.id, call.runId, now());
+    const calls = await db.owner.query<{ total: string }>(
+      `select coalesce(sum(c.tokens_in + c.tokens_out), 0)::text as total
+         from model_calls c join anson_runs r on r.id = c.run_id
+        where r.trigger_ref = $1 or r.id = $2`,
+      [`run:${call.runId}`, call.runId],
+    );
+    const spent = Number(calls.rows[0]?.total);
+    expect(spent).toBeGreaterThan(0);
+    // The day spend rose by the sub-task's tokens once, although two run rows carry them.
+    expect((after?.dayUsed ?? 0) - (before?.dayUsed ?? 0)).toBe(spent);
+    const sums = await db.owner.query<{ naive: string; safe: string }>(
+      `select sum(tokens_in + tokens_out)::text as naive,
+              sum(tokens_in + tokens_out) filter (where trigger_ref not like 'run:%')::text as safe
+         from anson_runs where id = $1 or trigger_ref = $2`,
+      [call.runId, `run:${call.runId}`],
+    );
+    expect(Number(sums.rows[0]?.naive)).toBe(spent * 2);
+    expect(Number(sums.rows[0]?.safe)).toBe(spent);
+    // The caller's own guard figure includes the child's tokens once.
+    expect(after?.runUsed).toBe(spent);
   });
 
   it('a cancelled run calls no model', async () => {

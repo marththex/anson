@@ -226,7 +226,12 @@ export function BoardInvites({
           </div>
           {problem ? <p role="alert">{problem}</p> : null}
           <p>
-            <button ref={createRef} type="button" disabled={busy} onClick={() => void create()}>
+            <button
+              ref={createRef}
+              type="button"
+              aria-disabled={busy || undefined}
+              onClick={() => void create()}
+            >
               Create invite link
             </button>
           </p>

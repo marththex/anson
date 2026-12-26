@@ -139,3 +139,33 @@ describe('tierColumnChanges', () => {
     }
   });
 });
+
+describe('applyCapabilities testedAt (P3-31)', () => {
+  const at = new Date('2026-12-25T10:00:00.000Z');
+
+  it('stores the time of a test that learned something, and counts only learned fields', () => {
+    const result = applyCapabilities({}, { toolCallsReliable: true }, at);
+    expect(result.value).toEqual({ toolCallsReliable: true, testedAt: '2026-12-25T10:00:00.000Z' });
+    expect(result.changed).toBe(1);
+    expect(result.stamped).toBe(true);
+  });
+
+  it('replaces an older time, and says stamped only when the time differs', () => {
+    const stored = { streaming: 'sse', testedAt: '2026-12-24T10:00:00.000Z' };
+    const later = applyCapabilities(stored, { streaming: 'sse' }, at);
+    expect(later).toMatchObject({ changed: 0, stamped: true });
+    expect(later.value.testedAt).toBe('2026-12-25T10:00:00.000Z');
+    const same = applyCapabilities(later.value, { streaming: 'sse' }, at);
+    expect(same).toMatchObject({ changed: 0, stamped: false });
+  });
+
+  it('leaves the stored time alone when the test learned nothing or no time is given', () => {
+    const stored = { testedAt: '2026-12-24T10:00:00.000Z' };
+    expect(applyCapabilities(stored, {}, at)).toEqual({
+      value: stored,
+      changed: 0,
+      stamped: false,
+    });
+    expect(applyCapabilities({}, { streaming: 'sse' }).value).toEqual({ streaming: 'sse' });
+  });
+});

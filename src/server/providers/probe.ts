@@ -30,12 +30,7 @@ export const PROBE_STEPS = [100, 75, 50, 25] as const;
 export type ProbeStep = (typeof PROBE_STEPS)[number];
 /** Most tokens one probe sends, whatever the setting (a 10,000,000-token window is probed at this size). */
 export const MAX_PROBE_TOKENS = 2_000_000;
-/**
- * Shown next to the "Probe context size" button (P3-11, P3-31; design 9.7): the probe really sends
- * a prompt as long as the setting.
- */
-export const PROBE_COST_WARNING =
-  'The context probe sends a prompt as long as the whole context_window setting (up to four, if the server cuts the first), so on a paid provider it uses that many input tokens.';
+export { PROBE_COST_WARNING } from '../../shared/providers.js';
 /** The word the prompt repeats: about one token each in common tokenizers. */
 export const PROBE_WORD = ' the';
 /** Longest the whole probe may take unless the caller says otherwise (it is one slow call per size). */

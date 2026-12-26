@@ -60,6 +60,13 @@ export const DEFAULT_TIER_MAX_OUTPUT_TOKENS: Readonly<Record<TierName, number>> 
 
 export const DEFAULT_CONTEXT_WINDOW = 32_768;
 
+/**
+ * Shown next to the "Probe context size" button (P3-11, P3-31; design 9.7): the probe really sends
+ * a prompt as long as the setting.
+ */
+export const PROBE_COST_WARNING =
+  'The context probe sends a prompt as long as the whole context_window setting (up to four, if the server cuts the first), so on a paid provider it uses that many input tokens.';
+
 /** Bounds that mirror the CHECK constraints of migration 0005 (the schema is the backstop). */
 export const PROVIDER_LIMITS = {
   nameMax: 100,

@@ -100,6 +100,7 @@ function processOutput(): string {
 let nameCounter = 0;
 const nextName = (): string => `Provider ${(nameCounter += 1)}`;
 
+const anyString = expect.any(String) as unknown as string;
 const get = (s: Session | undefined, url: string): Promise<Res> => call(app, s, 'GET', url);
 const post = (s: Session | undefined, url: string, body?: unknown): Promise<Res> =>
   call(app, s, 'POST', url, body);
@@ -1200,7 +1201,11 @@ describe('Test connection of a provider (REQ-PROV-04, design 9.7)', () => {
     const expected = { toolCallsReliable: true, jsonSchemaMode: 'native', streaming: 'sse' };
     expect(body.report.capabilities).toEqual(expected);
     const row = await providerRow(provider.id);
-    expect(row.capabilities).toEqual(expected);
+    // The time of the test is stored with what it learned (P3-31: "last tested").
+    expect(row.capabilities).toEqual({ ...expected, testedAt: anyString });
+    const stored = row.capabilities as Record<string, unknown>;
+    const firstTestedAt = String(stored.testedAt);
+    expect(new Date(firstTestedAt).toISOString()).toBe(firstTestedAt);
     // A test result is not a settings change: updated_at stays.
     expect((row.updated_at as Date).toISOString()).toBe(provider.updatedAt);
     const rows = await auditSince(mark);
@@ -1209,8 +1214,24 @@ describe('Test connection of a provider (REQ-PROV-04, design 9.7)', () => {
     ]);
     // 1 plain + 3 trials of 2 calls + 1 schema + 1 stream.
     expect(fake.requests).toHaveLength(9);
+    // Age the stored time, so a repeat that learns the same values must still move it.
+    await db.owner.query(
+      `update model_providers set capabilities = jsonb_set(capabilities, '{testedAt}', '"2020-01-01T00:00:00.000Z"') where id = $1`,
+      [provider.id],
+    );
     await post(admin, `/api/admin/providers/${provider.id}/test`, { model: 'fake-model' });
     expect(await auditSince(mark)).toHaveLength(1);
+    // The repeat moved only the time: no new audit row, a later (or equal) testedAt, and the list shows it.
+    const again = String(
+      ((await providerRow(provider.id)).capabilities as Record<string, unknown>).testedAt,
+    );
+    expect(again).not.toBe('2020-01-01T00:00:00.000Z');
+    expect(Date.parse(again)).toBeGreaterThanOrEqual(Date.parse(firstTestedAt));
+    const listed = await get(admin, '/api/admin/providers');
+    const view = listed
+      .json<{ providers: Array<{ id: string; capabilities: Record<string, unknown> }> }>()
+      .providers.find((p) => p.id === provider.id);
+    expect(view?.capabilities.testedAt).toBe(again);
   });
 
   it('absent fields keep their old values', async () => {
@@ -1226,6 +1247,7 @@ describe('Test connection of a provider (REQ-PROV-04, design 9.7)', () => {
       custom: 7,
       toolCallsReliable: true,
       jsonSchemaMode: 'native',
+      testedAt: anyString,
     });
   });
 
@@ -1429,6 +1451,7 @@ describe('Test connection of the tiers', () => {
       toolCallsReliable: true,
       jsonSchemaMode: 'native',
       streaming: 'sse',
+      testedAt: anyString,
     });
     const rows = await auditSince(mark);
     expect(rows.filter((r) => r.action === 'tier.updated')).toHaveLength(3);
@@ -1483,6 +1506,7 @@ describe('Test connection of the tiers', () => {
       toolCallsReliable: false,
       jsonSchemaMode: 'prompt_only',
       streaming: 'sse',
+      testedAt: anyString,
     });
     // The schema mode is exact per tier.
     expect((await tierRow('triage')).json_schema_mode).toBe('native');

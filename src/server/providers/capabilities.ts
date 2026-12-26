@@ -49,24 +49,39 @@ export function mergeCapabilities(reports: readonly ProviderCapabilities[]): Pro
 
 export const CAPABILITY_KEYS = ['toolCallsReliable', 'jsonSchemaMode', 'streaming'] as const;
 
+/** The key of `model_providers.capabilities` that holds when the stored fields were last learned. */
+export const CAPABILITY_TESTED_AT_KEY = 'testedAt';
+
 /**
  * The stored capabilities with `learned` laid over them: a field the test did not learn keeps its
  * old value, and keys the app does not know are kept as they are. `changed` counts the fields whose
- * value differs from before (what the audit row records).
+ * value differs from before (what the audit row records). When the test learned at least one field
+ * and `testedAt` is given, the time is stored under `testedAt` (an ISO string) so the settings page
+ * can say when the capabilities were last tested (P3-31); `stamped` says the stored value differs
+ * from before only by that time. A later test replaces the time together with the fields it learned.
  */
 export function applyCapabilities(
   stored: Readonly<Record<string, unknown>>,
   learned: ProviderCapabilities,
-): { value: Record<string, unknown>; changed: number } {
+  testedAt?: Date,
+): { value: Record<string, unknown>; changed: number; stamped: boolean } {
   const value: Record<string, unknown> = { ...stored };
   let changed = 0;
+  let learnedAny = false;
   for (const key of CAPABILITY_KEYS) {
     const next = learned[key];
     if (next === undefined) continue;
+    learnedAny = true;
     if (value[key] !== next) changed += 1;
     value[key] = next;
   }
-  return { value, changed };
+  let stamped = false;
+  if (learnedAny && testedAt !== undefined) {
+    const iso = testedAt.toISOString();
+    stamped = value[CAPABILITY_TESTED_AT_KEY] !== iso;
+    value[CAPABILITY_TESTED_AT_KEY] = iso;
+  }
+  return { value, changed, stamped };
 }
 
 /** The tier columns a report may change. */

@@ -215,6 +215,37 @@ describe('board invites', () => {
     expect(document.body.textContent).not.toContain('SECRET');
   });
 
+  it('keeps Create invite link focusable (aria-disabled, not disabled) while the request runs', async () => {
+    const user = userEvent.setup();
+    let release: (r: Response) => void = () => undefined;
+    const kit = makeKit();
+    renderSettings(kit, MEMBERS);
+    const create = await screen.findByRole('button', { name: 'Create invite link' });
+    const realFetch = globalThis.fetch;
+    let creates = 0;
+    globalThis.fetch = ((url: string, init?: RequestInit) => {
+      if (url !== '/api/boards/ANS/invites' || init?.method !== 'POST') {
+        return realFetch(url, init);
+      }
+      creates += 1;
+      return new Promise<Response>((resolve) => {
+        release = resolve;
+      });
+    }) as typeof fetch;
+    await user.click(create);
+    await waitFor(() => expect(create).toHaveAttribute('aria-disabled', 'true'));
+    expect(create).not.toBeDisabled();
+    expect(create).toHaveFocus();
+    // A second click while busy does nothing.
+    await user.click(create);
+    expect(creates).toBe(1);
+    release(
+      await realFetch('/api/boards/ANS/invites', { method: 'POST', body: '{"role":"member"}' }),
+    );
+    await screen.findByRole('dialog', { name: 'Invite link for a Member' });
+    expect(create).not.toHaveAttribute('aria-disabled');
+  });
+
   it('lists invites made earlier, with who made them', async () => {
     const kit = makeKit({ invites: [invite('i1', 'member'), invite('i2', 'viewer')] });
     renderSettings(kit, MEMBERS);
