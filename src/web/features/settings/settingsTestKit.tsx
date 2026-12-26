@@ -102,6 +102,8 @@ export interface Kit {
   posts: Post[];
   /** Answers a command or invite request instead of the built-in behaviour. */
   override?: ((post: Post) => Response | undefined) | undefined;
+  /** Answers a GET before the built-in routes (extra tabs add their own reads). */
+  get?: ((url: string) => Response | undefined) | undefined;
   role: 'owner' | 'member' | 'viewer';
   admin: boolean;
   /** Makes the members list answer 500. */
@@ -262,6 +264,10 @@ export function installKit(kit: Kit): void {
           user: { id: ID.me, role: kit.admin ? 'admin' : 'user', displayName: 'Me' },
         }),
       );
+    }
+    if (method === 'GET') {
+      const extra = kit.get?.(url);
+      if (extra) return Promise.resolve(extra);
     }
     if (method === 'GET' && url === '/api/boards/ANS') {
       return Promise.resolve(

@@ -1,6 +1,7 @@
 import type { AutonomyLevel } from '../../shared/autonomy.js';
 import { editFraction } from '../../shared/editRatio.js';
 import type { DraftFields, EditFraction } from '../../shared/editRatio.js';
+import type { Queryable } from '../commands/context.js';
 import type { Tx } from '../db/tx.js';
 import {
   loadAutonomyState,
@@ -246,5 +247,52 @@ export async function evaluateWarmup(tx: Tx, check: WarmupCheck): Promise<Warmup
       actor: announcer(proposal, makeAuto ? REASON_AUTO : REASON_FLAG_ONLY),
       events: [event],
     },
+  };
+}
+
+/** What the Autonomy tab shows about drafting warm-up (REQ-DRAFT-07, design 5.2). */
+export interface WarmupProgress {
+  /** Accepted story drafts so far (all of them, not only the latest 20). */
+  acceptedDrafts: number;
+  /** Median edit ratio of the latest 20 accepted drafts; null while there are fewer than 20. */
+  medianEditRatio: number | null;
+  /** Accepted drafts needed before the median counts. */
+  needed: number;
+  /** The median must be at most this. */
+  maxMedian: number;
+}
+
+/** The median of exact ratios as a number (a display value; the decision uses exact fractions). */
+export function medianRatio(ratios: readonly EditFraction[]): number | null {
+  if (ratios.length === 0) return null;
+  const values = ratios
+    .map((r) => (r.length === 0 ? 0 : r.distance / r.length))
+    .sort((a, b) => a - b);
+  const mid = values.length >> 1;
+  const hi = values[mid] as number;
+  return values.length % 2 === 1 ? hi : ((values[mid - 1] as number) + hi) / 2;
+}
+
+/** Reads the warm-up counts of a board (read only; the rule itself is `warmupClears`). */
+export async function warmupProgress(db: Queryable, boardId: string): Promise<WarmupProgress> {
+  const counted = await db.query<{ n: number }>(`SELECT count(*)::int AS n ${STORY_DRAFTS}`, [
+    boardId,
+  ]);
+  const acceptedDrafts = counted[0]?.n ?? 0;
+  let medianEditRatio: number | null = null;
+  if (acceptedDrafts >= WARMUP_MIN_ACCEPTED) {
+    const rows = await db.query<DraftRow>(
+      `SELECT input, final_input ${STORY_DRAFTS}
+        ORDER BY decided_at DESC, created_at DESC, id DESC
+        LIMIT $2`,
+      [boardId, WARMUP_MIN_ACCEPTED],
+    );
+    medianEditRatio = medianRatio(rows.map((r) => draftEditFraction(r.input, r.final_input)));
+  }
+  return {
+    acceptedDrafts,
+    medianEditRatio,
+    needed: WARMUP_MIN_ACCEPTED,
+    maxMedian: WARMUP_MAX_MEDIAN.numerator / WARMUP_MAX_MEDIAN.denominator,
   };
 }

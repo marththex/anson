@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-37 — Settings: Autonomy and Anson memory tabs
-- Last updated: 2026-12-26 (tasks done: 91/162)
+- Current task: P3-38 — E2E with the fake model: chat, proposals, autopilot undo, models settings, accessibility
+- Last updated: 2026-12-26 (tasks done: 92/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

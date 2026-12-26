@@ -3613,7 +3613,7 @@
       "verify": [
         "npm test -- src/web/features/settings/AutonomyTab"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P3-38",

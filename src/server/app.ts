@@ -24,6 +24,7 @@ import { registerMemoryRoutes } from './api/memory.js';
 import { registerProposalRoutes } from './api/proposals.js';
 import { registerSprintRoutes } from './api/sprints.js';
 import { registerSuggestionRoutes } from './api/suggestions.js';
+import { registerAutonomyRoute } from './api/autonomy.js';
 import { registerInviteRoutes } from './api/invites.js';
 import { registerResetRoutes } from './api/resets.js';
 import { registerSetupRoutes } from './api/setup.js';
@@ -207,6 +208,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     registerMemoryRoutes(app, deps.auth);
     registerProposalRoutes(app, deps.auth);
     registerSuggestionRoutes(app, deps.auth);
+    registerAutonomyRoute(app, deps.auth);
     registerSprintRoutes(app, deps.auth);
     registerEventRoutes(app, deps.auth);
     registerActivityRoutes(app, deps.auth);

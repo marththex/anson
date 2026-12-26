@@ -42,6 +42,16 @@ interface Effective {
   cause: 'level' | 'warmup';
 }
 
+/** The level stored for an action type: `ask` when there is no row (the resolver's default), and
+ * `ask` for a `remember` row that says `auto`. Warm-up is not applied (see `effectiveLevel`). */
+export function storedLevel(
+  actionType: AutonomyActionType,
+  settings: AutonomySettings,
+): AutonomyLevel {
+  const stored = settings[actionType] ?? 'ask';
+  return stored === 'auto' && actionType === 'remember' ? 'ask' : stored;
+}
+
 /**
  * The level one action type resolves to: the stored level (`ask` when there is no row), except
  * that `draft_story` is `ask` with cause `warmup` while warm-up runs and its row is not `never`,
@@ -52,12 +62,9 @@ export function effectiveLevel(
   board: AutonomyBoard,
   settings: AutonomySettings,
 ): Effective {
-  const stored = settings[actionType] ?? 'ask';
+  const stored = storedLevel(actionType, settings);
   if (stored !== 'never' && actionType === 'draft_story' && board.draftingWarmup) {
     return { actionType, level: 'ask', cause: 'warmup' };
-  }
-  if (stored === 'auto' && actionType === 'remember') {
-    return { actionType, level: 'ask', cause: 'level' };
   }
   return { actionType, level: stored, cause: 'level' };
 }

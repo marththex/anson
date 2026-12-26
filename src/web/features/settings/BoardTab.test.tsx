@@ -20,14 +20,14 @@ const posted = (kit: Kit, name: string): Array<Record<string, unknown>> =>
   kit.posts.filter((p) => p.name === name).map((p) => p.body);
 
 describe('Board settings tabs', () => {
-  it('shows Board and Members to everyone, Account always, Users to Admins only', async () => {
+  it('shows Board, Members, Autonomy and Anson memory to a Member, Account always, Users to Admins only', async () => {
     renderSettings(makeKit({ role: 'member' }));
     const nav = await screen.findByRole('navigation', { name: 'Settings sections' });
     expect(
       within(nav)
         .getAllByRole('link')
         .map((l) => l.textContent),
-    ).toEqual(['Board', 'Members', 'Account']);
+    ).toEqual(['Board', 'Members', 'Autonomy', 'Anson memory', 'Account']);
     expect(within(nav).getByRole('link', { name: 'Account' })).toHaveAttribute(
       'href',
       '/settings/account',
