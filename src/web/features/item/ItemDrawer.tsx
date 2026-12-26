@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ApiQueryError, getJson } from '../../api/query.js';
 import { useBoard } from '../../app/boardContext.js';
+import { AnsonMarker } from '../anson/AnsonMarker.js';
 import { LiveRegions } from '../../components/Announcer.js';
 import { queryKeys } from '../live/queryKeys.js';
 import { useMounted } from '../backlog/useMounted.js';
@@ -197,6 +198,12 @@ function ItemBody({
           </span>
         ) : null}
         {item.archived ? <strong>Archived</strong> : null}
+        <AnsonMarker
+          boardKey={boardKey}
+          itemKey={item.key}
+          mark={item.ansonMark}
+          canAct={!viewer}
+        />
       </p>
       <p role="status" className="notice-info">
         {notice && notice.kind === 'info' ? notice.text : ''}

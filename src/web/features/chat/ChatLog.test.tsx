@@ -34,6 +34,36 @@ const baseLive: LiveRun = {
   phase: 'running',
 };
 
+describe('ChatLog hash link (Anson marker)', () => {
+  const entries: ChatEntry[] = [
+    { kind: 'user', id: 'm1', text: 'First' },
+    { kind: 'user', id: 'm2', text: 'Second' },
+  ];
+  const at = (hash: string, list: ChatEntry[]) => (
+    <MemoryRouter initialEntries={[`/b/OPS${hash}`]}>
+      <ChatLog entries={list} />
+    </MemoryRouter>
+  );
+
+  it('gives each message an id and scrolls to the hashed one once, not on later entries', () => {
+    const scroll = jest.fn();
+    Element.prototype.scrollIntoView = scroll;
+    const view = render(at('#message-m1', entries));
+    expect(document.getElementById('message-m1')).not.toBeNull();
+    expect(scroll).toHaveBeenCalledTimes(1);
+    view.rerender(at('#message-m1', [...entries, { kind: 'user', id: 'm3', text: 'Third' }]));
+    expect(scroll).toHaveBeenCalledTimes(1);
+  });
+
+  it('does nothing visible when the message is not in the loaded thread', () => {
+    const scroll = jest.fn();
+    Element.prototype.scrollIntoView = scroll;
+    render(at('#message-other', entries));
+    expect(scroll).not.toHaveBeenCalled();
+    expect(screen.getByText('Second')).toBeInTheDocument();
+  });
+});
+
 describe('ChatLog', () => {
   it('is a log that does not announce streamed text by itself', () => {
     show([{ kind: 'user', id: 'u1', text: 'Hi' }]);

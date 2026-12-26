@@ -239,6 +239,50 @@ describe('board page', () => {
     expect(within(card).queryByText('c')).not.toBeInTheDocument();
   });
 
+  it('shows the Anson marker on a card, with Undo for a member and none for a viewer', async () => {
+    const mark = {
+      eventId: 9,
+      kind: 'created' as const,
+      reason: 'Captured from the chat',
+      trigger: { type: 'request', ref: 'm1' },
+      occurredAt: '2027-01-02T09:00:00.000Z',
+      undone: false,
+      superseded: false,
+      undoable: true,
+    };
+    install({ items: [item(1, 'c1', { ansonMark: mark }), item(2, 'c1')] });
+    const view = renderBoard();
+    const card = (await screen.findByRole('link', { name: /ANS-1/ })).closest('li') as HTMLElement;
+    const marker = within(card).getByRole('button', { name: 'Created by Anson' });
+    expect(marker).toHaveClass('anson-marker');
+    const other = screen.getByRole('link', { name: /ANS-2/ }).closest('li') as HTMLElement;
+    expect(within(other).queryByRole('button', { name: /by Anson/ })).not.toBeInTheDocument();
+    await userEvent.click(marker);
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+    expect(screen.getByText(/Captured from the chat/)).toBeInTheDocument();
+    // Opening it neither opens the drawer nor moves the card.
+    expect(screen.queryByRole('dialog', { name: /ANS-1/ })).not.toBeInTheDocument();
+    view.unmount();
+  });
+
+  it('shows no Undo in the marker popover to a viewer', async () => {
+    const mark = {
+      eventId: 9,
+      kind: 'created' as const,
+      reason: 'Captured from the chat',
+      trigger: { type: 'request', ref: 'm1' },
+      occurredAt: '2027-01-02T09:00:00.000Z',
+      undone: false,
+      superseded: false,
+      undoable: true,
+    };
+    install({ role: 'viewer', items: [item(1, 'c1', { ansonMark: mark })] });
+    renderBoard();
+    await userEvent.click(await screen.findByRole('button', { name: 'Created by Anson' }));
+    expect(screen.getByText(/Captured from the chat/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+  });
+
   it('moves a card with the Move to menu by keyboard and sends the version', async () => {
     const { posts } = install({
       listAfterMove: [item(1, 'c2', { version: 2 }), item(2, 'c2'), item(3, 'c2'), item(4, 'c3')],

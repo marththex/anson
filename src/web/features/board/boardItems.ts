@@ -1,4 +1,5 @@
 import type { BoardColumn } from '../../app/boardContext.js';
+import type { AnsonMarkView } from '../anson/AnsonMarker.js';
 import { queryKeys } from '../live/queryKeys.js';
 
 /** The fields of an item in `GET /api/boards/:key/items` that the board page reads. */
@@ -17,6 +18,8 @@ export interface BoardItem {
   blocked: boolean;
   blockedReason: string | null;
   version: number;
+  /** The Anson marker's data (the items API sends it; null when Anson never touched the item). */
+  ansonMark?: AnsonMarkView | null;
   [field: string]: unknown;
 }
 

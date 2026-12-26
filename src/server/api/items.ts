@@ -114,6 +114,7 @@ export function registerItemRoutes(app: FastifyInstance, auth: AuthService): voi
         archived,
       },
       { limit: q.limit, ...(after && { after }) },
+      { role: board.role },
     );
     return {
       items: result.items,
@@ -147,7 +148,7 @@ export function registerItemRoutes(app: FastifyInstance, auth: AuthService): voi
     if (board === undefined) return reply;
     const item = await itemOf(request, reply, board.id, board.key);
     if (item === undefined) return reply;
-    const detail = await getItemDetail(db, board.id, item.key);
+    const detail = await getItemDetail(db, board.id, item.key, { role: board.role });
     if (detail === undefined) return sendCommandError(request, reply, notFound('Item'));
     return { item: detail };
   });

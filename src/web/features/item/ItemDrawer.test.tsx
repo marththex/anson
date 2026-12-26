@@ -587,6 +587,45 @@ describe('history', () => {
   });
 });
 
+describe('Anson marker in the drawer', () => {
+  const mark = {
+    eventId: 9,
+    kind: 'created',
+    reason: 'Captured from the chat',
+    trigger: { type: 'request', ref: 'm1' },
+    occurredAt: '2027-01-02T09:00:00.000Z',
+    undone: false,
+    superseded: false,
+    undoable: true,
+  };
+
+  it('shows the marker, and Escape closes only its popover, not the drawer', async () => {
+    const world = newWorld();
+    world.item.ansonMark = mark;
+    install(world);
+    renderDrawer();
+    await drawer();
+    const marker = await screen.findByRole('button', { name: 'Created by Anson' });
+    await userEvent.click(marker);
+    expect(screen.getByText(/Captured from the chat/)).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Created by Anson' })).not.toBeInTheDocument();
+    expect(marker).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Created by Anson' })).toBeInTheDocument();
+  });
+
+  it('offers no Undo to a viewer', async () => {
+    const world = newWorld();
+    world.role = 'viewer';
+    world.item.ansonMark = mark;
+    install(world);
+    renderDrawer();
+    await drawer();
+    await userEvent.click(await screen.findByRole('button', { name: 'Created by Anson' }));
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+  });
+});
+
 describe('canUndo', () => {
   const base = (id: number, extra: Partial<HistoryEvent> = {}): HistoryEvent => event(id, extra);
 

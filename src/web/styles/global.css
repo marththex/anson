@@ -306,8 +306,55 @@ main:focus {
   font-weight: bold;
 }
 
-.anson-marker {
+.anson-assignee {
   font-weight: bold;
+}
+
+.anson-marker-wrap {
+  display: inline-block;
+}
+
+.anson-marker {
+  font-size: 0.8125rem;
+  font-weight: bold;
+  padding: 0 0.375rem;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.anson-marker:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.anson-marker-undone {
+  border-style: dashed;
+  color: var(--muted);
+  border-color: var(--muted);
+}
+
+.anson-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(20rem, calc(100vw - 1rem));
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.25);
+}
+
+.anson-popover p {
+  margin: 0 0 0.5rem;
+}
+
+.anson-popover:focus-visible {
+  outline: 2px solid var(--focus);
 }
 
 .notice-error {

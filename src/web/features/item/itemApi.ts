@@ -4,6 +4,7 @@ import { api } from '../../api/client.js';
 import { err, ok } from '../../../shared/index.js';
 import type { CommandError, Result } from '../../../shared/index.js';
 import { queryKeys } from '../live/queryKeys.js';
+import type { AnsonMarkView } from '../anson/AnsonMarker.js';
 import { useMounted } from '../backlog/useMounted.js';
 
 export interface ItemRefView {
@@ -50,6 +51,7 @@ export interface ItemDetail {
   blockedReason: string | null;
   archived: boolean;
   version: number;
+  ansonMark?: AnsonMarkView | null;
   childCount: number;
   criteria: { done: number; total: number; items: { id: string; text: string; done: boolean }[] };
   sprint: { id: string; number: number; name: string; state: string } | null;

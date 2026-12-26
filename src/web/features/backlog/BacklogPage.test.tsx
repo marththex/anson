@@ -453,6 +453,38 @@ describe('backlog page', () => {
     expect(posts[0]?.body).toEqual({ input: { type: 'story', title: 'Write docs' } });
   });
 
+  it('shows the Anson marker on a Backlog row with its reason and Undo', async () => {
+    install({
+      lists: {
+        none: [
+          item(4, null, {
+            ansonMark: {
+              eventId: 9,
+              kind: 'changed' as const,
+              reason: 'Split from the epic',
+              trigger: { type: 'request', ref: 'm1' },
+              occurredAt: '2027-01-02T09:00:00.000Z',
+              undone: false,
+              superseded: false,
+              undoable: true,
+            },
+          }),
+          item(5, null),
+        ],
+      },
+    });
+    renderBacklog();
+    const backlog = await screen.findByRole('region', { name: 'Backlog' });
+    const row = (await within(backlog).findByRole('link', { name: /ANS-4/ })).closest(
+      'li',
+    ) as HTMLElement;
+    await userEvent.click(within(row).getByRole('button', { name: 'Changed by Anson' }));
+    expect(screen.getByText(/Split from the epic/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+    const quiet = within(backlog).getByRole('link', { name: /ANS-5/ }).closest('li') as HTMLElement;
+    expect(within(quiet).queryByRole('button', { name: /by Anson/ })).not.toBeInTheDocument();
+  });
+
   it('shows no editing controls to a viewer', async () => {
     install({ role: 'viewer' });
     renderBacklog();

@@ -69,6 +69,92 @@ const ITEM_FROM = `
   LEFT JOIN items p ON p.board_id = i.board_id AND p.id = i.parent_id
   LEFT JOIN users au ON au.id = i.assignee_id`;
 
+/** The Anson marker's columns (P3-36): the item's `last_anson_event_id` event, joined once (alias
+ * `ae`, never per row), with the undo state the server's own `undo.event` rules use. `superseded`:
+ * a later state change of the item (an `item.*` event: edits, moves, ranks, archive, undo; not a
+ * comment) by someone other than Anson; `superseded_person` when one of them is a person's. */
+const MARK_COLUMNS = `,
+  ae.id::text AS mark_id, ae.type AS mark_type, ae.reason AS mark_reason,
+  ae.trigger_type AS mark_trigger_type, ae.trigger_ref AS mark_trigger_ref,
+  ae.occurred_at AS mark_at, ae.undoable AS mark_undoable,
+  ${undoneSql('ae')} AS mark_undone,
+  EXISTS (SELECT 1 FROM events le
+           WHERE le.board_id = i.board_id AND le.item_id = i.id AND le.id > ae.id
+             AND le.type LIKE 'item.%' AND le.actor_type <> 'anson') AS mark_superseded,
+  EXISTS (SELECT 1 FROM events le
+           WHERE le.board_id = i.board_id AND le.item_id = i.id AND le.id > ae.id
+             AND le.type LIKE 'item.%' AND le.actor_type = 'user') AS mark_superseded_person`;
+
+const MARK_JOIN = `
+  LEFT JOIN events ae ON ae.board_id = i.board_id AND ae.id = i.last_anson_event_id`;
+
+interface MarkRow {
+  mark_id: string | null;
+  mark_type: string | null;
+  mark_reason: string | null;
+  mark_trigger_type: string | null;
+  mark_trigger_ref: string | null;
+  mark_at: Date | null;
+  mark_undoable: boolean | null;
+  mark_undone: boolean | null;
+  mark_superseded: boolean | null;
+  mark_superseded_person: boolean | null;
+}
+
+/** What the Anson marker shows (REQ-CHAT-08): the item's last Anson event. */
+export interface AnsonMark {
+  eventId: number;
+  kind: 'created' | 'changed';
+  /** Anson's one-line reason; null when it quotes a note this reader may not read. */
+  reason: string | null;
+  trigger: { type: string; ref: string | null } | null;
+  occurredAt: string;
+  /** A later undo reversed the change: the item no longer shows Anson's state. */
+  undone: boolean;
+  /** The item's state changed after Anson's change (by a person or the system). */
+  superseded: boolean;
+  /** At least one of those later changes was made by a person. */
+  supersededByPerson: boolean;
+  /** The event may be undone now (a member still has to be the reader): undoable, not undone, not
+   * superseded. `undo.event` stays the authority and may still refuse. */
+  undoable: boolean;
+}
+
+/** Who reads the marker, so a reason that quotes a note is left out for a reader of no memory. */
+export interface MarkReader {
+  role: BoardRoleName;
+}
+
+function mapMark(r: MarkRow, quotable: readonly string[]): AnsonMark | null {
+  if (r.mark_id === null || r.mark_at === null) return null;
+  const undone = r.mark_undone === true;
+  const superseded = r.mark_superseded === true;
+  return {
+    eventId: Number(r.mark_id),
+    kind: r.mark_type === 'item.created' ? 'created' : 'changed',
+    reason: reasonQuotesNote(r.mark_reason, quotable) ? null : r.mark_reason,
+    trigger:
+      r.mark_trigger_type === null ? null : { type: r.mark_trigger_type, ref: r.mark_trigger_ref },
+    occurredAt: r.mark_at.toISOString(),
+    undone,
+    superseded,
+    supersededByPerson: superseded && r.mark_superseded_person === true,
+    undoable: r.mark_undoable === true && !undone && !superseded,
+  };
+}
+
+async function marksOf(
+  db: Queryable,
+  board: { id: string },
+  reader: MarkReader,
+  rows: readonly MarkRow[],
+): Promise<(AnsonMark | null)[]> {
+  const quotable = rows.some((r) => r.mark_reason !== null)
+    ? await loadQuotableNotes(db, { id: board.id, role: reader.role })
+    : [];
+  return rows.map((r) => mapMark(r, quotable));
+}
+
 interface ItemRow {
   id: string;
   key: string;
@@ -127,6 +213,8 @@ export interface ItemSummary {
   createdAt: string;
   updatedAt: string;
   version: number;
+  /** Set only where a reader asked for it (the items API): the Anson marker's data. */
+  ansonMark?: AnsonMark | null;
 }
 
 function mapItem(r: ItemRow): ItemSummary {
@@ -212,6 +300,7 @@ export async function listItems(
   board: { id: string },
   filters: ItemFilters,
   page: { limit: number; after?: ItemCursor },
+  marks?: MarkReader,
 ): Promise<{ items: ItemSummary[]; next: ItemCursor | null }> {
   const params: unknown[] = [board.id];
   const bind = (value: unknown): string => `$${params.push(value)}`;
@@ -275,9 +364,9 @@ export async function listItems(
     );
   }
   const limit = bind(page.limit + 1);
-  const rows = await db.query<ItemRow & { sort_bucket: number; sort_ord: string }>(
-    `SELECT ${ITEM_COLUMNS}, ${bucket} AS sort_bucket, ${ord} AS sort_ord
-       FROM ${ITEM_FROM}
+  const rows = await db.query<ItemRow & MarkRow & { sort_bucket: number; sort_ord: string }>(
+    `SELECT ${ITEM_COLUMNS}${marks ? MARK_COLUMNS : ''}, ${bucket} AS sort_bucket, ${ord} AS sort_ord
+       FROM ${ITEM_FROM}${marks ? MARK_JOIN : ''}
       WHERE ${where.join(' AND ')}
       ORDER BY sort_bucket, sort_ord, i.id
       LIMIT ${limit}`,
@@ -286,8 +375,12 @@ export async function listItems(
   const more = rows.length > page.limit;
   const shown = more ? rows.slice(0, page.limit) : rows;
   const last = shown.at(-1);
+  const found = marks ? await marksOf(db, board, marks, shown) : undefined;
   return {
-    items: shown.map(mapItem),
+    items: shown.map((r, n) => {
+      const item = mapItem(r);
+      return found === undefined ? item : { ...item, ansonMark: found[n] ?? null };
+    }),
     next: more && last !== undefined ? { b: last.sort_bucket, o: last.sort_ord, i: last.id } : null,
   };
 }
@@ -394,25 +487,27 @@ export async function getItemDetail(
   db: Queryable,
   boardId: string,
   key: string,
+  marks?: MarkReader,
 ): Promise<ItemDetail | undefined> {
   const rows = await db.query<
-    ItemRow & {
-      description: string;
-      criteria: unknown;
-      created_by: string | null;
-      created_by_name: string | null;
-      sprint_number: number | null;
-      sprint_name: string | null;
-      sprint_state: string | null;
-      child_count: number;
-    }
+    ItemRow &
+      MarkRow & {
+        description: string;
+        criteria: unknown;
+        created_by: string | null;
+        created_by_name: string | null;
+        sprint_number: number | null;
+        sprint_name: string | null;
+        sprint_state: string | null;
+        child_count: number;
+      }
   >(
     `SELECT ${ITEM_COLUMNS}, i.description, i.criteria, cb.id::text AS created_by,
             cb.display_name AS created_by_name, sp.number AS sprint_number, sp.name AS sprint_name,
             sp.state AS sprint_state,
             (SELECT count(*)::int FROM items ch WHERE ch.board_id = i.board_id AND ch.parent_id = i.id)
-              AS child_count
-       FROM ${ITEM_FROM}
+              AS child_count${marks ? MARK_COLUMNS : ''}
+       FROM ${ITEM_FROM}${marks ? MARK_JOIN : ''}
        LEFT JOIN users cb ON cb.id = i.created_by
       WHERE i.board_id = $1 AND i.key = $2`,
     [boardId, key],
@@ -465,6 +560,9 @@ export async function getItemDetail(
   const blocked = isBlocked(row.blocked_reason, blockers);
 
   const summary = mapItem({ ...row, blocked });
+  if (marks) {
+    summary.ansonMark = (await marksOf(db, { id: boardId }, marks, [row]))[0] ?? null;
+  }
   const criteriaItems = z
     .array(z.strictObject({ id: z.string(), text: z.string(), done: z.boolean() }))
     .catch([])

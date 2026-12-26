@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { BoardItem } from '../board/boardItems.js';
+import { AnsonMarker } from '../anson/AnsonMarker.js';
 import { useItemLink } from '../item/ItemRoute.js';
 import { RankMenu } from './RankMenu.js';
 import type { RankAction } from './backlogItems.js';
@@ -74,7 +75,13 @@ export function BacklogRow({
           <span>{item.points === null ? 'No points' : `${item.points} pts`}</span>
           <span>{item.priority}</span>
           <span>{assignee ? assignee.displayName : 'Unassigned'}</span>
-          {assignee?.kind === 'anson' ? <span className="anson-marker">Anson</span> : null}
+          {assignee?.kind === 'anson' ? <span className="anson-assignee">Anson</span> : null}
+          <AnsonMarker
+            boardKey={boardKey}
+            itemKey={item.key}
+            mark={item.ansonMark}
+            canAct={canEdit}
+          />
           {item.labels.slice(0, 2).map((label) => (
             <span key={label} className="card-label">
               {label}

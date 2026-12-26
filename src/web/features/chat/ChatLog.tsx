@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import { Markdown } from '../../components/Markdown.js';
 import type { ChatEntry } from './chatEntries.js';
 
@@ -126,6 +126,21 @@ export function ChatLog({
     if (element !== null && follow.current) element.scrollTop = element.scrollHeight;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stamp]);
+  // A link to one message (`#message-ID`, from the Anson marker) brings it into view.
+  const { hash } = useLocation();
+  // Once per hash, when the message first appears; a message that is not in this thread (another
+  // member's, or older than the loaded page) is simply not found and the log follows as usual.
+  const scrolledTo = useRef('');
+  const found = hash.startsWith('#message-') && entries.some((e) => `#message-${e.id}` === hash);
+  useEffect(() => {
+    if (!found) return;
+    if (scrolledTo.current === hash) return;
+    const target = document.getElementById(hash.slice(1));
+    if (target === null || !box.current?.contains(target)) return;
+    scrolledTo.current = hash;
+    follow.current = false;
+    target.scrollIntoView?.({ block: 'center' });
+  }, [hash, found]);
   return (
     <div
       ref={box}
@@ -144,7 +159,7 @@ export function ChatLog({
       {entries.length === 0 ? <div className="chat-empty">{empty}</div> : null}
       <ul>
         {entries.map((entry) => (
-          <li key={entry.id} className={`chat-entry chat-${entry.kind}`}>
+          <li key={entry.id} id={`message-${entry.id}`} className={`chat-entry chat-${entry.kind}`}>
             <EntryBody entry={entry} />
           </li>
         ))}

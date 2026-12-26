@@ -98,7 +98,9 @@ function CommentRow({
     <li className="comment">
       <p className="comment-meta">
         <strong>{comment.author.displayName}</strong>
-        {comment.author.kind === 'anson' ? <span className="anson-marker">Anson</span> : null}{' '}
+        {comment.author.kind === 'anson' ? (
+          <span className="anson-assignee">Anson</span>
+        ) : null}{' '}
         <time dateTime={comment.createdAt}>{formatWhen(comment.createdAt)}</time>
         {comment.editedAt ? ' (edited)' : ''}
       </p>

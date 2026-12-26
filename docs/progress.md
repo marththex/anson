@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-36 — Anson marker with reason popover and undo
-- Last updated: 2026-12-26 (tasks done: 90/162)
+- Current task: P3-37 — Settings: Autonomy and Anson memory tabs
+- Last updated: 2026-12-26 (tasks done: 91/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 
