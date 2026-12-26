@@ -1,7 +1,8 @@
+import type { ReactNode } from 'react';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { fakeResponse } from '../api/fakeResponse.js';
 import { createQueryClient } from '../api/query.js';
 import { AuthProvider } from '../app/auth.js';
@@ -126,13 +127,32 @@ function handlers(w: World, extra: Record<string, Handler> = {}): Record<string,
   };
 }
 
+function LocationState(): ReactNode {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return (
+    <>
+      <p data-testid="loc-state">{JSON.stringify(location.state)}</p>
+      <button
+        type="button"
+        onClick={() =>
+          void navigate('/b/OPS', { state: { askAnson: { text: 'Queued later', id: 9 } } })
+        }
+      >
+        Ask later
+      </button>
+    </>
+  );
+}
+
 function mount(
   w: World,
   extra: Record<string, Handler> = {},
+  entry: string | { pathname: string; state: unknown } = '/b/OPS',
 ): { calls: Call[]; unmount: () => void } {
   const calls = stubFetch(handlers(w, extra));
   const view = render(
-    <MemoryRouter initialEntries={['/b/OPS']}>
+    <MemoryRouter initialEntries={[entry]}>
       <QueryClientProvider client={createQueryClient({ retry: false })}>
         <Announcer>
           <AuthProvider>
@@ -146,6 +166,7 @@ function mount(
                 }
               />
             </Routes>
+            <LocationState />
           </AuthProvider>
         </Announcer>
       </QueryClientProvider>
@@ -213,6 +234,60 @@ describe('Home: the right panel (REQ-UI-02)', () => {
     mount(world());
     const tabs = await screen.findAllByRole('tab');
     expect(tabs.map((t) => t.textContent)).toEqual(['Needs you', 'What Anson did']);
+  });
+});
+
+describe('Home: text from the ⌘K Ask Anson entry (REQ-CHAT-03#3)', () => {
+  it('sends the queued text once in the current thread and clears it from the location', async () => {
+    const w = world();
+    const run = chatRun(w);
+    const { calls } = mount(w, run.extra, {
+      pathname: '/b/OPS',
+      state: { askAnson: { text: 'What is blocked?', id: 1 } },
+    });
+    await waitFor(() => expect(sends(calls)).toHaveLength(1));
+    expect(sends(calls)[0]?.url).toBe(`${A}/conversations/c1/messages`);
+    expect(sends(calls)[0]?.body).toEqual({ text: 'What is blocked?', source: 'text' });
+    expect(screen.getByTestId('loc-state')).toHaveTextContent('null');
+    await feed(run.stream, 'done', { status: 'succeeded' });
+    expect(sends(calls)).toHaveLength(1);
+  });
+
+  it('clears the queued state even when the model status never arrives, and sends nothing', async () => {
+    const { calls } = mount(
+      world(),
+      { [`GET ${A}/prompts`]: () => new Promise<Response>(() => undefined) },
+      { pathname: '/b/OPS', state: { askAnson: { text: 'Later?', id: 3 } } },
+    );
+    await waitFor(() => expect(screen.getByTestId('loc-state')).toHaveTextContent('null'));
+    expect(sends(calls)).toHaveLength(0);
+  });
+
+  it('keeps a draft already typed in the composer', async () => {
+    const w = world();
+    const run = chatRun(w);
+    const { calls } = mount(w, run.extra);
+    await screen.findByText('You are on track.');
+    const user = userEvent.setup();
+    await user.type(input(), 'my unfinished thought');
+    await user.click(screen.getByRole('button', { name: 'Ask later' }));
+    await waitFor(() => expect(sends(calls)).toHaveLength(1));
+    expect(sends(calls)[0]?.body).toEqual({ text: 'Queued later', source: 'text' });
+    await waitFor(() => expect(input()).toHaveValue('my unfinished thought'));
+    await feed(run.stream, 'done', { status: 'succeeded' });
+  });
+
+  it('with no model connected sends nothing', async () => {
+    const { calls } = mount(
+      world({ modelConnected: false }),
+      {},
+      {
+        pathname: '/b/OPS',
+        state: { askAnson: { text: 'Hello?', id: 2 } },
+      },
+    );
+    await screen.findByText(/Anson is off/);
+    expect(sends(calls)).toHaveLength(0);
   });
 });
 

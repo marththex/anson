@@ -1027,3 +1027,74 @@ main:focus {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* ⌘K palette and its toast (design 16.4, P3-35). */
+.palette-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+}
+
+.palette-preview {
+  margin: 0.5rem 0;
+  color: var(--muted);
+}
+
+.palette-list {
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.palette-group {
+  padding: 0.5rem 0.25rem 0.25rem;
+  font-size: 0.8em;
+  font-weight: bold;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.palette-option {
+  padding: 0.375rem 0.5rem;
+  border-radius: 0.25rem;
+  cursor: pointer;
+}
+
+.palette-option[aria-selected='true'] {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.palette-option[aria-disabled='true'] {
+  color: var(--muted);
+  cursor: default;
+}
+
+.palette-hint {
+  color: var(--muted);
+  font-size: 0.85em;
+}
+
+.toast {
+  position: fixed;
+  inset-block-end: 1rem;
+  inset-inline-end: 1rem;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: 28rem;
+  padding: 0.5rem 0.75rem;
+  color: var(--text);
+  background: var(--bg);
+  border: 2px solid var(--border);
+  border-radius: 0.375rem;
+}
+
+.toast[data-kind='error'] {
+  border-color: currentColor;
+}
+
+.toast p {
+  margin: 0;
+}

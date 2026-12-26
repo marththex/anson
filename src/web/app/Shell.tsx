@@ -2,6 +2,8 @@ import { useEffect } from 'react';
 import { NavLink, useMatch } from 'react-router';
 import type { ReactNode } from 'react';
 import { AnsonStatus } from '../features/chat/AnsonStatus.js';
+import { CommandPalette } from '../features/palette/CommandPalette.js';
+import { OPEN_PALETTE_EVENT } from '../features/palette/events.js';
 import { useAuth } from './auth.js';
 import { BoardSwitcher } from './BoardSwitcher.js';
 import { clearLastBoard, hasOtherUsersBoard, readLastBoard } from './boards.js';
@@ -50,8 +52,7 @@ function SidebarAnsonStatus(): ReactNode {
   return <AnsonStatus boardKey={match?.params.key} />;
 }
 
-/** Opens the ⌘K palette. The palette (P3-35) listens for this event on `window`. */
-export const OPEN_PALETTE_EVENT = 'anson:open-palette';
+export { OPEN_PALETTE_EVENT };
 
 /** The top bar's middle (design 16.3): the sprint status line and the ⌘K box (a button that looks like an input). */
 function TopBarTools(): ReactNode {
@@ -100,6 +101,7 @@ export function Shell(): ReactNode {
       <header className="app-header">
         <strong>Anson</strong>
         {signedIn ? <TopBarTools /> : null}
+        {signedIn ? <CommandPalette /> : null}
         <SignOut />
       </header>
       <div className="app-body">

@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-35 — Command-K palette and direct command grammar (no model needed)
-- Last updated: 2026-12-26 (tasks done: 89/162)
+- Current task: P3-36 — Anson marker with reason popover and undo
+- Last updated: 2026-12-26 (tasks done: 90/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

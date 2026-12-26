@@ -3538,7 +3538,7 @@
       "verify": [
         "npm test -- src/shared/directCommands src/web/features/palette"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P3-36",

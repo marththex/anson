@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client.js';
 import { getJson } from '../../api/query.js';
@@ -7,6 +8,7 @@ import { useAnnouncer } from '../../components/Announcer.js';
 import { AnsonOffNotice, useAnsonPrompts } from '../anson/AnsonOff.js';
 import type { SuggestedPrompt } from '../anson/AnsonOff.js';
 import { queryKeys } from '../live/queryKeys.js';
+import { readAskAnson } from '../palette/events.js';
 import { useAnsonStatus } from './AnsonStatus.js';
 import { ChatComposer } from './ChatComposer.js';
 import { buildEntries } from './chatEntries.js';
@@ -126,6 +128,34 @@ export function ChatPane({ boardKey }: { boardKey: string }): ReactNode {
       opening.current = false;
     }
   };
+
+  // ⌘K "Ask Anson" leaves the text in the location state. Take it at once and clear the state (so
+  // Back or a reload never resends it), then send it when the threads and the model status are
+  // known and no run is going. A draft already in the composer is kept.
+  const location = useLocation();
+  const navigate = useNavigate();
+  const queued = readAskAnson(location.state);
+  const pendingAsk = useRef<{ text: string; id: number } | undefined>(undefined);
+  const handled = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (queued !== undefined && handled.current !== queued.id) {
+      pendingAsk.current = queued;
+      void navigate(location.pathname + location.search, { replace: true, state: null });
+    }
+    const take = pendingAsk.current;
+    if (take === undefined || list.isPending || promptsView === undefined || stream.running) return;
+    pendingAsk.current = undefined;
+    handled.current = take.id;
+    // With no model (the palette does not offer it then) the request is dropped.
+    if (off) return;
+    const keep = draft;
+    queueMicrotask(() => {
+      void sendText(take.text);
+      if (keep !== '') setDraft(keep);
+    });
+    // sendText closes over the latest render; the id guards make this run once per request.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queued?.id, list.isPending, promptsView, stream.running]);
 
   const chooseThread = (id: string): void => {
     detach();
