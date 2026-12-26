@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-41 — Ollama scenarios 1 and 2: Test connection and story draft
-- Last updated: 2026-12-26 (tasks done: 95/162)
+- Current task: P3-42 — Ollama scenarios 5 and 6: Autopilot change with undo, Supervised proposal
+- Last updated: 2026-12-26 (tasks done: 96/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 
@@ -20,6 +20,7 @@
 - Docker: Docker Desktop 29.10.1 (Compose v5.8.1), installed 2026-12-16. Not on Git Bash PATH in old shells; use PowerShell or `/c/Users/admin/AppData/Local/Programs/DockerDesktop/resources/bin/docker.exe` (add that folder to PATH).
 - Ollama: running at `http://localhost:11434/v1` with `qwen3:14b`, `qwen3.5:9b`, `qwen2.5vl:7b`, `nomic-embed-text`. No `gpt-oss:20b`.
 - Ollama e2e (P3-40 canary, 2026-12-25): model `qwen3:14b`, `context_window` 16384, `ANSON_E2E_REQUIRE_OLLAMA=1`: preflight probe passed (requested 15,892 tokens, server reported 15,919), `e2e/ollama/canary.spec.ts` passed (2.2 s spec, 17.7 s run).
+- Ollama e2e scenarios 1 and 2 (P3-41, 2026-12-25): model `qwen3:14b`, `context_window` 16384, `ANSON_E2E_REQUIRE_OLLAMA=1`. `test-connection.spec.ts` and `draft-story.spec.ts` passed on the first attempt, no retries, in all three green runs (run A 28.2 s for both specs: 5.6 s and 8.2 s; run B, the whole project with the canary, 31.1 s: canary 2.2 s, draft 8.2 s, test connection 6.1 s). An earlier run failed 3 times on spec bugs of mine (Stop button still visible while a tool-calling run continues; the tier test returns the report on all three tiers), fixed in the specs, not model flakiness. No model flakiness seen: tool call 3 of 3, JSON schema native, streaming sse. Draft: no clarifying question, 0 replies, 1 story created, 5 criteria, 27-character title, event reason non-empty, trigger `request`, Anson marker visible in the Backlog. Template check (P3-21 review A2): the model followed the instructions and treated the merged data block as data (it called the create tool on the first turn); no template problem observed. After the review fixes, the whole Ollama project (canary, test connection, draft story) passed in 36 s with no retries.
 - Git remote: `origin` → https://github.com/marththex/anson.git
 
 ## Phases
