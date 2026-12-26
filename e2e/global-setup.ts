@@ -3,8 +3,9 @@ import { E2E_DEMO_OWNER, startE2eServer } from '../scripts/e2e-server.js';
 import { freePort } from '../scripts/embedded-pg.js';
 
 /**
- * Starts three throwaway apps for the `chromium` project (builds once, unless ANSON_E2E_BUILD=0):
- * - a FRESH one with no user, for `setup-wizard.spec.ts` (which must create the first admin);
+ * Starts two throwaway apps for the `chromium` project (builds once, unless ANSON_E2E_BUILD=0). The
+ * first-run wizard spec starts its own fresh servers (no user, plus a fake model server), because a
+ * fresh instance is used up by one run of the spec (`--repeat-each` needs a new one per pass):
  * - a SEEDED one with the DEMO board and a sign-in-able Owner, for every other spec. No model is ever
  *   connected to it, so the "Anson is off" states are real;
  * - a SEEDED "llm" one with the fake model server on a second loopback port (P3-38), for the specs that
@@ -19,23 +20,12 @@ export default async function globalSetup(): Promise<void> {
   const started: E2eServer[] = [];
   holder.__ansonE2e = started;
   try {
-    // Every option that an environment variable could set is given, so neither server reads it.
-    const fresh = await startE2eServer({
-      seedDemo: false,
-      port: undefined,
-      fakeLlmPort: undefined, // intentional: no spec here needs a fake model server (one starts only when a port is given)
-    });
-    started.push(fresh);
-    process.env.ANSON_E2E_BASE_URL = fresh.baseUrl;
-    process.env.ANSON_SETUP_CODE_FILE = fresh.setupCodeFile;
-    delete process.env.ANSON_SETUP_CODE;
-
     const seeded = await startE2eServer({
-      build: false, // the fresh start just built
+      // build: the default (on, unless ANSON_E2E_BUILD=0); the other servers reuse this build
       seedDemo: true,
       label: 'seeded',
       port: undefined,
-      fakeLlmPort: undefined, // intentional, as above
+      fakeLlmPort: undefined, // intentional: no spec on this server needs a fake model server
       setupCodeFile: undefined,
     });
     started.push(seeded);

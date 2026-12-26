@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-39 — Setup-wizard spec grows: model step and project interview
-- Last updated: 2026-12-26 (tasks done: 93/162)
+- Current task: P3-40 — Ollama e2e infrastructure: project `ollama`, preflight, shared setup, npm script
+- Last updated: 2026-12-26 (tasks done: 94/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

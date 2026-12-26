@@ -13,8 +13,8 @@ export function fakeLlmBaseUrl(): string {
   return url;
 }
 
-function controlUrl(path: string): string {
-  return `${fakeLlmBaseUrl().replace(/\/v1$/, '')}/__fake/${path}`;
+function controlUrl(path: string, providerBaseUrl: string = fakeLlmBaseUrl()): string {
+  return `${providerBaseUrl.replace(/\/v1$/, '')}/__fake/${path}`;
 }
 
 /** What a spec can say about a request: substrings only (JSON travels to the fake's process). */
@@ -49,9 +49,16 @@ export interface FakeScript {
 /** The catch-all that every script list ends with, so an unscripted call still gets an answer. */
 export const FALLBACK: FakeScript = { name: 'e2e-default', reply: { text: 'Fake model reply.' } };
 
-/** Replaces the fake's scripts (the first matching one answers) and clears its request log. */
-export async function scriptFake(scripts: FakeScript[], withFallback = true): Promise<void> {
-  const res = await fetch(controlUrl('scripts'), {
+/**
+ * Replaces the fake's scripts (the first matching one answers) and clears its request log.
+ * `providerBaseUrl` names another fake than the shared one (the setup wizard's own, P3-39).
+ */
+export async function scriptFake(
+  scripts: FakeScript[],
+  withFallback = true,
+  providerBaseUrl?: string,
+): Promise<void> {
+  const res = await fetch(controlUrl('scripts', providerBaseUrl), {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ scripts: withFallback ? [...scripts, FALLBACK] : scripts }),
@@ -70,8 +77,8 @@ export interface FakeRequestSummary {
   scriptName: string | undefined;
 }
 
-export async function fakeRequests(): Promise<FakeRequestSummary[]> {
-  const res = await fetch(controlUrl('requests'));
+export async function fakeRequests(providerBaseUrl?: string): Promise<FakeRequestSummary[]> {
+  const res = await fetch(controlUrl('requests', providerBaseUrl));
   if (!res.ok) throw new Error(`The fake model server could not list requests (${res.status}).`);
   return ((await res.json()) as { requests: FakeRequestSummary[] }).requests;
 }
