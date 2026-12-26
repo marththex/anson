@@ -14,10 +14,20 @@ export function seededUrl(): string {
   return url;
 }
 
+/** The seeded instance that has the fake model server connected (see e2e/global-setup.ts). */
+export function llmUrl(): string {
+  const url = process.env.ANSON_E2E_LLM_URL;
+  if (!url) throw new Error('ANSON_E2E_LLM_URL is not set: run through `npm run e2e`.');
+  return url;
+}
+
+export type Instance = 'seeded' | 'llm';
+
 /** The demo password comes from the environment that global setup filled; it is never printed. */
-function demoPassword(): string {
-  const password = process.env.ANSON_E2E_DEMO_PASSWORD;
-  if (!password) throw new Error('ANSON_E2E_DEMO_PASSWORD is not set: run through `npm run e2e`.');
+function demoPassword(instance: Instance): string {
+  const name = instance === 'llm' ? 'ANSON_E2E_LLM_PASSWORD' : 'ANSON_E2E_DEMO_PASSWORD';
+  const password = process.env[name];
+  if (!password) throw new Error(`${name} is not set: run through \`npm run e2e\`.`);
   return password;
 }
 
@@ -31,18 +41,19 @@ function demoPassword(): string {
 export async function openAs(
   browser: Browser,
   username: string = OWNER,
+  instance: Instance = 'seeded',
 ): Promise<{ context: BrowserContext; page: Page }> {
   // The seeded server trusts this header from loopback (see scripts/e2e-server.ts): a context of
   // its own address has a rate-limit budget of its own.
   const address = `10.${randomInt(256)}.${randomInt(256)}.${randomInt(1, 255)}`;
   const context = await browser.newContext({
-    baseURL: seededUrl(),
+    baseURL: instance === 'llm' ? llmUrl() : seededUrl(),
     extraHTTPHeaders: { 'X-Forwarded-For': address },
   });
   const page = await context.newPage();
   await page.goto('/login');
   await page.getByLabel('Username or email').fill(username);
-  await page.getByLabel('Password', { exact: true }).fill(demoPassword());
+  await page.getByLabel('Password', { exact: true }).fill(demoPassword(instance));
   await page.getByRole('button', { name: 'Sign in' }).click();
   // The session exists once the app leaves /login and shows the signed-in header.
   await expect(page).not.toHaveURL(/\/login/);

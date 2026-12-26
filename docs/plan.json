@@ -3653,7 +3653,7 @@
       "verify": [
         "npm run e2e -- e2e/chat.spec.ts e2e/autonomy.spec.ts e2e/models-settings.spec.ts"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P3-39",

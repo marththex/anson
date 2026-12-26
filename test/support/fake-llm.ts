@@ -54,6 +54,10 @@ export interface FakeLlmOptions {
   models?: string[];
   /** Largest request body accepted, in bytes; a bigger one gets 413. Default 10 MB. */
   maxBodyBytes?: number;
+  /** Remote control for e2e specs that run in another process (P3-38): serves `PUT /__fake/scripts`
+   * (body `{scripts}`, JSON only: matchers take substrings, never RegExp or functions), `POST /__fake/reset`,
+   * `POST /__fake/send-slot` (a shared chat-message budget) and `GET /__fake/requests` on the same loopback port. Default false. */
+  control?: boolean;
   /** Debug hook: called with the byte length of every stream-frame write (pieces, when `framing.splitWrites` is set). */
   onWrite?: (bytes: number) => void;
 }
@@ -950,6 +954,67 @@ export async function startFakeLlm(options: FakeLlmOptions = {}): Promise<FakeLl
     } else res.end();
   }
 
+  const sendTimes: number[] = [];
+  const SEND_SLOTS = 16; // the app allows 20 chat messages a minute per user; keep a margin
+
+  function controlRoute(
+    method: string,
+    pathname: string,
+    rawBody: string,
+    res: ServerResponse,
+  ): void {
+    if (method === 'PUT' && pathname === '/__fake/scripts') {
+      let body: unknown;
+      try {
+        body = JSON.parse(rawBody);
+      } catch {
+        body = undefined;
+      }
+      const list = isRecord(body) ? body.scripts : undefined;
+      if (!Array.isArray(list) || !list.every(isRecord)) {
+        sendJson(res, 400, { error: { message: 'fake-llm: body must be {"scripts":[...]}' } });
+        return;
+      }
+      states = (list as unknown as FakeLlmScript[]).map((script) => ({ script, uses: 0 }));
+      requests.length = 0;
+      unmatched.length = 0;
+      sendJson(res, 200, { scripts: list.length });
+    } else if (method === 'POST' && pathname === '/__fake/reset') {
+      requests.length = 0;
+      unmatched.length = 0;
+      for (const s of states) s.uses = 0;
+      sendJson(res, 200, { ok: true });
+    } else if (method === 'POST' && pathname === '/__fake/send-slot') {
+      // A shared budget for specs that send chat messages (one limiter for every worker process of a run):
+      // answers how long to wait; at 0 the send is counted.
+      const now = Date.now();
+      while (sendTimes.length > 0 && now - (sendTimes[0] ?? now) >= 60_000) sendTimes.shift();
+      if (sendTimes.length >= SEND_SLOTS) {
+        sendJson(res, 200, { waitMs: (sendTimes[0] ?? now) + 60_000 - now + 50 });
+      } else {
+        sendTimes.push(now);
+        sendJson(res, 200, { waitMs: 0 });
+      }
+    } else if (method === 'GET' && pathname === '/__fake/requests') {
+      sendJson(res, 200, {
+        requests: requests.map((r) => ({
+          index: r.index,
+          path: r.path,
+          model: r.model,
+          lastUser: r.lastUser,
+          toolNames: r.toolNames,
+          toolResults: r.toolResults.length,
+          matched: r.matched,
+          scriptName: r.scriptName,
+        })),
+      });
+    } else {
+      sendJson(res, 404, {
+        error: { message: `fake-llm: no control route ${method} ${pathname}` },
+      });
+    }
+  }
+
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const ctl = new AbortController();
     const abort = (): void => ctl.abort();
@@ -960,6 +1025,10 @@ export async function startFakeLlm(options: FakeLlmOptions = {}): Promise<FakeLl
       const { text: rawBody, tooLarge } = await readBody(req, maxBodyBytes);
       const format = formatForPath(url.pathname);
       const method = req.method ?? 'GET';
+      if (options.control === true && url.pathname.startsWith('/__fake/')) {
+        controlRoute(method, url.pathname, rawBody, res);
+        return;
+      }
       if (method === 'GET' && url.pathname.replace(/^\/v1(?=\/)/, '') === '/models') {
         sendJson(res, 200, {
           object: 'list',

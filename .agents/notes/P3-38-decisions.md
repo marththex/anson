@@ -1,0 +1,21 @@
+# P3-38 decisions (2026-12-25)
+
+- 2026-12-25: global setup starts a third seeded app ("llm") with the fake model server on its own free loopback port, beside the fresh and the seeded ones; reason: models are instance-wide, so only a separate instance keeps the plain seeded app model-free for the real "Anson is off" states and for the older specs.
+- 2026-12-25: env for specs is `ANSON_E2E_LLM_URL`, `ANSON_E2E_LLM_PASSWORD` (the llm app) and `ANSON_E2E_FAKE_LLM_URL` (fake provider base URL, ends in /v1); `openAs(browser, user, 'llm')` signs in to it; reason: each started app has its own random demo password.
+- 2026-12-25: the fake lives in `test/support/fake-llm.ts` (outside `src/server`, so `check:outbound` is unaffected) and got an opt-in `control: true` option serving `PUT /__fake/scripts`, `POST /__fake/reset`, `GET /__fake/requests` on the same loopback port; reason: specs run in a Playwright worker process, the fake runs in the global-setup process, so scripts must travel as JSON (substring matchers only); a Jest test in `fake-llm.int.test.ts` covers it.
+- 2026-12-25: `startE2eFakeLlm` turns control on and `--self-test` always starts a fake (free port) and checks it answers on loopback, then is gone after stop; reason: the acceptance asks for stop-on-teardown and self-test cleanup to be shown.
+- 2026-12-25: provider and tier mapping are made in `e2e/support/fake-llm-setup.ts` with `POST /api/admin/providers` and `PUT /api/admin/tiers` using the session cookie, `X-CSRF-Token` from `GET /api/auth/session` and an Origin header; reason: same path as the UI, no direct DB writes.
+- 2026-12-25: isolation: each test makes its own task (`item.create`, random suffix), sets its own scripts and board mode in the test, and finds cards by its own item key; pause is undone in `beforeEach`; reason: no dependence on order or on earlier data.
+- 2026-12-25: the fake scripts for chat call `get_item` / `update_item` (real tools) so the run, tool line, audit event and proposal are real; the Autopilot test relies on the Autopilot preset (`edit_fields` auto), the Supervised tests on the Supervised preset (`ask`); reason: REQ-AUTO-05/06 need real behaviour, not stubs.
+- 2026-12-25: the ⌘K test runs on the plain seeded app (no model ever connected) with `create task <title>`; reason: proves a direct command works with no model; focus is checked on the top-bar search button, which had focus before Ctrl+K.
+- 2026-12-25: `e2e/support/axe.ts` prints moderate and minor findings with `console.log` (they never fail a test); reason: the task asks to report them.
+- 2026-12-25: the "Changed since" test edits the title through the API after the proposal exists, reloads the page, then uses Overwrite; reason: the conflict list is computed when the panel is read, and a reload is deterministic.
+
+## Review A round 1 fixes (2026-12-25)
+
+- 2026-12-25: M1: the models spec scripts the fake with the fixed Test connection prompts (`record_number` tool call then text, JSON `{title,count,note}`, catch-all for plain and streaming) and asserts Plain Passed, Tool call Passed "3 of 3 trials passed", JSON schema Passed "Mode: native", Streaming Passed "server-sent events", and that `record_number` was offered; a second test with only the catch-all asserts Tool call and JSON schema Failed with their error text; reason: the per-check results must be proven, not just present.
+- 2026-12-25: L1: the chat send budget moved into the fake server (`POST /__fake/send-slot`, 16 a minute, one shared counter for every worker), so the temp file and the teardown removal are gone; a Jest test covers the route; reason: it dies with the instance and leaves nothing for `check:test-leftovers` to miss.
+- 2026-12-25: L2: the first chat test also asserts the fake saw requests, one offering `get_item`, and that all matched; reason: `every` on an empty list was vacuous.
+- 2026-12-25: L3: removed the dead "Summarize" script, the stray `seededUrl()` call and the module-load `test.use({ baseURL })` (`openAs` sets its own base URL); reason: no env read at load.
+- 2026-12-25: L4: `ensureRunning(api)` reads the board's pause state and resumes only when paused; any error fails the test; reason: a broken beforeEach must show as itself.
+- 2026-12-25: L5: AGENTS.md e2e bullet says teardown "stops them" and mentions the shared send budget in the fake.

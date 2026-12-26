@@ -1597,3 +1597,46 @@ describe('reply options of P3-20', () => {
     await reader?.read().catch(() => undefined);
   });
 });
+
+describe('remote control (e2e specs in another process)', () => {
+  async function control(method: string, path: string, body?: unknown): Promise<Response> {
+    if (!fake) throw new Error('not started');
+    return fetch(`${fake.url}/__fake/${path}`, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  }
+
+  it('is off unless asked for', async () => {
+    await start([{ reply: { text: 'ok' } }]);
+    const res = await control('GET', 'requests');
+    expect(res.status).toBe(404);
+  });
+
+  it('replaces the scripts, lists the requests and resets them', async () => {
+    fake = await startFakeLlm({ control: true });
+    const put = await control('PUT', 'scripts', {
+      scripts: [{ name: 'hi', match: { lastUser: 'hello' }, reply: { text: 'Hello there' } }],
+    });
+    expect(put.status).toBe(200);
+    const res = await post('/chat/completions', chatReq({ stream: false }));
+    expect(res.status).toBe(200);
+    const listed = (await (await control('GET', 'requests')).json()) as {
+      requests: { matched: boolean; scriptName: string }[];
+    };
+    expect(listed.requests).toHaveLength(1);
+    expect(listed.requests[0]).toMatchObject({ matched: true, scriptName: 'hi' });
+    expect((await control('POST', 'reset')).status).toBe(200);
+    expect(
+      ((await (await control('GET', 'requests')).json()) as { requests: [] }).requests,
+    ).toEqual([]);
+    const slot = (await (await control('POST', 'send-slot')).json()) as { waitMs: number };
+    expect(slot.waitMs).toBe(0);
+    for (let i = 0; i < 15; i += 1) await control('POST', 'send-slot');
+    const full = (await (await control('POST', 'send-slot')).json()) as { waitMs: number };
+    expect(full.waitMs).toBeGreaterThan(0);
+    expect((await control('PUT', 'scripts', { scripts: 'no' })).status).toBe(400);
+    expect((await control('GET', 'nothing')).status).toBe(404);
+  });
+});

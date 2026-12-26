@@ -10,7 +10,7 @@
 // Playwright must wait for the ANSON_E2E_READY stdout line (webServer.wait.stdout), not the port,
 // because the code file is written just after the port opens; pass a fixed --port and
 // ANSON_SETUP_CODE_FILE so the spec knows them. The app is rebuilt on every start (--no-build skips).
-//   tsx scripts/e2e-server.ts [--no-build] [--port N] [--setup-code-file F] [--self-test]
+//   tsx scripts/e2e-server.ts [--no-build] [--port N] [--fake-llm-port N] [--setup-code-file F] [--self-test]
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -35,14 +35,16 @@ export const E2E_DEMO_OWNER = 'demo-alex';
 const MAIN = path.join('dist', 'server', 'main.js');
 const WEB_INDEX = path.join('dist', 'web', 'index.html');
 
-/** Starts the fake model server on `port` (when given) with a catch-all text reply, so the app can reach a
- * provider URL (`url` + `/v1`). Specs that need scripted behaviour use `startFakeLlm` in-process. */
+/** Starts the fake model server on `port` (when given; loopback only) with a catch-all text reply, so the app
+ * can reach a provider URL (`url` + `/v1`). It runs with remote control on (`PUT /__fake/scripts`, see
+ * `e2e/support/fake-llm-setup.ts`), because the specs run in another process than global setup. */
 export async function startE2eFakeLlm(
   port: number | undefined,
 ): Promise<{ url: string; stop(): Promise<void> } | undefined> {
   if (port === undefined) return undefined;
   const fake = await startFakeLlm({
     port,
+    control: true,
     scripts: [{ name: 'e2e-default', reply: { text: 'Fake model reply.' } }],
   });
   return { url: fake.baseUrl, stop: () => fake.stop() };
@@ -232,6 +234,14 @@ export function readyLine(server: E2eServer): string {
 
 async function selfTest(server: E2eServer): Promise<string[]> {
   const problems: string[] = [];
+  const fakeUrl = server.fakeLlmUrl;
+  if (fakeUrl === undefined) problems.push('the fake model server did not start');
+  else if (!fakeUrl.startsWith('http://127.0.0.1:'))
+    problems.push(`fake model url is not loopback: ${fakeUrl}`);
+  else {
+    const models = await fetch(`${fakeUrl}/models`).catch(() => undefined);
+    if (models?.ok !== true) problems.push('GET /v1/models on the fake model server failed');
+  }
   const res = await fetch(`${server.baseUrl}/api/health`);
   if (!res.ok) problems.push(`GET /api/health answered ${res.status}`);
   if (!server.seeded) {
@@ -239,6 +249,9 @@ async function selfTest(server: E2eServer): Promise<string[]> {
     if (fileCode !== server.setupCode) problems.push('setup code file does not hold the code');
   }
   await server.stop();
+  if (fakeUrl !== undefined && (await fetch(`${fakeUrl}/models`).catch(() => undefined))?.ok) {
+    problems.push('the fake model server still answers after stop');
+  }
   if (existsSync(server.dataDir)) problems.push(`data dir left behind: ${server.dataDir}`);
   if (existsSync(server.pgDir)) problems.push(`postgres dir left behind: ${server.pgDir}`);
   const norm = (s: string): string => s.replaceAll('\\', '/').toLowerCase();
@@ -251,6 +264,8 @@ async function selfTest(server: E2eServer): Promise<string[]> {
 
 async function main(): Promise<void> {
   const args = parseE2eArgs(process.argv.slice(2), process.env);
+  // The self-test always covers the fake model server (it must stop with the rest).
+  if (args.selfTest && args.fakeLlmPort === undefined) args.fakeLlmPort = await freePort();
   const server = await startE2eServer(args);
   if (args.selfTest) {
     const problems = await selfTest(server);
