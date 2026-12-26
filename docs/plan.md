@@ -2459,6 +2459,7 @@ Commands, in order (all must pass):
   - A focus helper walks the Tab order on each page and asserts visible focus (computed 2 px outline with at least 3:1 contrast against neighbours) and no keyboard trap; reduced-motion emulation disables transitions; screenshots for every page are saved to `.agents/screenshots/a11y-*.png` for the checking agent to review.
   - Any violation found is fixed in the owning component (or recorded as a new task in the plan) before this task is marked done.
   - Carry-over from the Phase 2 gate screenshots: column card counts use correct singular and plural text ("1 card", "3 cards"); at 1280 px the Board fits its columns or scrolls horizontally inside a clearly bounded board area (no column cut off by the page edge without a visible scroll affordance); the invite-link dialog shows the whole link (wrapping or a copy button with the link fully readable).
+  - Carry-over from the Phase 3 gate screenshots: the chat tool-line disclosure ("Checked item" etc.) shows a readable summary of the tool result, never the raw `<untrusted source=...>` prompt envelope; an Anson transcript turn that only called tools shows no empty "Anson:" line (the tool notes stand alone or the turn gets a short label); Backlog rows are left-aligned like the Board and the Backlog page length stays reasonable (sections collapse or paginate as designed).
 - Verify: `npm run e2e -- e2e/a11y-all-pages.spec.ts`.
 
 ### P8-10 · Definition-of-done verification run and final progress summary

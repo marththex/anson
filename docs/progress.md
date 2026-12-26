@@ -32,8 +32,10 @@
 | Design | done (4 rounds; final verdict 0 HIGH, 1 MEDIUM, 3 LOW) |
 | Plan | done (161 tasks) |
 | 1 | done (gate passed 2026-12-17: verify x3, e2e + axe, prod-deps, quickstart, Docker smoke) |
-| 2 | in progress |
-| 3 – 8 | todo |
+| 2 | done (gate passed 2026-12-24) |
+| 3 | done (gate passed 2026-12-25: verify, e2e + axe, Ollama suite, prod-deps, quickstart, outbound, Docker smoke) |
+| 4 | in progress |
+| 5 – 8 | todo |
 
 ## Known issues
 
