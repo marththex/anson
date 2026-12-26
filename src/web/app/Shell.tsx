@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { NavLink, useMatch } from 'react-router';
 import type { ReactNode } from 'react';
-import { AnsonStatus } from '../features/anson/AnsonOff.js';
+import { AnsonStatus } from '../features/chat/AnsonStatus.js';
 import { useAuth } from './auth.js';
 import { BoardSwitcher } from './BoardSwitcher.js';
 import { clearLastBoard, hasOtherUsersBoard, readLastBoard } from './boards.js';
@@ -50,6 +50,29 @@ function SidebarAnsonStatus(): ReactNode {
   return <AnsonStatus boardKey={match?.params.key} />;
 }
 
+/** Opens the ⌘K palette. The palette (P3-35) listens for this event on `window`. */
+export const OPEN_PALETTE_EVENT = 'anson:open-palette';
+
+/** The top bar's middle (design 16.3): the sprint status line and the ⌘K box (a button that looks like an input). */
+function TopBarTools(): ReactNode {
+  return (
+    <div className="top-bar-tools">
+      {/* One string. P4-31 fills it with the sprint's day, points and risk; until then it says so. */}
+      <p role="status" className="sprint-line">
+        Sprint status appears here once sprints report it.
+      </p>
+      <button
+        type="button"
+        className="cmdk-box"
+        aria-keyshortcuts="Control+K Meta+K"
+        onClick={() => window.dispatchEvent(new CustomEvent(OPEN_PALETTE_EVENT))}
+      >
+        <span>Search or ask Anson</span> <kbd>Ctrl K</kbd>
+      </button>
+    </div>
+  );
+}
+
 /**
  * Forgets a remembered board stored for another user (the entry holds its user id, so it is also ignored until then). The cache itself is emptied by
  * AuthProvider before the new user state is set. Sign-out clears the remembered board in SignOut;
@@ -76,6 +99,7 @@ export function Shell(): ReactNode {
       </a>
       <header className="app-header">
         <strong>Anson</strong>
+        {signedIn ? <TopBarTools /> : null}
         <SignOut />
       </header>
       <div className="app-body">

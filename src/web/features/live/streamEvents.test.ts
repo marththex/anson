@@ -47,3 +47,20 @@ describe('invalidationsFor sprint reads', () => {
     expect(invalidationsFor('ANS', 'sprint.capacitySet')).toContainEqual(sprints);
   });
 });
+
+describe('invalidationsFor Anson status', () => {
+  it.each(['board.ansonPaused', 'board.ansonResumed', 'board.autonomyModeSet', 'board.budgetSet'])(
+    '%s refreshes the Anson reads (status, prompts)',
+    (type) => {
+      expect(invalidationsFor('ANS', type)).toContainEqual(['board', 'ANS', 'anson']);
+    },
+  );
+
+  it('leaves them alone for other board events', () => {
+    expect(invalidationsFor('ANS', 'board.columnCreated')).not.toContainEqual([
+      'board',
+      'ANS',
+      'anson',
+    ]);
+  });
+});

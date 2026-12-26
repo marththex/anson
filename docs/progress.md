@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-33 — Home page: chat UI, suggested prompts, sidebar Anson status, top bar
-- Last updated: 2026-12-26 (tasks done: 87/162)
+- Current task: P3-34 — Right panel: Needs you, What Anson did, undo, batch approval
+- Last updated: 2026-12-26 (tasks done: 88/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

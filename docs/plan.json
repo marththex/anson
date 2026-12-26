@@ -3458,7 +3458,7 @@
       "verify": [
         "npm test -- src/web/features/chat src/web/pages/HomePage"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P3-34",

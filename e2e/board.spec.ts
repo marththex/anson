@@ -10,6 +10,7 @@ import { makeShot } from './support/shot.js';
 const shotBoard = makeShot('board');
 const shotDrawer = makeShot('drawer');
 const shotSettings = makeShot('settings');
+const shotHome = makeShot('home');
 const BOARD_PATH = `/b/${BOARD}/board`;
 
 test.describe.configure({ mode: 'serial' });
@@ -41,6 +42,23 @@ test('the Board shows the columns and cards, with no serious axe violations', as
   await shotBoard(page, 'columns');
   await page.emulateMedia({ colorScheme: 'dark' });
   await shotBoard(page, 'columns-dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+});
+
+test('Home shows the chat, the Anson status and the top bar, with no serious axe violations', async () => {
+  await page.goto(`/b/${BOARD}`);
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await expect(page.getByRole('log', { name: 'Conversation with Anson' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Message Anson' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Mic/ })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /Search or ask Anson/ })).toBeVisible();
+  // The sidebar block: mode, pause state and the daily budget as text.
+  await expect(page.getByText(/^Mode: /)).toBeVisible();
+  await expect(page.getByText(/% of today's budget$/)).toBeVisible();
+  await axeBothSchemes(page, 'home');
+  await shotHome(page, 'chat');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await shotHome(page, 'chat-dark');
   await page.emulateMedia({ colorScheme: 'light' });
 });
 

@@ -6,7 +6,7 @@ import { fakeResponse } from '../../api/fakeResponse.js';
 import { createQueryClient } from '../../api/query.js';
 import { AuthProvider } from '../../app/auth.js';
 import { Announcer } from '../../components/Announcer.js';
-import { AnsonStatus } from '../anson/AnsonOff.js';
+import { AnsonStatus } from '../chat/AnsonStatus.js';
 import { ModelsTab } from '../settings/ModelsTab.js';
 import { Setup } from '../../pages/Setup.js';
 import { SHIPPED_STEPS, visibleStep } from './WizardSteps.js';

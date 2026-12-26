@@ -204,7 +204,8 @@ export type ItemCursor = z.infer<typeof itemCursorShape>;
 
 /**
  * `GET .../items`: filters AND together, order is the backlog order (rank, then id). For a key
- * search the order is "exact key first, then by item number", so `ANS-12` leads and `ANS-120` follows.
+ * search the order is "exact key first, then prefix keys by item number" (`ANS-12` leads, `ANS-120`
+ * follows), then the full-text matches by `ts_rank` (best first), then item number.
  */
 export async function listItems(
   db: Queryable,
@@ -252,13 +253,20 @@ export async function listItems(
   } else if (search.kind === 'key') {
     const like = `lower(i.key) LIKE ${bind(search.prefix)}`;
     // Keys first (exact, then prefix), then the full-text matches of the same text.
+    const tsquery = search.tsquery === null ? null : bind(search.tsquery);
     where.push(
-      search.tsquery === null
-        ? like
-        : `(${like} OR i.search @@ to_tsquery('english', ${bind(search.tsquery)}))`,
+      tsquery === null ? like : `(${like} OR i.search @@ to_tsquery('english', ${tsquery}))`,
     );
     bucket = `(CASE WHEN lower(i.key) = ${bind(search.exact)}::text THEN 0 WHEN ${like} THEN 1 ELSE 2 END)`;
     ord = "lpad(i.number::text, 10, '0')";
+    if (tsquery !== null) {
+      // The full-text bucket goes by relevance (best first), then item number. The position is a
+      // fixed-width digit string (a larger rank gives a smaller number), so the keyset text
+      // comparison below is stable: the same row always has the same position.
+      ord = `(CASE WHEN ${bucket} < 2 THEN lpad(i.number::text, 10, '0')
+          ELSE lpad(greatest(0, 1000000000 - round(ts_rank(i.search, to_tsquery('english', ${tsquery})) * 1000000)::bigint)::text, 10, '0')
+               || lpad(i.number::text, 10, '0') END)`;
+    }
   }
 
   if (page.after !== undefined) {

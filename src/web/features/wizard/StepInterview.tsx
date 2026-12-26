@@ -6,6 +6,7 @@ import { readSseFrames } from '../../api/sse.js';
 import { useAnnouncer } from '../../components/Announcer.js';
 import type { CommandError } from '../../../shared/index.js';
 import { AnsonOffNotice } from '../anson/AnsonOff.js';
+import { rateLimitedText, safePath } from '../chat/shared.js';
 import { StepHeading } from './WizardSteps.js';
 
 /** `GET .../anson/wizard` (design 5.2; `anson/wizard.ts`). */
@@ -34,17 +35,10 @@ interface ProposalRow {
 
 type Load = 'loading' | 'error' | 'forbidden' | 'unavailable' | 'ready';
 
-/** A same-site path from the server; anything else is not made a link. */
-function safePath(href: string): string | undefined {
-  return href.startsWith('/') && !href.startsWith('//') && !href.includes('\\') ? href : undefined;
-}
-
 function sendProblem(error: CommandError): string {
   switch (error.code) {
     case 'rate_limited':
-      return error.retryAfterMs !== undefined
-        ? `You are sending messages too fast. Try again in ${Math.max(1, Math.ceil(error.retryAfterMs / 1000))} seconds.`
-        : 'You are sending messages too fast. Try again in a moment.';
+      return rateLimitedText(error);
     case 'invalid_state':
       return 'Anson cannot take this message right now. If it is still answering, wait for it or stop it.';
     case 'forbidden':

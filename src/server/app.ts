@@ -15,6 +15,7 @@ import { registerBoardInviteRoutes } from './api/board-invites.js';
 import { registerBoardRoutes } from './api/boards.js';
 import { registerCommandRoute } from './api/commands.js';
 import { registerAnsonChatRoutes } from './api/anson-chat.js';
+import { registerAnsonStatusRoute } from './api/anson-status.js';
 import { registerAnsonWizardRoutes } from './api/anson-wizard.js';
 import { registerActivityRoutes } from './api/activity.js';
 import { registerEventRoutes } from './api/events.js';
@@ -212,6 +213,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     registerResetRoutes(app, deps.auth, links);
     registerAdminUserRoutes(app, deps.auth);
     if (deps.providers) registerAdminProviderRoutes(app, deps.providers);
+    registerAnsonStatusRoute(app, deps.auth);
     if (deps.chat) registerAnsonChatRoutes(app, deps.auth, deps.chat);
     if (deps.wizard) registerAnsonWizardRoutes(app, deps.auth, deps.wizard);
     registerAccountRoutes(app, deps.auth);

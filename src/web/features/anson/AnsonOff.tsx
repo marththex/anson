@@ -25,12 +25,21 @@ export function AnsonOffNotice({ children }: { children?: ReactNode }): ReactNod
   );
 }
 
-interface PromptsView {
-  modelConnected: boolean;
+/** One suggested prompt of `GET .../anson/prompts`. */
+export interface SuggestedPrompt {
+  id: string;
+  text: string;
 }
 
-/** Whether a model is connected, from the board's prompts answer; undefined until known (or on error). */
-export function useModelConnected(boardKey: string | undefined): boolean | undefined {
+/** `GET /api/boards/:key/anson/prompts` (design 5.2). */
+export interface PromptsView {
+  prompts: SuggestedPrompt[];
+  modelConnected: boolean;
+  paused: boolean;
+}
+
+/** The board's prompts answer: suggestions, whether a model is connected, and the pause flag. */
+export function useAnsonPrompts(boardKey: string | undefined): PromptsView | undefined {
   const query = useQuery({
     queryKey: ['board', boardKey ?? '', 'anson', 'prompts'] as const,
     queryFn: getJson<PromptsView>(
@@ -39,20 +48,12 @@ export function useModelConnected(boardKey: string | undefined): boolean | undef
     enabled: boardKey !== undefined,
     retry: false,
   });
-  return query.data?.modelConnected;
+  return query.data;
 }
 
-/** The sidebar's Anson status: shown only while Anson is off, so the board visibly says so. */
-export function AnsonStatus({ boardKey }: { boardKey: string | undefined }): ReactNode {
-  const connected = useModelConnected(boardKey);
-  if (connected !== false) return null;
-  return (
-    <div className="anson-status" role="status">
-      <AnsonOffNotice>
-        Chat, drafting and suggestions are off; the board works as usual.{' '}
-      </AnsonOffNotice>
-    </div>
-  );
+/** Whether a model is connected, from the board's prompts answer; undefined until known (or on error). */
+export function useModelConnected(boardKey: string | undefined): boolean | undefined {
+  return useAnsonPrompts(boardKey)?.modelConnected;
 }
 
 /** Refreshes every board's "is a model connected" answer (after tiers or a test change it). */

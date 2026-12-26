@@ -111,3 +111,11 @@ export async function flush(): Promise<void> {
     for (let i = 0; i < 20; i += 1) await Promise.resolve();
   });
 }
+
+/** `act` for a plain synchronous step (a frame pushed into a stream) that also lets promises settle. */
+export function actSync(step: () => void): Promise<void> {
+  return act(async () => {
+    step();
+    await Promise.resolve();
+  });
+}

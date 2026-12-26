@@ -48,6 +48,9 @@ const SPRINT_CHANGING_ITEM_EVENTS: ReadonlySet<string> = new Set([
   'item.updated',
 ]);
 
+/** Pause, resume, mode and budget changes move the sidebar's Anson status. */
+const ANSON_BOARD_EVENT = /^board\.(anson|autonomy|budget)/;
+
 /** Query-key prefixes to invalidate for one event type. Unknown types refresh the whole board. */
 export function invalidationsFor(boardKey: string, type: string): QueryKey[] {
   const k = queryKeys;
@@ -86,6 +89,7 @@ export function invalidationsFor(boardKey: string, type: string): QueryKey[] {
         ...itemReads,
         k.events(boardKey),
         ...(type.startsWith('board.column') ? [k.wip(boardKey)] : []),
+        ...(ANSON_BOARD_EVENT.test(type) ? [k.anson(boardKey)] : []),
       ];
     case 'member':
       return [k.members(boardKey), k.view(boardKey), k.events(boardKey)];

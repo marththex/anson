@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react';
 import { useBoard } from '../app/boardContext.js';
 
-// Placeholders for the screens that later tasks fill in:
-// Retro (Phase 5) and Home (Phase 3). Each keeps one h1 per page.
+// Placeholder for the screen a later task fills in: Retro (Phase 5). It keeps one h1 per page.
 function Placeholder({ title, children }: { title: string; children?: ReactNode }): ReactNode {
   const { board } = useBoard();
   return (
@@ -12,10 +11,6 @@ function Placeholder({ title, children }: { title: string; children?: ReactNode 
       {children}
     </section>
   );
-}
-
-export function HomePage(): ReactNode {
-  return <Placeholder title="Home" />;
 }
 
 export function RetroPage(): ReactNode {

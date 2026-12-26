@@ -8,7 +8,7 @@ import { createQueryClient } from '../api/query.js';
 import { fakeResponse } from '../api/fakeResponse.js';
 import { Announcer } from '../components/Announcer.js';
 import { AuthProvider, useAuth } from './auth.js';
-import { Shell } from './Shell.js';
+import { OPEN_PALETTE_EVENT, Shell } from './Shell.js';
 
 const BOARDS = {
   items: [
@@ -144,6 +144,20 @@ describe('Shell', () => {
         .getAllByRole('option')
         .map((o) => o.textContent),
     ).toEqual(['Anson (ANS)', 'Dev (DEV)']);
+  });
+
+  it('has a top bar with the sprint status line placeholder and the ⌘K box button', async () => {
+    mockApi('member');
+    renderAt('/b/ANS/board');
+    const box = await screen.findByRole('button', { name: /Search or ask Anson/ });
+    const banner = screen.getByRole('banner');
+    expect(within(banner).getByRole('status')).toHaveTextContent(/Sprint status/);
+    expect(box).toHaveAttribute('aria-keyshortcuts', 'Control+K Meta+K');
+    const opened = jest.fn();
+    window.addEventListener(OPEN_PALETTE_EVENT, opened);
+    await userEvent.click(box);
+    window.removeEventListener(OPEN_PALETTE_EVENT, opened);
+    expect(opened).toHaveBeenCalledTimes(1);
   });
 
   it('asks an Admin for every board', async () => {
@@ -363,7 +377,7 @@ describe('Shell', () => {
       const text = document.body.textContent ?? '';
       if (
         text.includes('(ANS)') ||
-        document.querySelector('main')?.textContent?.includes('Anson')
+        document.querySelector('main .home-board')?.textContent?.includes('Anson')
       ) {
         leaked = true;
       }
@@ -371,6 +385,9 @@ describe('Shell', () => {
     watcher.observe(document.body, { childList: true, subtree: true, characterData: true });
     session = { id: 'B' };
     await userEvent.click(screen.getByRole('button', { name: 'Reload session' }));
+    // Wait for the sign-in redirect (login, then Home, then B's own board) to finish first: a click
+    // on Open Anson board before it ends is overridden by that redirect.
+    expect(await screen.findByText('Dev', { selector: 'p' })).toBeInTheDocument();
     // A's board is still addressable by URL; B must get Not found without a flash of A's data.
     await userEvent.click(await screen.findByRole('button', { name: 'Open Anson board' }));
     expect(await screen.findByRole('heading', { name: 'Not found' })).toBeInTheDocument();
@@ -395,8 +412,11 @@ describe('Shell', () => {
 
   it("never renders the previous user's board on a direct swap with no signed-out state", async () => {
     let userId = 'A';
+    // Home keeps loading its own data, so only what shows once B's session is served counts.
+    let swapped = false;
     mockApi('member', (url) => {
       if (url === '/api/auth/session') {
+        if (userId === 'B') swapped = true;
         return fakeResponse({ csrfToken: 't', user: { id: userId, role: 'member' } });
       }
       if (url === '/api/boards/ANS' && userId === 'B') return notFound();
@@ -407,7 +427,8 @@ describe('Shell', () => {
 
     const seen: string[] = [];
     const watcher = new MutationObserver(() => {
-      if (document.querySelector('main')?.textContent?.includes('Anson')) seen.push('leak');
+      if (swapped && document.querySelector('main .home-board')?.textContent?.includes('Anson'))
+        seen.push('leak');
     });
     watcher.observe(document.body, { childList: true, subtree: true, characterData: true });
     userId = 'B';
