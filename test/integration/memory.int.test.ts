@@ -1236,6 +1236,117 @@ describe("Anson's reason may quote a note: a Viewer does not read it", () => {
   });
 });
 
+describe("Anson's reason on a non-memory change may quote a note (P3-30)", () => {
+  // Decision: redact (not accept). A Viewer may not read memory; a reason that quotes a note would
+  // be a way round that, so `mapEvent` and `listProposals` leave out a reason that holds a whole
+  // note or five words in a row of one (forgotten notes included). A paraphrase is not found.
+  const note = 'Stories above eight points always need a split before the sprint starts';
+
+  async function setup(
+    mode: 'autopilot' | 'supervised',
+  ): Promise<{ t: Board; itemKey: string; itemId: string }> {
+    const t = await f.teamBoard(mode);
+    expect(failed(await remember(t, note))).toBe('applied');
+    const item = await f.newItem(t);
+    return { t, itemKey: item.key, itemId: item.itemId };
+  }
+
+  it('hides a quoting reason on events, history, activity and proposals from a Viewer, not from a Member', async () => {
+    const { t, itemKey, itemId } = await setup('supervised');
+    const runId = randomUUID();
+    await ensureRun(db, t.id, runId);
+    // A proposal that is accepted (its item.updated event carries the reason) and one that waits.
+    const applyingReason = `Splitting because "${note}"`;
+    const proposedReason =
+      'As agreed: stories above EIGHT points   always need a split, so renaming';
+    const plainReason = 'The title was vague';
+    const accepted = await f.propose(
+      t,
+      'item.update',
+      { itemId, expectedVersion: 1, changes: { title: 'Split story' } },
+      { runId, reason: applyingReason },
+    );
+    applied(await f.exec('proposal.accept', { proposalId: accepted }, member, t.key));
+    const proposalId = await f.propose(
+      t,
+      'item.update',
+      { itemId, expectedVersion: 2, changes: { title: 'Renamed' } },
+      { runId, reason: proposedReason },
+    );
+    expect(proposalId).toBeDefined();
+    await f.propose(
+      t,
+      'item.update',
+      { itemId: (await f.newItem(t)).itemId, expectedVersion: 1, changes: { title: 'Plain' } },
+      { runId, reason: plainReason },
+    );
+
+    const urls = [
+      `/api/boards/${t.key}/events?limit=200`,
+      `/api/boards/${t.key}/items/${itemKey}/history?limit=50`,
+      `/api/boards/${t.key}/activity?limit=50`,
+      `/api/boards/${t.key}/proposals?limit=200`,
+    ];
+    for (const url of urls) {
+      const asViewer = await call(api.app, sessions.viewer, 'GET', url);
+      expect([url, asViewer.statusCode]).toEqual([url, 200]);
+      for (const fragment of ['above eight points', 'ABOVE EIGHT', 'need a split']) {
+        expect([
+          url,
+          fragment,
+          asViewer.body.toLowerCase().includes(fragment.toLowerCase()),
+        ]).toEqual([url, fragment, false]);
+      }
+      const asMember = await call(api.app, sessions.member, 'GET', url);
+      expect([url, asMember.statusCode]).toEqual([url, 200]);
+    }
+    // The Member still reads both reasons, and the Viewer a reason that quotes nothing.
+    const memberFeed = (
+      await call(api.app, sessions.member, 'GET', `/api/boards/${t.key}/events?limit=200`)
+    )
+      .json<{ items: { reason: string | null }[] }>()
+      .items.map((e) => e.reason);
+    expect(memberFeed).toEqual(
+      expect.arrayContaining([applyingReason, proposedReason, plainReason]),
+    );
+    const viewerFeed = (
+      await call(api.app, sessions.viewer, 'GET', `/api/boards/${t.key}/events?limit=200`)
+    )
+      .json<{ items: { reason: string | null }[] }>()
+      .items.map((e) => e.reason);
+    expect(viewerFeed).toContain(plainReason);
+    expect(viewerFeed).not.toContain(applyingReason);
+    expect(viewerFeed).not.toContain(proposedReason);
+  });
+
+  it('keeps hiding it after the note is forgotten, and leaves a different reason alone', async () => {
+    const { t, itemId } = await setup('autopilot');
+    const runId = randomUUID();
+    await ensureRun(db, t.id, runId);
+    const reason = `Per our note: ${note}`;
+    expect(
+      failed(
+        await f.exec(
+          'item.update',
+          { itemId, expectedVersion: 1, changes: { title: 'Quoted' } },
+          f.anson(runId, reason),
+          t.key,
+        ),
+      ),
+    ).toBe('applied');
+    const id = (await entries(t, true))[0]?.id as string;
+    applied(await f.exec('memory.forget', { memoryId: id }, member, t.key));
+    const asViewer = await call(
+      api.app,
+      sessions.viewer,
+      'GET',
+      `/api/boards/${t.key}/events?limit=200`,
+    );
+    expect(asViewer.body).not.toContain('Per our note');
+    expect(asViewer.body).not.toContain('eight points');
+  });
+});
+
 describe('real text with joiners and direction marks (round 2)', () => {
   const ZWNJ = '\u200C';
   const ZWJ = '\u200D';

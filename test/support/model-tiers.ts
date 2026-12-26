@@ -39,10 +39,15 @@ export async function connectTiers(
   const format = options.apiFormat ?? 'chat_completions';
   const sealed = fx.config.provider.secretEnc;
   const secret = typeof sealed === 'string' ? Buffer.from(sealed, 'utf8') : (sealed ?? null);
+  const sealedHeaders = fx.config.provider.extraHeadersEnc;
+  const headers =
+    typeof sealedHeaders === 'string'
+      ? Buffer.from(sealedHeaders, 'utf8')
+      : (sealedHeaders ?? null);
   const inserted = await db.owner.query<{ id: string }>(
     `insert into model_providers (name, kind, api_format, base_url, path, secret_enc, timeout_ms,
-                                  max_retries, stream_format)
-     values ($1, 'llm', $2, $3, $4, $5, $6, 0, 'auto') returning id`,
+                                  max_retries, stream_format, extra_headers_enc)
+     values ($1, 'llm', $2, $3, $4, $5, $6, 0, 'auto', $7) returning id`,
     [
       options.name ?? `fake ${counter}`,
       format,
@@ -50,6 +55,7 @@ export async function connectTiers(
       format === 'responses' ? '/responses' : '/chat/completions',
       secret,
       options.timeoutMs ?? 5000,
+      headers,
     ],
   );
   const providerId = (inserted.rows[0] as { id: string }).id;

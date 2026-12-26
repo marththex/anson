@@ -33,6 +33,7 @@ Single npm package (no workspaces). Boundaries are enforced by the tsconfig incl
 
 - `npm run verify`: lint, typecheck, tests with coverage (80% global line threshold), and build. Run this before reporting work as done.
 - `npm run check:prod-deps` (after `npm ci --omit=dev`) and `npm run check:quickstart` run the static deployment checks.
+- `npm run check:outbound` (`scripts/check-outbound.ts`) scans `src/server` (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.mjs`, `.cjs`, `.jsx`) for outbound network use outside the allow-list (`src/server/providers/http.ts` only); `src/server/providers/outbound-guard.test.ts` runs it in `verify`. A new outbound path needs an allow-list entry with a reason and a decision.
 - `npm run lint`: ESLint and Prettier check. `npm run format` fixes Prettier formatting.
 - `npm run typecheck`: `tsc --noEmit` for the server, web and test configs.
 - `npm run migrate` applies migrations (owner `DATABASE_URL`); `npm start` runs the built server.
@@ -61,7 +62,7 @@ Single npm package (no workspaces). Boundaries are enforced by the tsconfig incl
 - Test behavior. No snapshot tests (`toMatchSnapshot` is banned).
 - Mock at module or HTTP boundaries (`jest.mock`, `undici` `MockAgent`). Do not mock internal functions of the unit under test.
 - Unit tests never call real model providers or any outside service. The eval suite (`npm run eval`) checks model quality and is not part of `verify`.
-- Integration tests use a real Postgres (embedded or `DATABASE_URL`) and are added in Phase 1.
+- Integration tests use a real Postgres (embedded or `DATABASE_URL`) and are added in Phase 1. Integration-folder suites that need no database (local sockets only) go in the `NETWORK_TESTS` list of `jest.config.mjs`: the `network` project runs them without the embedded-Postgres `globalSetup` (`test/network-project.test.ts` checks the list).
 - An Anson write needs a real `anson_runs` row on its board that is still `running` (it fails closed otherwise), and `events.run_id` is a foreign key. Tests that stamp a run id on a command make the row with `withRun` / `ensureRun` from `test/support/runs.ts`, never an invented id. The agent loop is tested against the fake model server with `test/support/model-tiers.ts` (provider and tier rows); hand a pool to code that wants a `Queryable` through `poolQueryable` (a `pg.Pool` returns a result object, not rows).
 - Coverage: 80% global lines, merged across projects. `src/**/main.ts` and `src/web/main.tsx` are excluded.
 - Tests live next to the code (`*.test.ts`, `*.test.tsx`) or under `test/`.

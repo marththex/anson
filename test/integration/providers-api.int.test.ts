@@ -1570,6 +1570,40 @@ describe('Test connection of the tiers', () => {
   });
 });
 
+/**
+ * Two providers whose lower id is physically second in the table: an unordered `SELECT ... FOR
+ * SHARE` visits the higher id first, so dropping an `ORDER BY id` from the service fails the lock
+ * order tests below. Renaming the lower one (an indexed column, so not a HOT update) gives it a new heap slot,
+ * repeated until it is after the other provider's row; the lookup by id is a bitmap scan, which reads in heap order.
+ */
+async function providersLowIdLast(): Promise<{ lo: ProviderBody; hi: ProviderBody }> {
+  const a = await createProvider();
+  const b = await createProvider();
+  const [lo, hi] = a.id < b.id ? [a, b] : [b, a];
+  // A freed slot of the page can be reused by the new row version (the table has seen many
+  // updates), so move the lower one until its slot really is after the higher one's. The slot is
+  // the row's ctid (page, offset): a bitmap heap scan, which the id lookups use, reads in that order.
+  const slot = async (id: string): Promise<[number, number]> => {
+    const { rows } = await db.owner.query<{ ctid: string }>(
+      'select ctid::text from model_providers where id = $1',
+      [id],
+    );
+    const [page, offset] = (rows[0]?.ctid ?? '(0,0)').replace(/[()]/g, '').split(',').map(Number);
+    return [page ?? 0, offset ?? 0];
+  };
+  const after = async (): Promise<boolean> => {
+    const [lp, lo2] = await slot(lo.id);
+    const [hp, ho] = await slot(hi.id);
+    return lp > hp || (lp === hp && lo2 > ho);
+  };
+  for (let attempt = 0; attempt < 60 && !(await after()); attempt += 1) {
+    await db.owner.query("update model_providers set name = name || 'x' where id = $1", [lo.id]);
+  }
+  // The premise of the tests: the lower id is physically second.
+  expect(await after()).toBe(true);
+  return { lo, hi };
+}
+
 describe('lock order (AGENTS.md: provider rows in ascending id)', () => {
   /** Waits until some backend of this database is blocked on a lock. */
   async function waitForLockWait(): Promise<void> {
@@ -1585,11 +1619,7 @@ describe('lock order (AGENTS.md: provider rows in ascending id)', () => {
     }
   }
 
-  async function twoProviders(): Promise<{ lo: ProviderBody; hi: ProviderBody }> {
-    const a = await createProvider();
-    const b = await createProvider();
-    return a.id < b.id ? { lo: a, hi: b } : { lo: b, hi: a };
-  }
+  const twoProviders = providersLowIdLast;
 
   function tiersAcross(first: string, second: string): Record<string, unknown> {
     // Listed highest id first on purpose: the service must sort.
@@ -1802,9 +1832,7 @@ describe('a provider edited while a test runs stores nothing (design 9.7, review
 
 describe('lock order of the Test results (AGENTS.md: provider rows in ascending id)', () => {
   it('a tier test over two providers locks the lower id first: held on the higher one, it holds the lower', async () => {
-    const a = await createProvider();
-    const b = await createProvider();
-    const [lo, hi] = a.id < b.id ? [a, b] : [b, a];
+    const { lo, hi } = await providersLowIdLast();
     // The tiers are listed high first on purpose: the service must sort.
     const res = await put(admin, '/api/admin/tiers', {
       tiers: [

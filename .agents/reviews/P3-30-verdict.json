@@ -1,0 +1,1 @@
+{"task":"P3-30","approved":true,"reviewers":{"a":{"round":3,"high":0,"medium":0,"low":2}},"round1":{"high":0,"medium":3,"low":7},"round2":{"high":0,"medium":1,"low":3},"accepted":["L1","R2-L2","R2-L3","R3-L1","R3-L2"],"verify":{"suites":197,"passed":6784,"skipped":2,"lines":96.3},"leftovers":"none"}

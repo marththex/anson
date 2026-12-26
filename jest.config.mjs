@@ -23,6 +23,9 @@ const common = {
   moduleNameMapper: { '^(\\.{1,2}/.*)\\.js$': '$1' },
 };
 
+// Integration-folder suites that need no database; keep this list in step with the tests.
+const NETWORK_TESTS = ['fake-llm.int.test.ts', 'provider-http.int.test.ts'];
+
 export default {
   maxWorkers: 4,
   coverageProvider: 'v8',
@@ -43,10 +46,19 @@ export default {
       testPathIgnorePatterns: ['/src/web/', '/test/integration/'],
     },
     {
+      // Local sockets only (proxy, TLS front, fake model server): no database, so no globalSetup.
+      ...common,
+      displayName: 'network',
+      testEnvironment: 'node',
+      testMatch: NETWORK_TESTS.map((f) => '<rootDir>/test/integration/' + f),
+      setupFilesAfterEnv: ['<rootDir>/test/support/integration-setup.ts'],
+    },
+    {
       ...common,
       displayName: 'integration',
       testEnvironment: 'node',
       testMatch: ['**/test/integration/**/*.int.test.ts'],
+      testPathIgnorePatterns: NETWORK_TESTS,
       globalSetup: '<rootDir>/test/support/global-setup.ts',
       globalTeardown: '<rootDir>/test/support/global-teardown.ts',
       setupFilesAfterEnv: ['<rootDir>/test/support/integration-setup.ts'],

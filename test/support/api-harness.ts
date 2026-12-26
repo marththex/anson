@@ -1,12 +1,14 @@
 // Shared by the API integration tests (api-commands, isolation): a real app on `inject`, signed-in
 // sessions made straight in the database, and a digest of every board data table.
 import path from 'node:path';
+import type { Writable } from 'node:stream';
 import type { FastifyInstance, InjectOptions, RouteOptions } from 'fastify';
 import { createChatService } from '../../src/server/anson/chat';
 import type { ChatService } from '../../src/server/anson/chat';
 import { createWizardService } from '../../src/server/anson/wizard';
 import type { WizardService } from '../../src/server/anson/wizard';
 import { createHealthProbe } from '../../src/server/api/health';
+import type { LogLevel } from '../../src/server/config';
 import { buildApp } from '../../src/server/app';
 import { createAuth } from '../../src/server/auth/hook';
 import { createSession } from '../../src/server/auth/sessions';
@@ -43,6 +45,10 @@ const offlineClient: ModelClient = {
 };
 
 export interface ApiOptions {
+  /** Log level (default `silent`) and the stream the app's log lines go to. */
+  log?: { level: LogLevel; stream: Writable };
+  /** The per-IP global limit (default: effectively none). */
+  globalLimit?: { max: number; windowMs: number };
   /** The chat service of the app (default: one on a client that never reaches a provider). */
   chat?: ChatService;
   /** The wizard's project interview (default: one on a client that never reaches a provider). */
@@ -55,7 +61,8 @@ export function makeApi(db: TestDb, options: ApiOptions = {}): ApiHarness {
   const app = buildApp({
     version: '1.2.3',
     health: createHealthProbe(db.app, MIGRATIONS),
-    logLevel: 'silent',
+    logLevel: options.log?.level ?? 'silent',
+    ...(options.log === undefined ? {} : { logStream: options.log.stream }),
     auth: createAuth({ pool: db.app, clock: systemClock }),
     sse: hub,
     wizard:
@@ -71,7 +78,7 @@ export function makeApi(db: TestDb, options: ApiOptions = {}): ApiHarness {
       client: offlineClient,
     }),
     onRoute: (route) => routes.push(route),
-    rateLimit: { global: { max: 1_000_000, windowMs: 60_000 } },
+    rateLimit: { global: options.globalLimit ?? { max: 1_000_000, windowMs: 60_000 } },
   });
   return { app, hub, routes };
 }

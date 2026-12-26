@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-30 — Security tests: outbound allow-list, log privacy across a chat run, secrets grep
-- Last updated: 2026-12-25 (tasks done: 84/162)
+- Current task: P3-31 — Settings: Models tab (providers, tiers, presets, Test connection)
+- Last updated: 2026-12-26 (tasks done: 85/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 

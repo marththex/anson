@@ -3337,7 +3337,7 @@
         "npx jest test/integration/outbound test/integration/log-privacy",
         "npm test -- scripts/check-outbound"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P3-31",

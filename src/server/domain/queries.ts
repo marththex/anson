@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { DEFAULT_FOCUS_FACTOR } from '../../shared/commands/sprints.js';
 import type { Queryable } from '../commands/context.js';
 import type { BoardRoleName } from '../commands/types.js';
-import { MEMORY_EVENT_SQL, canReadMemory } from './memory.js';
+import { MEMORY_EVENT_SQL, canReadMemory, loadQuotableNotes, reasonQuotesNote } from './memory.js';
 import {
   ESTIMABLE_TYPES,
   countWorkingDays,
@@ -612,9 +612,16 @@ function objectOf(value: unknown): Record<string, unknown> {
  * The one place an event row becomes an API entry. `canSeeMemory` is whether the reader may read
  * Anson memory (`canReadMemory`): when not, the `reason` of an event about memory is left out,
  * because Anson's one-line reason may quote the note. Every read path that returns events (the
- * board feed, the item history, the activity feed) maps through here, so none can forget it.
+ * board feed, the item history, the activity feed) maps through here, so none can forget it. For
+ * such a reader `quotable` (`loadQuotableNotes`) holds the board's notes: the reason of any other
+ * event that quotes one is left out too (P3-30, design 4.4).
  */
-export function mapEvent(r: EventRow, withChanges: boolean, canSeeMemory: boolean): EventEntry {
+export function mapEvent(
+  r: EventRow,
+  withChanges: boolean,
+  canSeeMemory: boolean,
+  quotable: readonly string[] = [],
+): EventEntry {
   const entry: EventEntry = {
     id: Number(r.id),
     occurredAt: r.occurred_at.toISOString(),
@@ -628,7 +635,8 @@ export function mapEvent(r: EventRow, withChanges: boolean, canSeeMemory: boolea
     actor: { type: r.actor_type, id: r.actor_id, displayName: r.actor_name },
     approvedBy: r.approved_by,
     trigger: r.trigger_type === null ? null : { type: r.trigger_type, ref: r.trigger_ref },
-    reason: r.memory_related && !canSeeMemory ? null : r.reason,
+    reason:
+      (r.memory_related && !canSeeMemory) || reasonQuotesNote(r.reason, quotable) ? null : r.reason,
     runId: r.run_id,
     commandId: r.command_id,
     undoOf: r.undo_of === null ? null : Number(r.undo_of),
@@ -703,8 +711,9 @@ export async function listEvents(
   const more = rows.length > page.limit;
   const shown = more ? rows.slice(0, page.limit) : rows;
   const last = shown.at(-1);
+  const quotable = shown.some((r) => r.reason !== null) ? await loadQuotableNotes(db, board) : [];
   return {
-    items: shown.map((r) => mapEvent(r, withChanges, canReadMemory(board.role))),
+    items: shown.map((r) => mapEvent(r, withChanges, canReadMemory(board.role), quotable)),
     next: more && last !== undefined ? { id: Number(last.id) } : null,
   };
 }

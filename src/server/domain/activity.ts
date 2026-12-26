@@ -15,7 +15,7 @@
 import { z } from 'zod';
 import type { Queryable } from '../commands/context.js';
 import type { BoardRoleName } from '../commands/types.js';
-import { canReadMemory } from './memory.js';
+import { canReadMemory, loadQuotableNotes } from './memory.js';
 import { EVENT_JOINS, EVENT_SELECT, mapEvent } from './queries.js';
 import type { EventEntry, EventRow } from './queries.js';
 import { undoneSql } from './undone.js';
@@ -132,8 +132,11 @@ export async function listActivity(
     [board.id, shown.map((r) => r.run_id), MAX_RUN_EVENTS],
   );
   const byRun = new Map<string, EventEntry[]>();
+  const quotable = eventRows.some((r) => r.reason !== null)
+    ? await loadQuotableNotes(db, board)
+    : [];
   for (const row of eventRows) {
-    const entry = mapEvent(row, false, canReadMemory(board.role));
+    const entry = mapEvent(row, false, canReadMemory(board.role), quotable);
     if (entry.runId === null) continue;
     const list = byRun.get(entry.runId) ?? [];
     list.push(entry);

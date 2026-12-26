@@ -5,6 +5,7 @@ import type { ErrorCode } from '../../shared/errors.js';
 import { ok } from '../../shared/result.js';
 import type { Result } from '../../shared/result.js';
 import type { Pool } from '../db/pool.js';
+import { loadQuotableNotes, reasonQuotesNote } from '../domain/memory.js';
 import { loadBoardContext, poolQueryable } from './context.js';
 import type { Queryable } from './context.js';
 import { executeCommand } from './pipeline.js';
@@ -131,6 +132,11 @@ export async function listProposals(
     [boardId, options.status ?? null, options.limit],
   );
   const registry = options.registry ?? commandRegistry;
+  // A reader who may not see memory also gets no reason that quotes a note (P3-30).
+  const quotable =
+    options.hideMemoryText === true
+      ? await loadQuotableNotes(db, { id: boardId, role: 'viewer' })
+      : [];
   const out: ProposalView[] = [];
   for (const r of rows) {
     const p = toProposalRow(r);
@@ -166,7 +172,12 @@ export async function listProposals(
       createdAt: p.createdAt.toISOString(),
       conflict,
     };
-    out.push(options.hideMemoryText === true ? withoutMemoryText(view) : view);
+    if (options.hideMemoryText === true) {
+      const hidden = withoutMemoryText(view);
+      out.push(reasonQuotesNote(hidden.reason, quotable) ? { ...hidden, reason: '' } : hidden);
+    } else {
+      out.push(view);
+    }
   }
   return out;
 }

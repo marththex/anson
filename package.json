@@ -30,6 +30,7 @@
     "seed:demo": "tsx scripts/seed-demo.ts",
     "check:prod-deps": "node scripts/check-prod-deps.mjs",
     "check:quickstart": "tsx scripts/check-quickstart.ts",
+    "check:outbound": "tsx scripts/check-outbound.ts",
     "check:test-leftovers": "tsx scripts/check-test-leftovers.ts"
   },
   "devDependencies": {

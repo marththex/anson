@@ -102,3 +102,79 @@ export function MEMORY_EVENT_SQL(alias: string): string {
 export function escapeForTeamNotes(text: string): string {
   return escapeTags(text, ['team_notes']);
 }
+
+/** The most notes (newest first, forgotten ones included) a Viewer's reads compare reasons with. */
+const QUOTE_CHECK_NOTES = 200;
+/** A reason that shares this many words in a row with a note quotes it. */
+const QUOTE_WORDS = 5;
+/** A note shorter than this many characters is too short to tell a quote from a common phrase. */
+const MIN_QUOTE_CHARS = 4;
+
+/** NFC, lower case, words only: letters and digits joined by single spaces (punctuation and spacing drop out). */
+function flatten(text: string): string {
+  return text
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/ß/g, 'ss')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w !== '')
+    .join(' ');
+}
+
+/**
+ * The notes of a board in the form `reasonQuotesNote` compares with, for a reader who may not read
+ * memory (the forgotten ones too: their text is just as private); `[]` for anyone else, so a Member
+ * pays for no query. Anson's one-line reason on an event or a proposal that is not about memory can
+ * still quote a note ("per our note, we never estimate bugs"), and a Viewer reads reasons.
+ */
+export async function loadQuotableNotes(
+  db: Queryable,
+  board: { id: string; role: BoardRoleName },
+): Promise<string[]> {
+  if (canReadMemory(board.role)) return [];
+  const rows = await db.query<{ text: string }>(
+    `SELECT text FROM anson_memory WHERE board_id = $1 ORDER BY created_at DESC, id LIMIT $2`,
+    [board.id, QUOTE_CHECK_NOTES],
+  );
+  return rows.map((r) => flatten(r.text)).filter((t) => t.length >= MIN_QUOTE_CHARS);
+}
+
+/** The five-word runs of every note, built once per list of notes. */
+const gramCache = new WeakMap<readonly string[], Set<string>>();
+
+function gramsOf(notes: readonly string[]): Set<string> {
+  let grams = gramCache.get(notes);
+  if (grams === undefined) {
+    grams = new Set();
+    for (const note of notes) {
+      const words = note.split(' ');
+      for (let i = 0; i + QUOTE_WORDS <= words.length; i += 1) {
+        grams.add(words.slice(i, i + QUOTE_WORDS).join(' '));
+      }
+    }
+    gramCache.set(notes, grams);
+  }
+  return grams;
+}
+
+/**
+ * True when `reason` quotes one of `notes` (from `loadQuotableNotes`, so already reduced to words):
+ * the whole note appears in it as words, or a run of five words of the note does, ignoring case,
+ * punctuation and spacing. A paraphrase is not found; the instructions tell the model not to quote
+ * notes into anything a read-only member can read (design 7.5), and this is the backstop for a
+ * quote that slips through. The five-word runs are a set built once per list of notes, so a reason
+ * costs one lookup per window.
+ */
+export function reasonQuotesNote(reason: string | null, notes: readonly string[]): boolean {
+  if (reason === null || notes.length === 0) return false;
+  const text = flatten(reason);
+  // A plain substring, not a word match: text without spaces (Chinese, Japanese) has no word edges,
+  // and hiding a reason that merely contains a note is the safe side.
+  if (notes.some((note) => text.includes(note))) return true;
+  const grams = gramsOf(notes);
+  const words = text.split(' ');
+  for (let i = 0; i + QUOTE_WORDS <= words.length; i += 1) {
+    if (grams.has(words.slice(i, i + QUOTE_WORDS).join(' '))) return true;
+  }
+  return false;
+}

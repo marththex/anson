@@ -16,7 +16,8 @@ import { createTestDb } from '../support/db';
 import type { TestDb } from '../support/db';
 import { DAY_MS, addUsers, createFixture, userIds } from '../support/proposal-fixture';
 import type { Board, ProposalFixture } from '../support/proposal-fixture';
-import { ansonOwnerOnly, proposable } from '../support/pipeline-commands';
+import { defineCommand } from '../../src/server/commands/define';
+import { ansonOwnerOnly, proposable, rename } from '../support/pipeline-commands';
 import { ensureRun, seedProposal } from '../support/proposals';
 
 /**
@@ -1646,6 +1647,95 @@ describe('overwrite on sprints and comments', () => {
     expect(
       await f.rows('select name, goal, version from sprints where id = $1', [created.sprintId]),
     ).toEqual([{ name: 'Proposed name', goal: 'A goal', version: 3 }]);
+  });
+});
+
+describe('overwrite skips the version check only on commands that declare overwriteSkipsVersion', () => {
+  // Two commands on the board's own version (not an item, so nothing re-reads the version for the
+  // person): one of the production kind, which keeps its check, and one that opts in.
+  const renameSkips = defineCommand({
+    name: 'test.renameSkips',
+    input: rename.input,
+    minRole: 'member',
+    ansonAllowed: true,
+    overwriteSkipsVersion: true,
+    actionTypes: () => ['pin_chart'],
+    load: (tx, ctx, input) => rename.load(tx, ctx, input),
+    versionOf: (input, state) => rename.versionOf(input, state),
+    run: (tx, ctx, input, state) => rename.run(tx, ctx, input, state),
+  });
+  const registry = createRegistry([...COMMAND_DEFINITIONS, rename, renameSkips]);
+  const boardRow = async (t: Board) =>
+    (
+      await f.rows<{ name: string; version: number }>(
+        'select name, version from boards where id = $1',
+        [t.id],
+      )
+    )[0] as { name: string; version: number };
+
+  async function staleProposal(t: Board, command: string): Promise<string> {
+    const before = await boardRow(t);
+    const id = await seedProposal(db, {
+      boardId: t.id,
+      command,
+      input: { name: 'Proposed name', expectedVersion: before.version },
+    });
+    // Someone renames the board after Anson looked: the stored expectedVersion is stale.
+    applied(
+      await f.exec(
+        'test.rename',
+        { name: 'Renamed by a person', expectedVersion: before.version },
+        f.user(U.owner),
+        t.key,
+        registry,
+      ),
+    );
+    return id;
+  }
+  const accept = (t: Board, id: string, overwrite?: boolean) =>
+    f.exec(
+      'proposal.accept',
+      { proposalId: id, ...(overwrite === undefined ? {} : { overwrite }) },
+      member(),
+      t.key,
+      registry,
+    );
+
+  it('keeps the check of a command that does not declare it, overwrite or not', async () => {
+    const t = await f.teamBoard();
+    const id = await staleProposal(t, 'test.rename');
+    expect(failed(await accept(t, id))).toBe('version_conflict');
+    expect(failed(await accept(t, id, true))).toBe('version_conflict');
+    expect(await boardRow(t)).toMatchObject({ name: 'Renamed by a person' });
+    expect((await f.proposal(id)).status).toBe('pending');
+  });
+
+  it('skips the check of a command that declares it, and only when the person overwrites', async () => {
+    const t = await f.teamBoard();
+    const id = await staleProposal(t, 'test.renameSkips');
+    expect(failed(await accept(t, id))).toBe('version_conflict');
+    expect(failed(await accept(t, id, false))).toBe('version_conflict');
+    expect(await boardRow(t)).toMatchObject({ name: 'Renamed by a person' });
+    applied(await accept(t, id, true));
+    expect(await boardRow(t)).toMatchObject({ name: 'Proposed name' });
+    expect((await f.proposal(id)).status).toBe('accepted');
+  });
+
+  it('still refuses an approver below the stored command minRole (Anson proposal, Owner-only command)', async () => {
+    const t = await f.teamBoard();
+    const registry2 = createRegistry([...COMMAND_DEFINITIONS, ansonOwnerOnly]);
+    const id = await seedProposal(db, { boardId: t.id, command: 'test.ansonOwnerOnly', input: {} });
+    const asMember = await f.exec(
+      'proposal.accept',
+      { proposalId: id },
+      member(),
+      t.key,
+      registry2,
+    );
+    expect(failed(asMember)).toBe('forbidden');
+    expect((await f.proposal(id)).status).toBe('pending');
+    applied(await f.exec('proposal.accept', { proposalId: id }, f.user(U.owner), t.key, registry2));
+    expect((await f.proposal(id)).status).toBe('accepted');
   });
 });
 
