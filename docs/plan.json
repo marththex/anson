@@ -3502,7 +3502,7 @@
       "verify": [
         "npm test -- src/web/features/panel"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P3-35",

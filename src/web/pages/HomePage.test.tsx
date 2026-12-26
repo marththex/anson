@@ -16,6 +16,7 @@ import {
   stubFetch,
 } from '../features/wizard/wizardTestKit.js';
 import type { Call, Handler, LiveStream } from '../features/wizard/wizardTestKit.js';
+import { mockMedia } from '../features/panel/panelTestKit.js';
 import { HomePage } from './HomePage.js';
 
 const A = '/api/boards/OPS/anson';
@@ -116,6 +117,10 @@ function handlers(w: World, extra: Record<string, Handler> = {}): Record<string,
         budget: { dayTokens: 100, usedTokens: 0, percent: 0 },
       }),
     [`GET ${A}/conversations`]: () => fakeResponse({ items: w.list }),
+    'GET /api/boards/OPS/proposals?status=pending&limit=20': () =>
+      fakeResponse({ items: [], nextCursor: null }),
+    'GET /api/boards/OPS/activity?limit=10': () => fakeResponse({ items: [], nextCursor: null }),
+    'GET /api/boards/OPS/notices': () => fakeResponse({ items: [], nextCursor: null }),
     ...threadHandlers,
     ...extra,
   };
@@ -186,6 +191,30 @@ function chatRun(w: World) {
     },
   };
 }
+
+describe('Home: the right panel (REQ-UI-02)', () => {
+  it('sits beside the chat with Needs you and What Anson did', async () => {
+    const media = mockMedia(true);
+    try {
+      mount(world());
+      expect(
+        await screen.findByRole('log', { name: 'Conversation with Anson' }),
+      ).toBeInTheDocument();
+      const panel = screen.getByRole('complementary', { name: "Anson's panel" });
+      expect(within(panel).getByRole('region', { name: /^Needs you/ })).toBeInTheDocument();
+      expect(within(panel).getByRole('region', { name: 'What Anson did' })).toBeInTheDocument();
+      expect(await within(panel).findByText('Nothing needs you right now.')).toBeInTheDocument();
+    } finally {
+      media.restore();
+    }
+  });
+
+  it('puts the panel under the chat as tabs on a narrow window', async () => {
+    mount(world());
+    const tabs = await screen.findAllByRole('tab');
+    expect(tabs.map((t) => t.textContent)).toEqual(['Needs you', 'What Anson did']);
+  });
+});
 
 describe('Home: the chat (REQ-CHAT-01, REQ-CHAT-02)', () => {
   it('opens the newest thread as a log, with tool lines collapsed until clicked', async () => {

@@ -61,11 +61,12 @@ export function invalidationsFor(boardKey: string, type: string): QueryKey[] {
       return [
         ...itemReads,
         k.events(boardKey),
+        k.panel(boardKey),
         ...(SPRINT_CHANGING_ITEM_EVENTS.has(type) ? [k.sprints(boardKey)] : []),
         ...(COLUMN_CHANGING_ITEM_EVENTS.has(type) ? [k.wip(boardKey)] : []),
       ];
     case 'comment':
-      return [k.itemDetails(boardKey), k.history(boardKey), k.events(boardKey)];
+      return [k.itemDetails(boardKey), k.history(boardKey), k.events(boardKey), k.panel(boardKey)];
     case 'sprint':
       return [
         k.sprints(boardKey),
@@ -73,6 +74,7 @@ export function invalidationsFor(boardKey: string, type: string): QueryKey[] {
         k.members(boardKey),
         ...itemReads,
         k.events(boardKey),
+        k.panel(boardKey),
       ];
     case 'board':
       if (type === 'board.ranksRebalanced') return [k.items(boardKey)];
@@ -89,7 +91,7 @@ export function invalidationsFor(boardKey: string, type: string): QueryKey[] {
         ...itemReads,
         k.events(boardKey),
         ...(type.startsWith('board.column') ? [k.wip(boardKey)] : []),
-        ...(ANSON_BOARD_EVENT.test(type) ? [k.anson(boardKey)] : []),
+        ...(ANSON_BOARD_EVENT.test(type) ? [k.anson(boardKey), k.panel(boardKey)] : []),
       ];
     case 'member':
       return [k.members(boardKey), k.view(boardKey), k.events(boardKey)];

@@ -55,11 +55,24 @@ test('Home shows the chat, the Anson status and the top bar, with no serious axe
   // The sidebar block: mode, pause state and the daily budget as text.
   await expect(page.getByText(/^Mode: /)).toBeVisible();
   await expect(page.getByText(/% of today's budget$/)).toBeVisible();
+  // The right panel (P3-34): both sections beside the chat from 1100 px, a tab list under it below.
+  await expect(page.getByRole('heading', { name: /^Needs you/, level: 2 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'What Anson did', level: 2 })).toBeVisible();
   await axeBothSchemes(page, 'home');
   await shotHome(page, 'chat');
   await page.emulateMedia({ colorScheme: 'dark' });
   await shotHome(page, 'chat-dark');
   await page.emulateMedia({ colorScheme: 'light' });
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 900, height: size?.height ?? 800 });
+  try {
+    await expect(page.getByRole('tab', { name: /^Needs you/ })).toBeVisible();
+    await page.getByRole('tab', { name: 'What Anson did' }).click();
+    await expect(page.getByRole('heading', { name: 'What Anson did', level: 2 })).toBeVisible();
+    await axeBothSchemes(page, 'home-narrow');
+  } finally {
+    if (size) await page.setViewportSize(size);
+  }
 });
 
 test('filters round-trip through the URL', async () => {

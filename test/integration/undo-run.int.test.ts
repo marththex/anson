@@ -1728,3 +1728,48 @@ describe('undone at any depth', () => {
     }
   });
 });
+
+describe('undo.run: the item history offers every live undo event (P3-34)', () => {
+  it('lists each undo event of a run as undoable and not undone, and undoes one that is not the lowest of its command', async () => {
+    const t = await board();
+    const runId = randomUUID();
+    const id = await ansonRun(t, runId, 'History');
+    const before = await lastEventId(t);
+    await undoRun(t, runId);
+    const written = await eventsAfter(t, before);
+    expect(written).toHaveLength(3);
+    // One command wrote all three, so the web's "first event of its command" rule used to hide two.
+    expect(new Set(written.map((e) => e.command_id)).size).toBe(1);
+
+    const key = await f.scalar<string>('select key as v from items where id = $1', [id]);
+    const history = await call(
+      api.app,
+      sessions.member,
+      'GET',
+      `/api/boards/${t.key}/items/${key}/history?limit=50`,
+    );
+    expect(history.statusCode).toBe(200);
+    const events = history.json<{
+      items: { id: number; undoOf: number | null; undoable: boolean; undone: boolean }[];
+    }>().items;
+    const undoEvents = events.filter((e) => e.undoOf !== null);
+    expect(undoEvents.map((e) => e.id).sort()).toEqual(written.map((e) => Number(e.id)).sort());
+    for (const e of undoEvents) expect([e.id, e.undoable, e.undone]).toEqual([e.id, true, false]);
+
+    // The last one written (the item archive, not the lowest id of its command) is undone on its own, as the History button does.
+    const newest = Number((written[2] as Row).id);
+    await must(t, 'undo.event', { eventId: newest }, member);
+    const after = await call(
+      api.app,
+      sessions.member,
+      'GET',
+      `/api/boards/${t.key}/items/${key}/history?limit=50`,
+    );
+    const flags = after
+      .json<{ items: { id: number; undone: boolean; undoOf: number | null }[] }>()
+      .items.filter((e) => e.undoOf !== null && written.some((w) => Number(w.id) === e.id));
+    expect(flags.map((e) => [e.id === newest, e.undone])).toEqual(
+      flags.map((e) => [e.id === newest, e.id === newest]),
+    );
+  });
+});

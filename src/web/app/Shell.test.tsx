@@ -59,6 +59,10 @@ function mockApi(role: string, extra: Handler = () => undefined): jest.Mock {
     if (url.startsWith('/api/boards?') || url === '/api/boards') {
       return Promise.resolve(fakeResponse(BOARDS));
     }
+    // The right panel of Home reads these; an empty answer keeps its error states out of the way.
+    if (/^\/api\/boards\/[A-Z]+\/(proposals|activity|notices)(\?|$)/.test(url)) {
+      return Promise.resolve(fakeResponse({ items: [], nextCursor: null }));
+    }
     const m = /^\/api\/boards\/([A-Z]+)$/.exec(url);
     if (m?.[1] === 'ANS') return Promise.resolve(fakeResponse(view('ANS', 'Anson')));
     if (m?.[1] === 'DEV') return Promise.resolve(fakeResponse(view('DEV', 'Dev')));

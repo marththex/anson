@@ -1,0 +1,1 @@
+{"task":"P3-34","approved":true,"reviewers":{"a":{"round":2,"high":0,"medium":0,"low":0}},"round1":{"high":1,"medium":2,"low":6,"fixed":["H1","M1","M2","L2","L3","L4","L6"]},"accepted":["L1","L5"],"e2e":"board.spec.ts 6/6","axe":"0 violations light and dark","verify":{"suites":211,"passed":7045,"skipped":2,"lines":96.37},"leftovers":"none"}

@@ -16,5 +16,7 @@ export const queryKeys = {
   events: (key: string) => ['board', key, 'events'] as const,
   /** Anson's reads (prompts, status, threads): refreshed by pause, mode and budget changes. */
   anson: (key: string) => ['board', key, 'anson'] as const,
+  /** The right panel (Needs you, What Anson did, suggestions): refreshed by most board events. */
+  panel: (key: string) => ['board', key, 'panel'] as const,
   retro: (key: string) => ['board', key, 'retro'] as const,
 };

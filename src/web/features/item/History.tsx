@@ -30,17 +30,20 @@ function hasLiveUndo(event: HistoryEvent, all: readonly HistoryEvent[]): boolean
 }
 
 /**
- * Whether the history offers Undo for an event (REQ-CMD-07, P2-12): only when the server marks it
- * `undoable` and no live undo exists; never for sprint start or completion reverts; never for an
- * event written on behalf of a parent's command (`extra.viaParentId`) or that is not the first
- * event of its command among the loaded ones, because a command is undone through its primary
- * event.
+ * Whether the history offers Undo for an event (REQ-CMD-07, P2-12, P3-34): only when the server
+ * marks it `undoable` and no live undo exists; never for sprint start or completion reverts;
+ * never for an event written on behalf of a parent's command (`extra.viaParentId`). An ordinary
+ * command is undone through its primary event, so an event that is not the first of its command
+ * among the loaded ones is not offered, except an undo event (`undoOf` set): one `undo.run`
+ * writes an undo event for each change of the run under one command, and each live one can be
+ * undone on its own.
  */
 export function canUndo(event: HistoryEvent, all: readonly HistoryEvent[]): boolean {
   if (!event.undoable || NEVER_UNDO.has(event.type)) return false;
   if (hasLiveUndo(event, all)) return false;
   const extra = event.extra as { viaParentId?: unknown } | undefined;
   if (extra && extra.viaParentId !== undefined) return false;
+  if (event.undoOf !== null) return true;
   return !all.some((e) => e.commandId === event.commandId && e.id < event.id);
 }
 
@@ -90,13 +93,21 @@ const EVENT_TEXT: Readonly<Record<string, string>> = {
   'comment.unarchived': 'Restored a comment',
 };
 
+/** A plain sentence for an event type and the fields it changed: "Updated description". */
+export function describeEvent(type: string, fields: readonly string[]): string {
+  if (type === 'item.updated') {
+    const names = fields.map(fieldName);
+    return names.length > 0 ? `Updated ${names.join(', ')}` : 'Updated the item';
+  }
+  return EVENT_TEXT[type] ?? `Event: ${humanize(type)}`;
+}
+
 /** A plain sentence for an event: "Updated description", "Added a comment". */
 export function eventText(event: HistoryEvent): string {
-  if (event.type === 'item.updated') {
-    const fields = (event.changes ?? []).map((c) => fieldName(c.field));
-    return fields.length > 0 ? `Updated ${fields.join(', ')}` : 'Updated the item';
-  }
-  return EVENT_TEXT[event.type] ?? `Event: ${humanize(event.type)}`;
+  return describeEvent(
+    event.type,
+    (event.changes ?? []).map((c) => c.field),
+  );
 }
 
 function triggerText(trigger: { type: string; ref: string | null }): string {
@@ -108,7 +119,7 @@ function triggerText(trigger: { type: string; ref: string | null }): string {
   return named[trigger.type] ?? humanize(trigger.type);
 }
 
-function showValue(value: unknown): string {
+export function showValue(value: unknown): string {
   if (value === null || value === undefined) return 'empty';
   if (typeof value === 'string') return value === '' ? 'empty' : value;
   if (Array.isArray(value)) {

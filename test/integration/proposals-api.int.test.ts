@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createTestDb } from '../support/db';
 import type { TestDb } from '../support/db';
+import { encodeCursor, filterHash } from '../../src/server/domain/cursor';
 import { call, errorOf, makeApi, signIn } from '../support/api-harness';
 import type { ApiHarness, Res, Session } from '../support/api-harness';
 import { addUsers, createFixture, userIds } from '../support/proposal-fixture';
@@ -266,5 +267,271 @@ describe('single decisions over the generic command route', () => {
     const again = await post(member, url, { input: { proposalId: ids[0] } });
     expect(again.statusCode).toBe(409);
     expect(errorOf(again).code).toBe('invalid_state');
+  });
+});
+
+describe('GET proposals: keyset cursor (P3-34)', () => {
+  const page = async (key: string, query: string) =>
+    (await get(member, `/api/boards/${key}/proposals?${query}`)).json<{
+      items: { id: string }[];
+      nextCursor: string | null;
+    }>();
+
+  it('pages oldest first without a skip or a repeat, even when a proposal is decided mid-way', async () => {
+    const { t, ids } = await pending(5);
+    const first = await page(t.key, 'status=pending&limit=2');
+    expect(first.items.map((p) => p.id)).toEqual(ids.slice(0, 2));
+    expect(first.nextCursor).toEqual(expect.any(String));
+    // The first page's proposals are decided and a newer one arrives while the person reads.
+    expect(
+      (
+        await post(member, `/api/boards/${t.key}/proposals/reject-batch`, {
+          input: { proposalIds: ids.slice(0, 2) },
+        })
+      ).statusCode,
+    ).toBe(200);
+    const extra = await f.newItem(t);
+    const late = await f.propose(t, 'item.update', {
+      itemId: extra.itemId,
+      expectedVersion: 1,
+      changes: { title: 'Late' },
+    });
+    const second = await page(t.key, `status=pending&limit=2&cursor=${first.nextCursor}`);
+    expect(second.items.map((p) => p.id)).toEqual(ids.slice(2, 4));
+    const third = await page(t.key, `status=pending&limit=2&cursor=${second.nextCursor}`);
+    expect(third.items.map((p) => p.id)).toEqual([ids[4], late]);
+    expect(third.nextCursor).toBeNull();
+  });
+
+  it('keeps the order of proposals made within the same millisecond', async () => {
+    const { t, ids } = await pending(4);
+    await db.owner.query(
+      `update proposals set created_at = date_trunc('milliseconds', created_at) +
+         (array_position($2::uuid[], id) * interval '1 microsecond') where board_id = $1`,
+      [t.id, ids],
+    );
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const next = await page(t.key, `limit=1${cursor === null ? '' : `&cursor=${cursor}`}`);
+      seen.push(...next.items.map((p) => p.id));
+      cursor = next.nextCursor;
+    } while (cursor !== null);
+    expect(seen).toEqual(ids);
+  });
+
+  it('caps a page at 200, and refuses a cursor of another board, another filter or a forged one', async () => {
+    const { t } = await pending(3);
+    expect((await get(member, `/api/boards/${t.key}/proposals?limit=201`)).statusCode).toBe(422);
+    expect((await get(member, `/api/boards/${t.key}/proposals?limit=200`)).statusCode).toBe(200);
+    const first = await page(t.key, 'status=pending&limit=1');
+    const other = await pending(1);
+    for (const url of [
+      `/api/boards/${other.t.key}/proposals?status=pending&cursor=${first.nextCursor}`,
+      `/api/boards/${t.key}/proposals?status=rejected&cursor=${first.nextCursor}`,
+      `/api/boards/${t.key}/proposals?status=pending&cursor=not-a-cursor`,
+    ]) {
+      const res = await get(member, url);
+      expect([url, res.statusCode]).toEqual([url, 422]);
+      expect(errorOf(res).code).toBe('validation_failed');
+    }
+    expect((await get(stranger, `/api/boards/${t.key}/proposals?limit=1`)).statusCode).toBe(404);
+  });
+});
+
+describe('batch ids are case-insensitive (P3-34)', () => {
+  it('accepts an upper-case id once, with no trailing not_found, and treats a repeat in two cases as a repeat', async () => {
+    const { t, ids } = await pending(2);
+    const res = await post(member, `/api/boards/${t.key}/proposals/accept-batch`, {
+      input: { proposalIds: [(ids[0] as string).toUpperCase(), ids[1]] },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(results(res).map((r) => [r.proposalId, r.status])).toEqual(
+      ids.map((id) => [id, 'accepted']),
+    );
+    const again = await post(member, `/api/boards/${t.key}/proposals/reject-batch`, {
+      input: { proposalIds: [ids[0], (ids[0] as string).toUpperCase()] },
+    });
+    expect(again.statusCode).toBe(422);
+  });
+
+  it('rejects an upper-case id the same way', async () => {
+    const { t, ids } = await pending(1);
+    const res = await post(member, `/api/boards/${t.key}/proposals/reject-batch`, {
+      input: { proposalIds: [(ids[0] as string).toUpperCase()] },
+    });
+    expect(results(res).map((r) => [r.proposalId, r.status])).toEqual([[ids[0], 'rejected']]);
+  });
+});
+
+describe('GET proposals: stale and child count (P3-34)', () => {
+  interface View {
+    id: string;
+    stale: boolean;
+    childCount: number | null;
+    status: string;
+  }
+  const view = async (key: string, id: string): Promise<View> => {
+    const res = await get(member, `/api/boards/${key}/proposals?limit=200`);
+    const found = res.json<{ items: View[] }>().items.find((p) => p.id === id);
+    if (found === undefined) throw new Error('proposal not listed');
+    return found;
+  };
+
+  it('marks a pending proposal whose item was archived as stale, and no other', async () => {
+    const { t, ids, items } = await pending(2);
+    expect(await view(t.key, ids[0] as string)).toMatchObject({ stale: false });
+    const archived = await f.exec(
+      'item.archive',
+      { itemId: items[0], expectedVersion: 1 },
+      f.user(U.owner),
+      t.key,
+    );
+    expect(archived.ok).toBe(true);
+    expect(await view(t.key, ids[0] as string)).toMatchObject({ stale: true, status: 'pending' });
+    expect(await view(t.key, ids[1] as string)).toMatchObject({ stale: false });
+    // Rejecting it is the way out.
+    const rejected = await post(member, `/api/boards/${t.key}/commands/proposal.reject`, {
+      input: { proposalId: ids[0] },
+    });
+    expect(rejected.statusCode).toBe(200);
+    expect(await view(t.key, ids[0] as string)).toMatchObject({ stale: false, status: 'rejected' });
+  });
+
+  it('counts the active descendants an archive with archiveChildren would take along, as they are now', async () => {
+    const t = await f.teamBoard();
+    const epic = await f.newItem(t, 'epic');
+    const child = await f.newItem(t, 'story', { parentId: epic.itemId });
+    await f.newItem(t, 'task', { parentId: child.itemId });
+    const id = await f.propose(t, 'item.archive', {
+      itemId: epic.itemId,
+      expectedVersion: 1,
+      archiveChildren: true,
+    });
+    expect(await view(t.key, id)).toMatchObject({ childCount: 2, stale: false });
+    // A child added since is counted: the number is the live one, not the one at proposal time.
+    await f.newItem(t, 'story', { parentId: epic.itemId });
+    expect(await view(t.key, id)).toMatchObject({ childCount: 3 });
+    const plain = await f.propose(t, 'item.archive', { itemId: child.itemId, expectedVersion: 1 });
+    expect(await view(t.key, plain)).toMatchObject({ childCount: null });
+  });
+});
+
+describe('GET proposals: what can be accepted on its own (P3-34)', () => {
+  it('names the change keys and their groups, and none for a command accepted whole', async () => {
+    const t = await f.teamBoard();
+    const item = await f.newItem(t);
+    const update = await f.propose(t, 'item.update', {
+      itemId: item.itemId,
+      expectedVersion: 1,
+      changes: { title: 'T', points: 3 },
+    });
+    const create = await f.propose(t, 'item.create', {
+      type: 'story',
+      title: 'Drafted',
+      criteria: [{ text: 'It works' }],
+    });
+    const res = await get(member, `/api/boards/${t.key}/proposals?status=pending`);
+    const byId = new Map(
+      res
+        .json<{
+          items: {
+            id: string;
+            changeKeys: string[];
+            keyGroups: { keys: string[]; required: boolean }[];
+          }[];
+        }>()
+        .items.map((p) => [p.id, p]),
+    );
+    expect(byId.get(update)?.changeKeys.sort()).toEqual(['points', 'title']);
+    expect(byId.get(create)?.changeKeys.sort()).toEqual(['criteria', 'title', 'type']);
+    expect(byId.get(create)?.keyGroups).toEqual([{ keys: ['type', 'title'], required: true }]);
+  });
+});
+
+describe('GET proposals: stale means archived after the proposal (P3-34 review)', () => {
+  it('does not call an item.unarchive proposal on an archived item stale, and accepting it works', async () => {
+    const t = await f.teamBoard();
+    const item = await f.newItem(t);
+    const archived = await f.exec(
+      'item.archive',
+      { itemId: item.itemId, expectedVersion: 1 },
+      f.user(U.owner),
+      t.key,
+    );
+    expect(archived.ok).toBe(true);
+    const id = await f.propose(t, 'item.unarchive', { itemId: item.itemId, expectedVersion: 2 });
+    const list = await get(member, `/api/boards/${t.key}/proposals?status=pending`);
+    expect(list.json<{ items: { id: string; stale: boolean }[] }>().items).toMatchObject([
+      { id, stale: false },
+    ]);
+    const res = await post(member, `/api/boards/${t.key}/commands/proposal.accept`, {
+      input: { proposalId: id },
+    });
+    expect(res.statusCode).toBe(200);
+    const [row] = await f.rows<{ archived_at: Date | null }>(
+      'select archived_at from items where id = $1',
+      [item.itemId],
+    );
+    expect(row?.archived_at).toBeNull();
+  });
+
+  it('is stale only for an archive that came after the proposal was made', async () => {
+    const t = await f.teamBoard();
+    const item = await f.newItem(t);
+    const id = await f.propose(t, 'item.update', {
+      itemId: item.itemId,
+      expectedVersion: 1,
+      changes: { title: 'T' },
+    });
+    const stale = async () =>
+      (await get(member, `/api/boards/${t.key}/proposals?status=pending`))
+        .json<{ items: { id: string; stale: boolean }[] }>()
+        .items.find((p) => p.id === id)?.stale;
+    expect(await stale()).toBe(false);
+    await f.exec(
+      'item.archive',
+      { itemId: item.itemId, expectedVersion: 1 },
+      f.user(U.owner),
+      t.key,
+    );
+    expect(await stale()).toBe(true);
+  });
+});
+
+describe('GET proposals: forged cursors are a 422, never a 500 (P3-34 review)', () => {
+  it('refuses timestamps that Postgres would not parse', async () => {
+    const { t } = await pending(2);
+    const id = randomUUID();
+    const forged = [
+      '9999999999',
+      '2026-13-45 99:99:99+00',
+      '1111111111111',
+      '2026-02-30 10:00:00+00',
+      '2026-01-01 10:00:60+00',
+      '2026-01-01 10:00:00+99',
+      '0000-01-01 10:00:00+00',
+    ];
+    for (const at of forged) {
+      const cursor = encodeCursor(
+        { kind: 'proposals', boardId: t.id, filter: filterHash({ status: undefined }) },
+        { at, id },
+      );
+      const res = await get(member, `/api/boards/${t.key}/proposals?cursor=${cursor}`);
+      expect([at, res.statusCode]).toEqual([at, 422]);
+      expect(errorOf(res).code).toBe('validation_failed');
+    }
+  });
+
+  it('accepts the real cursor the route made', async () => {
+    const { t } = await pending(3);
+    const first = (await get(member, `/api/boards/${t.key}/proposals?limit=1`)).json<{
+      nextCursor: string;
+    }>();
+    const next = await get(
+      member,
+      `/api/boards/${t.key}/proposals?limit=1&cursor=${first.nextCursor}`,
+    );
+    expect(next.statusCode).toBe(200);
   });
 });

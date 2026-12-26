@@ -64,3 +64,31 @@ describe('invalidationsFor Anson status', () => {
     ]);
   });
 });
+
+describe('invalidationsFor the right panel (P3-34)', () => {
+  const panel = ['board', 'ANS', 'panel'];
+
+  it('refreshes it for item, comment, sprint and Anson autonomy events', () => {
+    for (const type of [
+      'item.updated',
+      'comment.added',
+      'sprint.started',
+      'board.autonomyLevelSet',
+    ]) {
+      expect([type, invalidationsFor('ANS', type)]).toEqual([
+        type,
+        expect.arrayContaining([panel]),
+      ]);
+    }
+  });
+
+  it('refreshes it with the whole board for proposal and undo events', () => {
+    for (const type of ['proposal.created', 'undo.event']) {
+      expect(invalidationsFor('ANS', type)).toEqual([['board', 'ANS']]);
+    }
+  });
+
+  it('leaves it alone for a rank rebalance', () => {
+    expect(invalidationsFor('ANS', 'board.ranksRebalanced')).not.toContainEqual(panel);
+  });
+});

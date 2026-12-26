@@ -34,8 +34,10 @@ export type ProposalAcceptInput = z.infer<typeof proposalAcceptInput>;
 export const proposalRejectInput = z.strictObject({ proposalId: Id, reason: Reason.optional() });
 export type ProposalRejectInput = z.infer<typeof proposalRejectInput>;
 
+/** Proposal ids as the batch compares them: a uuid has one canonical, lower-case spelling, so
+ * `ABC...` and `abc...` are one proposal (and a repeat). */
 const ProposalIds = z
-  .array(Id)
+  .array(Id.transform((id) => id.toLowerCase()))
   .min(1)
   .max(PROPOSAL_BATCH_MAX)
   .refine((ids) => new Set(ids).size === ids.length, { message: 'must not repeat an id' });

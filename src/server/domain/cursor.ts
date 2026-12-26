@@ -10,7 +10,7 @@ export const MAX_CURSOR_LENGTH = 400;
 /** What a cursor is good for: one kind of list on one board (and, for a list that belongs to an
  * entity such as an item's history, that entity). A cursor from anywhere else is refused. */
 export interface CursorScope {
-  kind: 'items' | 'history' | 'events' | 'sprints' | 'activity';
+  kind: 'items' | 'history' | 'events' | 'sprints' | 'activity' | 'proposals';
   boardId: string;
   /** The entity the list belongs to (an item id), when it has one. */
   entityId?: string;

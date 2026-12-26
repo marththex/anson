@@ -871,3 +871,159 @@ main:focus {
     min-width: 0;
   }
 }
+
+/* Home right panel (design 16.3): beside the chat from 1100 px, under it as tabs below. */
+.home-layout {
+  display: grid;
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (min-width: 1100px) {
+  .home-layout {
+    grid-template-columns: minmax(0, 1fr) 21.25rem;
+  }
+
+  .home-layout .chat-pane {
+    max-width: none;
+  }
+}
+
+.right-panel {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.right-panel [role='tablist'] {
+  display: flex;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.right-panel [role='tab'] {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 0.5rem 0.5rem 0 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.right-panel [role='tab'][aria-selected='true'] {
+  border-color: var(--border);
+  background: var(--surface);
+  font-weight: 600;
+}
+
+.panel-section h2 {
+  margin: 0 0 0.5rem;
+}
+
+.panel-section h2:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.panel-message:empty {
+  display: none;
+}
+
+.panel-cards,
+.panel-notices,
+.run-events,
+.run-report,
+.proposal-diff {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.panel-cards {
+  display: grid;
+  gap: 0.75rem;
+  margin-block: 0.5rem;
+}
+
+.proposal-card,
+.run-card {
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.proposal-head {
+  display: flex;
+  align-items: start;
+  gap: 0.5rem;
+}
+
+.proposal-head h3,
+.run-card h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.proposal-meta,
+.run-meta {
+  margin: 0.25rem 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.proposal-diff li {
+  padding: 0.125rem 0;
+}
+
+.proposal-diff del,
+.proposal-conflict del {
+  color: var(--muted);
+}
+
+.proposal-conflict {
+  margin-block: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-inline-start: 4px solid var(--accent);
+}
+
+.proposal-conflict h4 {
+  margin: 0 0 0.25rem;
+}
+
+.proposal-stale,
+.proposal-result {
+  margin: 0.5rem 0;
+  font-weight: 600;
+}
+
+.proposal-actions,
+.run-actions,
+.batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.proposal-actions textarea {
+  width: 100%;
+}
+
+.run-event {
+  padding: 0.375rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.run-event p {
+  margin: 0;
+}
+
+.run-card h3:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
