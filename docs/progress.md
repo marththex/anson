@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-40 — Ollama e2e infrastructure: project `ollama`, preflight, shared setup, npm script
-- Last updated: 2026-12-26 (tasks done: 94/162)
+- Current task: P3-41 — Ollama scenarios 1 and 2: Test connection and story draft
+- Last updated: 2026-12-26 (tasks done: 95/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 
@@ -19,6 +19,7 @@
 - Host: Windows 11, Node 22.16 (brief wants 24; see decisions), npm 10.9, 61 GB RAM, RTX 5080.
 - Docker: Docker Desktop 29.10.1 (Compose v5.8.1), installed 2026-12-16. Not on Git Bash PATH in old shells; use PowerShell or `/c/Users/admin/AppData/Local/Programs/DockerDesktop/resources/bin/docker.exe` (add that folder to PATH).
 - Ollama: running at `http://localhost:11434/v1` with `qwen3:14b`, `qwen3.5:9b`, `qwen2.5vl:7b`, `nomic-embed-text`. No `gpt-oss:20b`.
+- Ollama e2e (P3-40 canary, 2026-12-25): model `qwen3:14b`, `context_window` 16384, `ANSON_E2E_REQUIRE_OLLAMA=1`: preflight probe passed (requested 15,892 tokens, server reported 15,919), `e2e/ollama/canary.spec.ts` passed (2.2 s spec, 17.7 s run).
 - Git remote: `origin` → https://github.com/marththex/anson.git
 
 ## Phases

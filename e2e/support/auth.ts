@@ -21,11 +21,24 @@ export function llmUrl(): string {
   return url;
 }
 
-export type Instance = 'seeded' | 'llm';
+/** The seeded instance of the Ollama project (e2e/ollama/global-setup.ts). */
+export function ollamaAppUrl(): string {
+  const url = process.env.ANSON_E2E_OLLAMA_APP_URL;
+  if (!url)
+    throw new Error('ANSON_E2E_OLLAMA_APP_URL is not set: run through `npm run test:e2e:ollama`.');
+  return url;
+}
+
+export type Instance = 'seeded' | 'llm' | 'ollama';
 
 /** The demo password comes from the environment that global setup filled; it is never printed. */
 function demoPassword(instance: Instance): string {
-  const name = instance === 'llm' ? 'ANSON_E2E_LLM_PASSWORD' : 'ANSON_E2E_DEMO_PASSWORD';
+  const name =
+    instance === 'llm'
+      ? 'ANSON_E2E_LLM_PASSWORD'
+      : instance === 'ollama'
+        ? 'ANSON_E2E_OLLAMA_PASSWORD'
+        : 'ANSON_E2E_DEMO_PASSWORD';
   const password = process.env[name];
   if (!password) throw new Error(`${name} is not set: run through \`npm run e2e\`.`);
   return password;
@@ -47,7 +60,7 @@ export async function openAs(
   // its own address has a rate-limit budget of its own.
   const address = `10.${randomInt(256)}.${randomInt(256)}.${randomInt(1, 255)}`;
   const context = await browser.newContext({
-    baseURL: instance === 'llm' ? llmUrl() : seededUrl(),
+    baseURL: instance === 'llm' ? llmUrl() : instance === 'ollama' ? ollamaAppUrl() : seededUrl(),
     extraHTTPHeaders: { 'X-Forwarded-For': address },
   });
   const page = await context.newPage();

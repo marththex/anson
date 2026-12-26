@@ -3718,7 +3718,7 @@
       "verify": [
         "ANSON_E2E_REQUIRE_OLLAMA=1 npm run test:e2e:ollama -- e2e/ollama/canary.spec.ts"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P3-41",

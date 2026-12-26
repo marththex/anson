@@ -25,7 +25,7 @@
     "verify": "npm run lint && npm run typecheck && npm run test:cov && npm run build",
     "e2e": "playwright test --project=chromium",
     "test:e2e:smoke": "playwright test --project=smoke",
-    "test:e2e:ollama": "node -e \"console.error('npm run test:e2e:ollama is not implemented until P3-40'); process.exit(1)\"",
+    "test:e2e:ollama": "playwright test -c playwright.ollama.config.ts --project=ollama",
     "eval": "node -e \"console.error('npm run eval is not implemented until P6-05'); process.exit(1)\"",
     "seed:demo": "tsx scripts/seed-demo.ts",
     "check:prod-deps": "node scripts/check-prod-deps.mjs",

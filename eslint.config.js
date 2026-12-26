@@ -13,6 +13,7 @@ const typedFiles = [
   'evals/**/*.{ts,tsx}',
   'scripts/**/*.{ts,tsx}',
   'playwright.config.ts',
+  'playwright.ollama.config.ts',
 ];
 
 // Guards for no-restricted-syntax. Flat config replaces a rule's options per block, so each block
@@ -78,6 +79,7 @@ const configFiles = [
   'jest.config.mjs',
   'vite.config.ts',
   'playwright.config.ts',
+  'playwright.ollama.config.ts',
   // Jest requires a default export from globalSetup and globalTeardown.
   'global-setup.ts',
   'global-teardown.ts',
