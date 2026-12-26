@@ -3,8 +3,8 @@
 ## Current state
 
 - Phase: 2
-- Current task: P3-42 — Ollama scenarios 5 and 6: Autopilot change with undo, Supervised proposal
-- Last updated: 2026-12-26 (tasks done: 96/162)
+- Current task: P4-01 — Metrics timeline loader, stateAt, and board calendar (time zones, working days)
+- Last updated: 2026-12-26 (tasks done: 97/162)
 
 ## Model IDs (confirmed by probe steps on 2026-12-15)
 
@@ -21,6 +21,7 @@
 - Ollama: running at `http://localhost:11434/v1` with `qwen3:14b`, `qwen3.5:9b`, `qwen2.5vl:7b`, `nomic-embed-text`. No `gpt-oss:20b`.
 - Ollama e2e (P3-40 canary, 2026-12-25): model `qwen3:14b`, `context_window` 16384, `ANSON_E2E_REQUIRE_OLLAMA=1`: preflight probe passed (requested 15,892 tokens, server reported 15,919), `e2e/ollama/canary.spec.ts` passed (2.2 s spec, 17.7 s run).
 - Ollama e2e scenarios 1 and 2 (P3-41, 2026-12-25): model `qwen3:14b`, `context_window` 16384, `ANSON_E2E_REQUIRE_OLLAMA=1`. `test-connection.spec.ts` and `draft-story.spec.ts` passed on the first attempt, no retries, in all three green runs (run A 28.2 s for both specs: 5.6 s and 8.2 s; run B, the whole project with the canary, 31.1 s: canary 2.2 s, draft 8.2 s, test connection 6.1 s). An earlier run failed 3 times on spec bugs of mine (Stop button still visible while a tool-calling run continues; the tier test returns the report on all three tiers), fixed in the specs, not model flakiness. No model flakiness seen: tool call 3 of 3, JSON schema native, streaming sse. Draft: no clarifying question, 0 replies, 1 story created, 5 criteria, 27-character title, event reason non-empty, trigger `request`, Anson marker visible in the Backlog. Template check (P3-21 review A2): the model followed the instructions and treated the merged data block as data (it called the create tool on the first turn); no template problem observed. After the review fixes, the whole Ollama project (canary, test connection, draft story) passed in 36 s with no retries.
+- Ollama e2e scenarios 5 and 6 (P3-42, 2026-12-25): model `qwen3:14b`, `context_window` 16384, `ANSON_E2E_REQUIRE_OLLAMA=1`. `autopilot-undo.spec.ts` and `supervised-proposal.spec.ts` passed on the first attempt, no retries, in every run (the two specs alone 20.9 s; the whole project of five specs on one shared app three times: 36.2 s, 40.6 s, 36.7 s; autopilot 2.5-2.6 s, supervised 2.5-2.6 s; the reviewer also saw 40.4 s and 4 passes with --repeat-each=2). No flakiness seen. Each attempt makes one fresh task in To Do, in the active sprint, so every attempt adds one task to the shared DEMO board (later specs must not count on the board totals). Moving to Review is not a Parking Lot move, so `change_scope_active` does not fire and the outcome is as in a sprintless item. Autopilot (move_item=auto): no clarifying question, the model moved the item to Review with a reason and trigger `request`, Undo from the run card returned it to To Do and the feed holds an event with `undoOf` set to Anson's move. Supervised (move_item=ask): no question, the item stayed in To Do, one pending item.move proposal whose preview is columnId from To Do to Review, shown in Needs you; Accept moved the item to Review and the proposal is accepted. `draft-story.spec.ts` now uses the shared helpers (12.3 s and 12.7 s, 7 criteria in the first run).
 - Git remote: `origin` → https://github.com/marththex/anson.git
 
 ## Phases

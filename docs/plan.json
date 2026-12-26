@@ -3783,7 +3783,7 @@
       "verify": [
         "ANSON_E2E_REQUIRE_OLLAMA=1 npm run test:e2e:ollama -- e2e/ollama/autopilot-undo.spec.ts e2e/ollama/supervised-proposal.spec.ts"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "P4-01",

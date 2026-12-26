@@ -134,9 +134,25 @@ export async function waitForFinishedRun(
 ): Promise<StoredMessage[]> {
   const fresh = async (): Promise<StoredMessage[]> =>
     (await assistantMessages(api, board)).filter((m) => !known.has(m.id));
-  await expect
-    .poll(async () => (await fresh()).length > 0, { timeout: timeoutMs, intervals: [2_000] })
-    .toBe(true);
+  try {
+    await expect
+      .poll(async () => (await fresh()).length > 0, { timeout: timeoutMs, intervals: [2_000] })
+      .toBe(true);
+  } catch {
+    const status = await api
+      .get<{ paused: boolean; mode?: string; budget: { usedTokens: number } }>(
+        `/api/boards/${board}/anson/status`,
+      )
+      .catch(() => undefined);
+    const stop = await page.getByRole('button', { name: 'Stop', exact: true }).count();
+    throw new Error(
+      `Anson stored no reply within ${Math.round(timeoutMs / 1000)} s; last run state: ` +
+        `stop button ${stop > 0 ? 'shown (run still going)' : 'not shown'}, ` +
+        (status === undefined
+          ? 'status unreadable'
+          : `paused=${status.paused}, used tokens=${status.budget.usedTokens}`),
+    );
+  }
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0, {
     timeout: timeoutMs,
   });
@@ -172,4 +188,194 @@ export async function resetAnsonState(
   }
   const status = await api.get<{ paused: boolean }>(`/api/boards/${board}/anson/status`);
   if (status.paused) await api.command('anson.resume', {}, board);
+}
+
+export interface BoardColumn {
+  id: string;
+  name: string;
+  rank: string;
+}
+
+/** The board's columns in board order, read through the API (no hard-coded ids). */
+export async function boardColumns(api: Api, board: string): Promise<BoardColumn[]> {
+  const read = await api.get<{ columns: BoardColumn[] }>(`/api/boards/${board}`);
+  return [...read.columns].sort((a, b) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0));
+}
+
+/** The column with this name; a missing one fails the spec with the names that exist. */
+export function columnNamed(columns: readonly BoardColumn[], name: string): BoardColumn {
+  const found = columns.find((c) => c.name === name);
+  if (found === undefined) {
+    throw new Error(
+      `No column "${name}" on the board (has ${columns.map((c) => c.name).join(', ')}).`,
+    );
+  }
+  return found;
+}
+
+export interface FreshItem {
+  key: string;
+  id: string;
+  /** True when the task was made in the board's active sprint. */
+  inSprint: boolean;
+}
+
+/**
+ * Makes a new task in the column (and in the active sprint, when the board has one) through the command API. Each attempt of a spec makes its own, so
+ * a retry never meets an item that an earlier attempt moved, and no other spec touches it.
+ */
+export async function makeItemIn(api: Api, board: string, columnId: string): Promise<FreshItem> {
+  const stamp = Math.random().toString(36).slice(2, 7);
+  const read = await api.get<{ sprint: { id: string; state: string } | null }>(
+    `/api/boards/${board}`,
+  );
+  const sprintId = read.sprint?.state === 'active' ? read.sprint.id : undefined;
+  const out = await api.command<{ value: { key: string; itemId: string } }>(
+    'item.create',
+    {
+      type: 'task',
+      title: `Check the sprint report layout ${stamp}`,
+      columnId,
+      ...(sprintId === undefined ? {} : { sprintId }),
+    },
+    board,
+  );
+  return { key: out.value.key, id: out.value.itemId, inSprint: sprintId !== undefined };
+}
+
+/** Where an item is now, read through the API. */
+export async function itemColumn(
+  api: Api,
+  board: string,
+  key: string,
+): Promise<{ columnId: string; columnName: string; version: number }> {
+  const view = await api.get<{ item: { columnId: string; columnName: string; version: number } }>(
+    `/api/boards/${board}/items/${key}`,
+  );
+  return view.item;
+}
+
+export interface FeedEvent {
+  id: number;
+  type: string;
+  itemKey: string | null;
+  actor: { type: string };
+  trigger: { type: string; ref: string | null } | null;
+  reason: string | null;
+  runId: string | null;
+  undoOf: number | null;
+}
+
+/** The id of the newest event on the board (0 when none), the cursor for `eventsAfter`. */
+export async function latestEventId(api: Api, board: string): Promise<number> {
+  const feed = await api.get<{ items: FeedEvent[] }>(`/api/boards/${board}/events?limit=1`);
+  return feed.items[0]?.id ?? 0;
+}
+
+/** Events after the cursor, oldest first, optionally of one type. */
+export async function eventsAfter(
+  api: Api,
+  board: string,
+  after: number,
+  type?: string,
+): Promise<FeedEvent[]> {
+  const filter = type === undefined ? '' : `&type=${encodeURIComponent(type)}`;
+  const feed = await api.get<{ items: FeedEvent[] }>(
+    `/api/boards/${board}/events?after=${after}&limit=200${filter}`,
+  );
+  return [...feed.items].reverse();
+}
+
+export interface StoredProposal {
+  id: string;
+  commandName: string;
+  itemKey: string | null;
+  status: string;
+  reason: string;
+  input: Record<string, unknown>;
+  preview: { field: string; from: unknown; to: unknown }[];
+}
+
+/** The board's proposals with a status. */
+export async function proposalsWith(
+  api: Api,
+  board: string,
+  status: 'pending' | 'accepted',
+): Promise<StoredProposal[]> {
+  const list = await api.get<{ items: StoredProposal[] }>(
+    `/api/boards/${board}/proposals?status=${status}&limit=200`,
+  );
+  return list.items;
+}
+
+/** Opens a new chat thread on the Home page and waits until the box accepts a message. */
+export async function openFreshThread(page: Page, board: string): Promise<void> {
+  await page.goto(`/b/${board}`);
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  const fresh = page.getByRole('button', { name: 'New thread', exact: true });
+  await expect(page.getByRole('textbox', { name: 'Message Anson' })).toBeEnabled();
+  if (await fresh.isEnabled()) await fresh.click();
+}
+
+/** Sends a chat message and waits until it shows in the conversation. */
+export async function sendChat(page: Page, text: string): Promise<void> {
+  const box = page.getByRole('textbox', { name: 'Message Anson' });
+  await expect(box).toBeEnabled();
+  await box.fill(text);
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(
+    page.getByRole('log', { name: 'Conversation with Anson' }).getByText(text, { exact: true }),
+  ).toBeVisible();
+}
+
+/**
+ * Sends `request`, waits for the run to end, and repeats with `reply` while `done` is false and the
+ * run ended with plain text (a clarifying question), at most `maxReplies` times. Fails fast, with
+ * `unexpected` naming the problem, on a state the request must not produce, and on a run that
+ * ended with no text and no result (an error, a stop or an empty reply). Returns the counts.
+ */
+export async function requestUntil(
+  page: Page,
+  api: Api,
+  board: string,
+  known: Set<string>,
+  step: {
+    request: string;
+    reply: string;
+    maxReplies: number;
+    done: () => Promise<boolean>;
+    unexpected: () => Promise<string | undefined>;
+  },
+): Promise<{ questions: number; replies: number; finished: boolean }> {
+  let questions = 0;
+  let replies = 0;
+  await sendChat(page, step.request);
+  for (;;) {
+    const fresh = await waitForFinishedRun(page, api, board, known);
+    for (const m of fresh) known.add(m.id);
+    const problem = await step.unexpected();
+    expect(problem, problem ?? '').toBeUndefined();
+    if (await step.done()) return { questions, replies, finished: true };
+    const last = fresh.at(-1);
+    expect(
+      (last?.text ?? '').trim().length > 0 && last?.partial === undefined,
+      'the run ended with no answer text and no result (an error, a stop or an empty reply)',
+    ).toBe(true);
+    questions += 1;
+    if (replies >= step.maxReplies) return { questions, replies, finished: false };
+    replies += 1;
+    await sendChat(page, step.reply);
+  }
+}
+
+/**
+ * One line that names what Anson did since the cursor: event types, item keys and run ids (no model
+ * text), for a failure message.
+ */
+export async function ansonEventsSummary(api: Api, board: string, after: number): Promise<string> {
+  const mine = (await eventsAfter(api, board, after)).filter((e) => e.actor.type === 'anson');
+  if (mine.length === 0) return 'Anson made no events';
+  return mine
+    .map((e) => `${e.type} ${e.itemKey ?? '-'}${e.undoOf === null ? '' : ` (undo of ${e.undoOf})`}`)
+    .join('; ');
 }
