@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { NavLink, useMatch } from 'react-router';
 import type { ReactNode } from 'react';
+import { AnsonStatus } from '../features/anson/AnsonOff.js';
 import { useAuth } from './auth.js';
 import { BoardSwitcher } from './BoardSwitcher.js';
 import { clearLastBoard, hasOtherUsersBoard, readLastBoard } from './boards.js';
@@ -43,6 +44,12 @@ function MainNav(): ReactNode {
   );
 }
 
+/** Says so in the sidebar while no model is connected (REQ-CHAT-06). Shows nothing when unknown. */
+function SidebarAnsonStatus(): ReactNode {
+  const match = useMatch('/b/:key/*');
+  return <AnsonStatus boardKey={match?.params.key} />;
+}
+
 /**
  * Forgets a remembered board stored for another user (the entry holds its user id, so it is also ignored until then). The cache itself is emptied by
  * AuthProvider before the new user state is set. Sign-out clears the remembered board in SignOut;
@@ -76,6 +83,7 @@ export function Shell(): ReactNode {
           <aside className="app-sidebar" aria-label="Boards and pages">
             <BoardSwitcher />
             <MainNav />
+            <SidebarAnsonStatus />
           </aside>
         ) : null}
         <main id="main" tabIndex={-1}>

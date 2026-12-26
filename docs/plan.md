@@ -1418,6 +1418,7 @@ Commands, in order (all must pass):
   - No model connected: chat, Ask Anson, suggested prompts and the mic show a disabled state linking to Settings, Models; paused, provider failure, timeout and budget stop render clear notices (never an endless spinner).
   - Responses applied only if still current (cancel on unmount and thread change); tests with a mocked stream cover retract, error notices and disabled state.
   - Carry-over from the P2-15 review: if the ⌘K box searches items, full-text matches after the key buckets are ordered by relevance (ts_rank) rather than item number, keeping keyset paging stable.
+  - Carry-over from P3-32: reuse AnsonOffNotice and useModelConnected (src/web/features/anson/AnsonOff.tsx) for every Anson surface (chat, suggested prompts, sidebar status) so a board without a model shows Anson visibly off with a Connect a model link (Admins) or Ask an admin (others), and give the anson-off, anson-status and chat-log classes their styles in light and dark (axe-clean).
 - Verify: `npm test -- src/web/features/chat src/web/pages/HomePage`.
 
 ### P3-34 · Right panel: Needs you, What Anson did, undo, batch approval

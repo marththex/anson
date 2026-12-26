@@ -60,7 +60,7 @@ type Phase =
   | { kind: 'wizard'; done: string[]; skipped: string[]; boardKey?: string | undefined }
   | { kind: 'to-board'; key: string }
   | { kind: 'no-session' }
-  | { kind: 'complete'; displayName?: string | undefined };
+  | { kind: 'complete'; displayName?: string | undefined; modelSkipped?: boolean };
 
 function serverProblem(path: string, message: string): FieldProblem | undefined {
   const name = path.split('.')[0] ?? '';
@@ -127,9 +127,13 @@ export function Setup(): ReactNode {
         setPhase(
           boardKey !== undefined
             ? { kind: 'to-board', key: boardKey }
-            : { kind: 'complete', displayName: signedInName },
+            : {
+                kind: 'complete',
+                displayName: signedInName,
+                modelSkipped: skipped.includes('model'),
+              },
         );
-      } else if (step === 'invite' && boardKey === undefined) {
+      } else if ((step === 'invite' || step === 'project') && boardKey === undefined) {
         // The board is gone from the list: offer step 3 again.
         setPhase({ kind: 'wizard', done: done.filter((s) => s !== 'board'), skipped });
       } else if (step === 'board' && boardKey !== undefined) {
@@ -166,11 +170,11 @@ export function Setup(): ReactNode {
       <Wizard
         initial={{ done: phase.done, skipped: phase.skipped }}
         boardKey={phase.boardKey}
-        onFinished={(key) =>
+        onFinished={(key, modelSkipped) =>
           setPhase(
             key !== undefined
               ? { kind: 'to-board', key }
-              : { kind: 'complete', displayName: signedInName },
+              : { kind: 'complete', displayName: signedInName, modelSkipped },
           )
         }
       />
@@ -208,7 +212,7 @@ export function Setup(): ReactNode {
     return (
       <section>
         <WizardProgress current="complete" done={['admin']} />
-        <SetupComplete displayName={phase.displayName} />
+        <SetupComplete displayName={phase.displayName} modelSkipped={phase.modelSkipped === true} />
       </section>
     );
   }

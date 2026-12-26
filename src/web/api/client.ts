@@ -73,6 +73,44 @@ export class ApiClient {
     return ok(payload as T);
   }
 
+  /**
+   * POSTs JSON and returns the live `text/event-stream` response (the caller reads `body`). An
+   * error answer (4xx, 5xx) is parsed like any other request. The signal also stops the reading.
+   */
+  async openStream(
+    path: string,
+    body: unknown,
+    signal: AbortSignal,
+  ): Promise<Result<Response, CommandError>> {
+    const headers: Record<string, string> = {
+      Accept: 'text/event-stream',
+      'Content-Type': 'application/json',
+    };
+    if (this.csrfToken) headers['X-CSRF-Token'] = this.csrfToken;
+    let response: Response;
+    try {
+      response = await fetch(path, {
+        method: 'POST',
+        headers,
+        credentials: 'same-origin',
+        body: JSON.stringify(body),
+        signal,
+      });
+    } catch (cause) {
+      if (signal.aborted) throw cause;
+      return err(commandError('internal', 'The server could not be reached.'));
+    }
+    if (response.ok) return ok(response);
+    let payload: unknown;
+    try {
+      const text = await response.text();
+      payload = text === '' ? undefined : JSON.parse(text);
+    } catch {
+      payload = undefined;
+    }
+    return err(parseError(response.status, payload));
+  }
+
   get<T>(path: string, signal?: AbortSignal): Promise<Result<T, CommandError>> {
     return this.request<T>('GET', path, signal ? { signal } : {});
   }

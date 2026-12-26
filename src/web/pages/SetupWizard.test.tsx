@@ -7,6 +7,7 @@ import { createQueryClient } from '../api/query.js';
 import { AuthProvider } from '../app/auth.js';
 import { Announcer } from '../components/Announcer.js';
 import { Setup } from './Setup.js';
+import { flush } from '../features/wizard/wizardTestKit.js';
 
 type Handler = (init: RequestInit | undefined) => Response | Promise<Response>;
 interface Call {
@@ -15,6 +16,9 @@ interface Call {
   body: unknown;
   headers: Record<string, string>;
 }
+
+/** Model and interview steps skipped: these tests are about the board and invite steps. */
+const MANUAL = ['model', 'project'];
 
 const admin = { id: 'u1', displayName: 'Ada Admin', role: 'admin' };
 
@@ -78,24 +82,26 @@ const boardList = (...keys: string[]): Response =>
 const failBody = (code: string, status: number): Response =>
   fakeResponse({ error: { code, message: 'x' } }, status);
 
-describe('setup wizard steps 3 and 4', () => {
+describe('setup wizard steps 3 and 4 (model skipped)', () => {
   afterEach(() => window.sessionStorage.clear());
 
-  it('shows steps 1, 3 and 4 only', async () => {
-    mount({ 'GET /api/setup/wizard': () => wizardBody(['admin']) });
+  it('lists all five steps with the model and interview steps skipped', async () => {
+    mount({ 'GET /api/setup/wizard': () => wizardBody(['admin'], MANUAL) });
     const progress = await screen.findByRole('navigation', { name: 'Setup progress' });
     const items = within(progress).getAllByRole('listitem');
     expect(items.map((li) => li.textContent)).toEqual([
       'Create the admin account (done)',
+      'Connect a model (skipped)',
       'Create the first board (current)',
       'Invite people (to do)',
+      'Tell Anson about the project (skipped)',
     ]);
   });
 
   it('creates the board, saves progress, makes an invite link and ends on the board', async () => {
     const user = userEvent.setup();
     const calls = mount({
-      'GET /api/setup/wizard': () => wizardBody(['admin']),
+      'GET /api/setup/wizard': () => wizardBody(['admin'], MANUAL),
       'POST /api/boards': created,
       'PUT /api/setup/wizard': echo,
       'POST /api/boards/OPS/invites': () =>
@@ -112,10 +118,10 @@ describe('setup wizard steps 3 and 4', () => {
     await waitFor(() => expect(heading).toHaveFocus());
     expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({
       done: ['admin', 'board'],
-      skipped: [],
+      skipped: MANUAL,
     });
     expect(calls.find((c) => c.method === 'PUT')?.headers['X-CSRF-Token']).toBe('tok');
-    expect(screen.getByText('Step 3 of 3: Invite people')).toBeInTheDocument();
+    expect(screen.getByText('Step 4 of 5: Invite people')).toBeInTheDocument();
 
     await user.selectOptions(screen.getByLabelText('Board role'), 'viewer');
     await user.click(screen.getByRole('button', { name: 'Create invite link' }));
@@ -133,13 +139,13 @@ describe('setup wizard steps 3 and 4', () => {
     await user.click(screen.getByRole('button', { name: 'Finish setup' }));
     expect(await screen.findByText('Board page')).toBeInTheDocument();
     const puts = calls.filter((c) => c.method === 'PUT');
-    expect(puts[1]?.body).toEqual({ done: ['admin', 'board', 'invite'], skipped: [] });
+    expect(puts[1]?.body).toEqual({ done: ['admin', 'board', 'invite'], skipped: MANUAL });
   });
 
   it('skips the invite step and still ends on the board', async () => {
     const user = userEvent.setup();
     const calls = mount({
-      'GET /api/setup/wizard': () => wizardBody(['admin']),
+      'GET /api/setup/wizard': () => wizardBody(['admin'], MANUAL),
       'POST /api/boards': created,
       'PUT /api/setup/wizard': echo,
     });
@@ -147,13 +153,16 @@ describe('setup wizard steps 3 and 4', () => {
     await user.click(await screen.findByRole('button', { name: 'Skip and finish' }));
     expect(await screen.findByText('Board page')).toBeInTheDocument();
     const puts = calls.filter((c) => c.method === 'PUT');
-    expect(puts[1]?.body).toEqual({ done: ['admin', 'board'], skipped: ['invite'] });
+    expect(puts[1]?.body).toEqual({
+      done: ['admin', 'board'],
+      skipped: ['model', 'invite', 'project'],
+    });
   });
 
   it('clears the remembered board when the wizard finishes', async () => {
     const user = userEvent.setup();
     mount({
-      'GET /api/setup/wizard': () => wizardBody(['admin']),
+      'GET /api/setup/wizard': () => wizardBody(['admin'], MANUAL),
       'POST /api/boards': created,
       'PUT /api/setup/wizard': echo,
     });
@@ -168,7 +177,7 @@ describe('setup wizard steps 3 and 4', () => {
   it('can revoke a link from the dialog', async () => {
     const user = userEvent.setup();
     const calls = mount({
-      'GET /api/setup/wizard': () => wizardBody(['admin', 'board']),
+      'GET /api/setup/wizard': () => wizardBody(['admin', 'board'], MANUAL),
       'GET /api/boards': () =>
         fakeResponse({ items: [{ key: 'OPS', archived: false }], nextCursor: null }),
       'POST /api/boards/OPS/invites': () =>
@@ -190,17 +199,17 @@ describe('setup wizard steps 3 and 4', () => {
 
   it('resumes at the invite step with the board found in the list', async () => {
     mount({
-      'GET /api/setup/wizard': () => wizardBody(['admin', 'board']),
+      'GET /api/setup/wizard': () => wizardBody(['admin', 'board'], MANUAL),
       'GET /api/boards': () =>
         fakeResponse({ items: [{ key: 'OPS', archived: false }], nextCursor: null }),
     });
     expect(await screen.findByRole('heading', { name: 'Invite people' })).toBeInTheDocument();
-    expect(screen.getByText('Step 3 of 3: Invite people')).toBeInTheDocument();
+    expect(screen.getByText('Step 4 of 5: Invite people')).toBeInTheDocument();
   });
 
   it('goes back to the board step when step 3 is saved but no board exists', async () => {
     mount({
-      'GET /api/setup/wizard': () => wizardBody(['admin', 'board']),
+      'GET /api/setup/wizard': () => wizardBody(['admin', 'board'], MANUAL),
       'GET /api/boards': () => fakeResponse({ items: [], nextCursor: null }),
     });
     expect(
@@ -210,7 +219,7 @@ describe('setup wizard steps 3 and 4', () => {
 
   it('leaves for the board when every shown step is done', async () => {
     mount({
-      'GET /api/setup/wizard': () => wizardBody(['admin', 'board', 'invite']),
+      'GET /api/setup/wizard': () => wizardBody(['admin', 'board', 'invite'], MANUAL),
       'GET /api/boards': () =>
         fakeResponse({ items: [{ key: 'OPS', archived: false }], nextCursor: null }),
     });
@@ -220,21 +229,21 @@ describe('setup wizard steps 3 and 4', () => {
   it('skipping the board step skips the invite step and shows Setup complete', async () => {
     const user = userEvent.setup();
     const calls = mount({
-      'GET /api/setup/wizard': () => wizardBody(['admin']),
+      'GET /api/setup/wizard': () => wizardBody(['admin'], MANUAL),
       'PUT /api/setup/wizard': echo,
     });
     await user.click(await screen.findByRole('button', { name: 'Skip for now' }));
     expect(await screen.findByRole('heading', { name: 'Setup complete' })).toBeInTheDocument();
     expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({
       done: ['admin'],
-      skipped: ['board', 'invite'],
+      skipped: ['model', 'board', 'invite', 'project'],
     });
   });
 
   it('keeps going to the invite step when saving progress fails', async () => {
     const user = userEvent.setup();
     mount({
-      'GET /api/setup/wizard': () => wizardBody(['admin']),
+      'GET /api/setup/wizard': () => wizardBody(['admin'], MANUAL),
       'POST /api/boards': created,
       'PUT /api/setup/wizard': () =>
         fakeResponse({ error: { code: 'internal', message: 'x' } }, 500),
@@ -246,7 +255,7 @@ describe('setup wizard steps 3 and 4', () => {
   it('shows a problem when the invite link cannot be created', async () => {
     const user = userEvent.setup();
     mount({
-      'GET /api/setup/wizard': () => wizardBody(['admin', 'board']),
+      'GET /api/setup/wizard': () => wizardBody(['admin', 'board'], MANUAL),
       'GET /api/boards': () =>
         fakeResponse({ items: [{ key: 'OPS', archived: false }], nextCursor: null }),
       'POST /api/boards/OPS/invites': () =>
@@ -265,7 +274,7 @@ describe('setup wizard steps 3 and 4', () => {
       JSON.stringify({ userId: 'u1', key: 'OPS' }),
     );
     const calls = mount({
-      'GET /api/setup/wizard': () => wizardBody(['admin', 'board']),
+      'GET /api/setup/wizard': () => wizardBody(['admin', 'board'], MANUAL),
       'GET /api/boards': () => boardList('AAA', 'OPS'),
       'POST /api/boards/OPS/invites': () => failBody('forbidden', 403),
     });
@@ -276,7 +285,7 @@ describe('setup wizard steps 3 and 4', () => {
   it('falls back to the first board when no key was saved', async () => {
     const user = userEvent.setup();
     const calls = mount({
-      'GET /api/setup/wizard': () => wizardBody(['admin', 'board']),
+      'GET /api/setup/wizard': () => wizardBody(['admin', 'board'], MANUAL),
       'GET /api/boards': () => boardList('AAA', 'OPS'),
       'POST /api/boards/AAA/invites': () => failBody('forbidden', 403),
     });
@@ -286,7 +295,7 @@ describe('setup wizard steps 3 and 4', () => {
 
   it('shows step 4 and saves the board step when a board exists but step 3 is not saved', async () => {
     const calls = mount({
-      'GET /api/setup/wizard': () => wizardBody(['admin']),
+      'GET /api/setup/wizard': () => wizardBody(['admin'], MANUAL),
       'GET /api/boards': () => boardList('OPS'),
       'PUT /api/setup/wizard': echo,
     });
@@ -294,7 +303,7 @@ describe('setup wizard steps 3 and 4', () => {
     expect(screen.queryByLabelText('Board name')).not.toBeInTheDocument();
     expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({
       done: ['admin', 'board'],
-      skipped: [],
+      skipped: MANUAL,
     });
   });
 
@@ -302,7 +311,7 @@ describe('setup wizard steps 3 and 4', () => {
     const user = userEvent.setup();
     let reads = 0;
     mount({
-      'GET /api/setup/wizard': () => wizardBody(['admin', 'board', 'invite']),
+      'GET /api/setup/wizard': () => wizardBody(['admin', 'board', 'invite'], MANUAL),
       'GET /api/boards': () => (++reads === 1 ? failBody('internal', 500) : boardList('OPS')),
     });
     await user.click(await screen.findByRole('button', { name: 'Try again' }));
@@ -315,21 +324,21 @@ describe('setup wizard steps 3 and 4', () => {
       release = resolve;
     });
     const calls = mount({
-      'GET /api/setup/wizard': () => wizardBody(['admin']),
+      'GET /api/setup/wizard': () => wizardBody(['admin'], MANUAL),
       'GET /api/boards': () => slow,
     });
     await waitFor(() => expect(calls.some((c) => c.url === '/api/boards')).toBe(true));
     calls.unmount();
     release(boardList('OPS'));
     await slow;
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await flush();
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
   });
 
   it('says so when invite links are rate limited', async () => {
     const user = userEvent.setup();
     mount({
-      'GET /api/setup/wizard': () => wizardBody(['admin', 'board']),
+      'GET /api/setup/wizard': () => wizardBody(['admin', 'board'], MANUAL),
       'GET /api/boards': () => boardList('OPS'),
       'POST /api/boards/OPS/invites': () => failBody('rate_limited', 429),
     });
@@ -342,7 +351,7 @@ describe('setup wizard steps 3 and 4', () => {
     let revokes = 0;
     let release: (res: Response) => void = () => undefined;
     mount({
-      'GET /api/setup/wizard': () => wizardBody(['admin', 'board']),
+      'GET /api/setup/wizard': () => wizardBody(['admin', 'board'], MANUAL),
       'GET /api/boards': () => boardList('OPS'),
       'POST /api/boards/OPS/invites': () =>
         fakeResponse(
@@ -369,7 +378,7 @@ describe('setup wizard steps 3 and 4', () => {
   it('disables Skip while the board is being created', async () => {
     const user = userEvent.setup();
     mount({
-      'GET /api/setup/wizard': () => wizardBody(['admin']),
+      'GET /api/setup/wizard': () => wizardBody(['admin'], MANUAL),
       'GET /api/boards': () => boardList(),
       'POST /api/boards': () => new Promise<Response>(() => undefined),
     });

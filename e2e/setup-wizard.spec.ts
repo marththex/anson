@@ -91,8 +91,13 @@ test('setup creates the admin and the first board, then the browser is closed', 
     await fillAdminForm(page, setupCode());
     await page.getByRole('button', { name: 'Create admin account' }).click();
 
+    // Step 2 (connect a model) is skipped here: the model step against the fake model server is a
+    // later e2e. Skipping leaves Anson visibly off with a "Connect a model" link.
+    await expect(page.getByRole('heading', { name: 'Connect a model' })).toBeVisible();
+    await page.getByRole('button', { name: 'Skip for now' }).click();
     await expect(page.getByRole('heading', { name: 'Create the first board' })).toBeVisible();
-    await expect(page.getByText('Step 2 of 3: Create the first board')).toBeVisible();
+    await expect(page.getByText('Step 3 of 5: Create the first board')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Connect a model' })).toBeVisible();
     await axeBothSchemes(page, 'wizard board step');
     await shot(page, 'board-step');
 
@@ -131,7 +136,7 @@ test('returning resumes at the invite step, an invite is accepted, and setup fin
     expect(progress.done).toEqual(expect.arrayContaining(['admin', 'board']));
     await page.goto('/setup');
     await expect(page.getByRole('heading', { name: 'Invite people' })).toBeVisible();
-    await expect(page.getByText('Step 3 of 3: Invite people')).toBeVisible();
+    await expect(page.getByText('Step 4 of 5: Invite people')).toBeVisible();
     await expect(page.getByText('Create the first board (done)')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Create the first board' })).toHaveCount(0);
 

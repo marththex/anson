@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, useLatest } from '../../api/client.js';
 import { ApiQueryError, getJson } from '../../api/query.js';
 import { useAnnouncer } from '../../components/Announcer.js';
+import { invalidateAnsonPrompts } from '../anson/AnsonOff.js';
 import { ConnectionTest } from './ConnectionTest.js';
 import { ProviderForm, providerProblem } from './ProviderForm.js';
 import { TierMapping } from './TierMapping.js';
@@ -11,7 +12,7 @@ import { formatWhen } from './modelTypes.js';
 import type { ProviderRowView, TiersResponse } from './modelTypes.js';
 
 const PROVIDERS_KEY = ['admin', 'providers'] as const;
-const TIERS_KEY = ['admin', 'tiers'] as const;
+export const TIERS_KEY = ['admin', 'tiers'] as const;
 
 const FORMAT_NAMES = { responses: 'Responses', chat_completions: 'Chat Completions' } as const;
 
@@ -84,6 +85,7 @@ export function ModelsTab(): ReactNode {
     Promise.all([
       queryClient.invalidateQueries({ queryKey: PROVIDERS_KEY }),
       queryClient.invalidateQueries({ queryKey: TIERS_KEY }),
+      invalidateAnsonPrompts(queryClient),
     ]);
 
   const forbidden = [providers.error, tiers.error].some(
@@ -297,6 +299,7 @@ export function ModelsTab(): ReactNode {
         onChanged={(next) => {
           queryClient.setQueryData(TIERS_KEY, next);
           void queryClient.invalidateQueries({ queryKey: PROVIDERS_KEY });
+          void invalidateAnsonPrompts(queryClient);
         }}
       />
     </section>

@@ -4,8 +4,11 @@ import { api, useLatest } from '../../api/client.js';
 import { useAuth } from '../../app/auth.js';
 import type { WizardState, WizardStep } from '../../../shared/wizard.js';
 import { StepBoard } from './StepBoard.js';
+import { StepInterview } from './StepInterview.js';
 import { StepInvite } from './StepInvite.js';
+import { StepModel } from './StepModel.js';
 import { clearWizardBoard, writeWizardBoard } from './wizardBoard.js';
+import { AnsonOffNotice } from '../anson/AnsonOff.js';
 import { WizardProgress, knownSteps, visibleStep } from './WizardSteps.js';
 
 export interface WizardProgressState {
@@ -14,7 +17,8 @@ export interface WizardProgressState {
 }
 
 /**
- * Setup steps 3 and 4 (steps 2 and 5 arrive in Phase 3). Progress is saved with
+ * The setup steps after the admin account: connect a model (skippable), the first board, invites and,
+ * when a model is connected, "Tell Anson about the project". Progress is saved with
  * `PUT /api/setup/wizard` after every step, so a reload resumes at the server's step. The board key
  * is held here for step 4; a reload at step 4 gets it back from the caller (`boardKey`).
  */
@@ -26,7 +30,7 @@ export function Wizard({
   initial: WizardProgressState;
   boardKey?: string | undefined;
   /** Called when every shown step is settled; the key is the board made or found, if any. */
-  onFinished: (boardKey: string | undefined) => void;
+  onFinished: (boardKey: string | undefined, modelSkipped: boolean) => void;
 }): ReactNode {
   const begin = useLatest();
   const { state } = useAuth();
@@ -54,8 +58,8 @@ export function Wizard({
     if (saving) return;
     setSaving(true);
     const current = begin();
-    const done = [...new Set([...knownSteps(progress.done), ...(add.done ?? [])])];
-    const skipped = [...new Set([...knownSteps(progress.skipped), ...(add.skipped ?? [])])];
+    const done = knownSteps([...progress.done, ...(add.done ?? [])]);
+    const skipped = knownSteps([...progress.skipped, ...(add.skipped ?? [])]);
     const next = await save(done, skipped);
     if (!current()) return;
     setSaving(false);
@@ -64,18 +68,30 @@ export function Wizard({
     setProgress(next);
     if (visibleStep(next.done, next.skipped) === 'complete') {
       clearWizardBoard();
-      onFinished(key);
+      onFinished(key, next.skipped.includes('model'));
     }
   };
 
   return (
     <section>
       <WizardProgress current={step} done={progress.done} skipped={progress.skipped} />
+      {progress.skipped.includes('model') && step !== 'complete' ? (
+        <AnsonOffNotice>
+          The board works manually; chat, drafting and suggestions stay off.{' '}
+        </AnsonOffNotice>
+      ) : null}
+      {step === 'model' ? (
+        <StepModel
+          busy={saving}
+          onContinue={() => void advance(boardKey, { done: ['model'] })}
+          onSkip={() => void advance(boardKey, { skipped: ['model', 'project'] })}
+        />
+      ) : null}
       {step === 'board' ? (
         <StepBoard
           skipping={saving}
           onCreated={(key) => void advance(key, { done: ['board'] })}
-          onSkip={() => void advance(undefined, { skipped: ['board', 'invite'] })}
+          onSkip={() => void advance(undefined, { skipped: ['board', 'invite', 'project'] })}
         />
       ) : null}
       {step === 'invite' && boardKey !== undefined ? (
@@ -85,6 +101,14 @@ export function Wizard({
           onFinish={(created) =>
             void advance(boardKey, created > 0 ? { done: ['invite'] } : { skipped: ['invite'] })
           }
+        />
+      ) : null}
+      {step === 'project' && boardKey !== undefined ? (
+        <StepInterview
+          boardKey={boardKey}
+          finishing={saving}
+          onFinish={() => void advance(boardKey, { done: ['project'] })}
+          onSkip={() => void advance(boardKey, { skipped: ['project'] })}
         />
       ) : null}
     </section>

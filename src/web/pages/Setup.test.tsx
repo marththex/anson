@@ -45,7 +45,12 @@ function setupRoutes() {
 }
 
 function renderSetup(handlers: Record<string, () => Response | Promise<Response>>) {
-  return renderPublic(handlers, '/setup', { extraRoutes: setupRoutes() });
+  // Step 2 shows the Models tab, which reads the providers and the tier mapping.
+  const models = {
+    'GET /api/admin/providers': () => fakeResponse({ providers: [] }),
+    'GET /api/admin/tiers': () => fakeResponse({ tiers: [], modelConnected: false }),
+  };
+  return renderPublic({ ...models, ...handlers }, '/setup', { extraRoutes: setupRoutes() });
 }
 
 async function fill(user: ReturnType<typeof userEvent.setup>, code = 'ABCD-1234'): Promise<void> {
@@ -56,15 +61,15 @@ async function fill(user: ReturnType<typeof userEvent.setup>, code = 'ABCD-1234'
 }
 
 describe('Setup', () => {
-  it('creates the admin and moves to the board step', async () => {
+  it('creates the admin and moves to the model step', async () => {
     const user = userEvent.setup();
     const calls = renderSetup({ 'GET /api/setup/status': () => needs(true), [post]: created });
-    expect(await screen.findByText('Step 1 of 3: Create the admin account')).toBeInTheDocument();
+    expect(await screen.findByText('Step 1 of 5: Create the admin account')).toBeInTheDocument();
     await fill(user);
     await user.click(screen.getByRole('button', { name: 'Create admin account' }));
-    const heading = await screen.findByRole('heading', { name: 'Create the first board' });
+    const heading = await screen.findByRole('heading', { name: 'Connect a model' });
     await waitFor(() => expect(heading).toHaveFocus());
-    expect(screen.getByText('Step 2 of 3: Create the first board')).toBeInTheDocument();
+    expect(screen.getByText('Step 2 of 5: Connect a model')).toBeInTheDocument();
     expect(bodyOf(calls, '/api/setup/admin')).toEqual({
       code: 'ABCD-1234',
       displayName: 'Ada Admin',
@@ -79,7 +84,7 @@ describe('Setup', () => {
     renderSetup({ 'GET /api/setup/status': () => needs(true), [post]: created });
     await fill(user);
     await user.click(screen.getByRole('button', { name: 'Create admin account' }));
-    await screen.findByRole('heading', { name: 'Create the first board' });
+    await screen.findByRole('heading', { name: 'Connect a model' });
     expect(setItem).not.toHaveBeenCalled();
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);
@@ -117,7 +122,7 @@ describe('Setup', () => {
     });
     await fill(user);
     await user.click(screen.getByRole('button', { name: 'Create admin account' }));
-    await screen.findByRole('heading', { name: 'Create the first board' });
+    await screen.findByRole('heading', { name: 'Connect a model' });
     await api.request('PUT', '/api/probe', { body: {} });
     const probe = calls().find((c) => c[0] === '/api/probe');
     expect((probe?.[1]?.headers as Record<string, string>)['X-CSRF-Token']).toBe('fresh-token');
@@ -215,13 +220,13 @@ describe('Setup', () => {
     renderSetup({
       'GET /api/auth/session': adminSession,
       'GET /api/setup/status': () => needs(false),
-      'GET /api/setup/wizard': () => wizard('board', ['admin']),
+      'GET /api/setup/wizard': () => wizard('board', ['admin', 'model']),
       'GET /api/boards': () => fakeResponse({ items: [] }),
     });
     const heading = await screen.findByRole('heading', { name: 'Create the first board' });
     expect(heading).toHaveFocus();
     const progress = screen.getByRole('navigation', { name: 'Setup progress' });
-    expect(within(progress).getByText('Step 2 of 3: Create the first board')).toBeInTheDocument();
+    expect(within(progress).getByText('Step 3 of 5: Create the first board')).toBeInTheDocument();
     expect(within(progress).getByText('Create the admin account (done)')).toBeInTheDocument();
   });
 

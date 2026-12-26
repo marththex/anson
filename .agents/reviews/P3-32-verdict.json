@@ -1,0 +1,1 @@
+{"task":"P3-32","approved":true,"reviewers":{"a":{"round":1,"high":0,"medium":0,"low":6}},"lowFixed":["L1","L2","L3","L5","L6"],"accepted":["L4"],"carried":{"L6-css":"P3-33"},"e2e":"setup-wizard.spec.ts 4/4 (chromium project, Edge)","axe":"0 violations light and dark","verify":{"suites":203,"passed":6886,"skipped":2,"lines":96.26},"leftovers":"none"}

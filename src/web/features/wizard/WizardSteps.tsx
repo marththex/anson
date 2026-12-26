@@ -3,8 +3,14 @@ import type { ReactNode } from 'react';
 import { WIZARD_STEPS } from '../../../shared/wizard.js';
 import type { WizardPosition, WizardStep } from '../../../shared/wizard.js';
 
-/** Steps whose phase has shipped (REQ-ACC-09#1). Phase 2 adds the board and invite steps; model and project arrive in Phase 3. */
-export const SHIPPED_STEPS: readonly WizardStep[] = ['admin', 'board', 'invite'];
+/** Steps whose phase has shipped (REQ-ACC-09#1): all five since Phase 3. */
+export const SHIPPED_STEPS: readonly WizardStep[] = [
+  'admin',
+  'model',
+  'board',
+  'invite',
+  'project',
+];
 
 const LABELS: Record<WizardStep, string> = {
   admin: 'Create the admin account',
@@ -19,9 +25,14 @@ export function knownSteps(list: readonly string[]): WizardStep[] {
   return WIZARD_STEPS.filter((step) => list.includes(step));
 }
 
-/** The first shipped step that is neither done nor skipped, else `complete`. */
+/**
+ * The first shipped step that is neither done nor skipped, else `complete`. Step 5 shows only when
+ * a model was connected in step 2 and a board exists (REQ-ACC-09#3), so a skipped model or board
+ * settles it too.
+ */
 export function visibleStep(done: readonly string[], skipped: readonly string[]): WizardPosition {
   const settled = new Set([...done, ...skipped]);
+  if (skipped.includes('model') || skipped.includes('board')) settled.add('project');
   return SHIPPED_STEPS.find((step) => !settled.has(step)) ?? 'complete';
 }
 
